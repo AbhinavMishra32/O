@@ -1,0 +1,11 @@
+node_modules
+dist
+.output
+.turbo
+.tanstack
+.env
+.env.local
+.data
+*.db
+*.db-*
+.DS_Store

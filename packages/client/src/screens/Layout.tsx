@@ -1,0 +1,52 @@
+import { brand } from "@app/brand"
+import { Button, cn } from "@opaline/ui"
+import { useQueryClient } from "@tanstack/react-query"
+import { Link, Outlet } from "@tanstack/react-router"
+import { useConfig } from "../config.tsx"
+import { useClient } from "../lib/context.tsx"
+
+export function Layout() {
+  const client = useClient()
+  const queryClient = useQueryClient()
+  const { shell } = useConfig()
+  // macOS draws the traffic lights over the top-left corner of a hidden-inset window.
+  const insetForTrafficLights = shell.kind === "desktop" && shell.platform === "darwin"
+
+  async function signOut() {
+    await client.signOut()
+    queryClient.clear()
+    await queryClient.invalidateQueries()
+  }
+
+  const nav = "rounded-md px-2 py-1 text-ui text-muted-foreground hover:text-foreground"
+  const active = { className: cn(nav, "bg-muted text-foreground") }
+
+  return (
+    <div className="flex h-full flex-col">
+      <header
+        className={cn(
+          "drag flex h-12 shrink-0 items-center gap-4 border-b border-border px-4",
+          insetForTrafficLights && "pl-20",
+        )}
+      >
+        <span className="text-content font-semibold tracking-[-0.01em]">{brand.name}</span>
+        <nav className="flex items-center gap-1">
+          <Link to="/" className={nav} activeProps={active} activeOptions={{ exact: true }}>
+            Agents
+          </Link>
+          <Link to="/settings/providers" className={nav} activeProps={active}>
+            Providers
+          </Link>
+        </nav>
+        <div className="ml-auto">
+          <Button variant="ghost" size="sm" onClick={signOut}>
+            Sign out
+          </Button>
+        </div>
+      </header>
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <Outlet />
+      </main>
+    </div>
+  )
+}

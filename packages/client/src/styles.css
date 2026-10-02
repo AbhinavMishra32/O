@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@import "@opaline/ui/styles.css";
+
+/* Let Tailwind see the classes used by the client and by Opaline. */
+@source "./";
+@source "../../../../opaline-ui/packages/ui/src";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* Desktop shell: the top bar moves the window; controls inside it stay clickable. */
+.drag {
+  -webkit-app-region: drag;
+}
+.drag :is(button, a, input, [role="button"]) {
+  -webkit-app-region: no-drag;
+}
