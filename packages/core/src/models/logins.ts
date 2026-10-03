@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { AuthEvent, AuthPrompt, MutableModels } from "@earendil-works/pi-ai"
+import { InvalidRequestError, NotFoundError } from "../errors.ts"
 
 export interface LoginState {
   id: string
@@ -103,7 +104,7 @@ export function createLoginService(
 
   function owned(userId: string, id: string): Flow {
     const flow = flows.get(id)
-    if (!flow || flow.userId !== userId) throw new Error("Sign-in not found")
+    if (!flow || flow.userId !== userId) throw new NotFoundError("Sign-in not found")
     return flow
   }
 
@@ -120,7 +121,7 @@ export function createLoginService(
       sweep()
       const models = modelsFor(userId)
       const oauth = models.getProvider(provider)?.auth.oauth
-      if (!oauth) throw new Error("Subscription sign-in is not available for this provider")
+      if (!oauth) throw new InvalidRequestError("Subscription sign-in is not available for this provider")
       // One sign-in per provider at a time.
       for (const [id, flow] of flows)
         if (flow.userId === userId && flow.state.provider === provider) cancel(userId, id)
@@ -165,7 +166,7 @@ export function createLoginService(
 
     answer(userId: string, id: string, value: string) {
       const flow = owned(userId, id)
-      if (!flow.answer) throw new Error("This sign-in is not waiting for input")
+      if (!flow.answer) throw new InvalidRequestError("This sign-in is not waiting for input")
       const answer = flow.answer
       flow.answer = undefined
       update(flow, {

@@ -3,6 +3,7 @@ import { schema } from "@app/db"
 import type { AuthContext, MutableModels } from "@earendil-works/pi-ai"
 import { builtinModels, builtinProviders } from "@earendil-works/pi-ai/providers/all"
 import { eq } from "drizzle-orm"
+import { InvalidRequestError } from "../errors.ts"
 import { createCredentialStore } from "../vault/credential-store.ts"
 import type { Cipher } from "../vault/crypto.ts"
 
@@ -88,9 +89,9 @@ export function createModelsService(db: DB, cipher: Cipher) {
 
     async saveApiKey(userId: string, provider: string, key: string) {
       if (!catalog.some((p) => p.id === provider && p.keyLabel))
-        throw new Error(`Unknown provider: ${provider}`)
+        throw new InvalidRequestError(`Unknown provider: ${provider}`)
       const trimmed = key.trim()
-      if (!trimmed) throw new Error("API key is empty")
+      if (!trimmed) throw new InvalidRequestError("API key is empty")
       await createCredentialStore(db, cipher, userId).modify(provider, async () => ({
         type: "api_key",
         key: trimmed,

@@ -38,6 +38,7 @@ function deviceId(dataDir: string): string {
 }
 
 export type Core = ReturnType<typeof createCore>
+export { InvalidRequestError, NotFoundError } from "./errors.ts"
 export type { LoginState } from "./models/logins.ts"
 export type { ModelInfo, ProviderInfo, SavedCredential } from "./models/service.ts"
 export type { UserSettings } from "./settings/service.ts"

@@ -1,5 +1,8 @@
+/**
+ * The one instance of the brain (`packages/core`) for this server process.
+ * Routes call into it; it owns the database, the vault and pi.
+ */
 import { createCore } from "@app/core"
-import { env } from "./env.ts"
+import { config } from "./config.ts"
 
-/** The brain. One per server process. */
-export const core = createCore({ dataDir: env.dataDir, secretKey: env.secretKey })
+export const core = createCore({ dataDir: config.dataDir, secretKey: config.secretKey })

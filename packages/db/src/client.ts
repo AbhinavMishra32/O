@@ -14,6 +14,7 @@ export function openDb(dataDir: string) {
   sqlite.pragma("journal_mode = WAL")
   sqlite.pragma("foreign_keys = ON")
   const db = drizzle(sqlite, { schema })
+  // solves migrations automatically too, its put in the drizzle folder in a level above this file
   migrate(db, { migrationsFolder: resolve(import.meta.dirname, "../drizzle") })
   return db
 }
