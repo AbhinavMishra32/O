@@ -1,37 +1,44 @@
 # Architecture
 
-> Personal AI agent platform. "O" is a code name — the product name lives in `packages/brand`.
+> AI agent platform where every user has their own team of agents. "O" is a code name — the product name lives in `packages/brand`.
 > Inspired by xAI's Grok Bot (persistent named agents, each with its own soul, memory and computer, talking to each other) and Meta Muse (isolated computer, guard agent, credential vault).
 
 ## The idea in one line
 
-**Clients** are where you talk. The **server** is the brain and the home of every agent. **Computers** are where agents work.
+**Clients** are where you talk. The **server** is the control plane: one server for everyone, home of every user's agents. **Computers** are where agents work.
 
 ```
- CLIENTS            SERVER (brain + home for all agents)                         COMPUTERS
- web/desktop/  ─▶  ┌──────────────────────────────────────────────────────┐
- mobile            │  ACCOUNT (shared)  auth · LLM keys · vault · tools ·   │
-                   │                    connectors · skills library         │
-                   │                                                         │
-                   │  AGENT "Researcher"        AGENT "Coder"      ...       │
-                   │  ├ SOUL.md  (who)          ├ SOUL.md                    │
-                   │  ├ USER.md  (about you)    ├ USER.md                    │
-                   │  ├ MEMORY.md (learned)     ├ MEMORY.md                  │
-                   │  ├ skills/  (its own)      ├ skills/                    │
-                   │  ├ routines (schedules)    ├ routines                   │
-                   │  ├ chats + inbox (queue)   ├ chats + inbox              │
-                   │  └ computer ──────────┐    └ computer ───────┐          │
-                   │                       │                      │          │
-                   │  MESSAGING  DMs · group chats · shared files  │          │
-                   │  SENTINEL   approves risky / outbound actions │          │
-                   └───────────────────────┼──────────────────────┼──────────┘
-                                           ▼                      ▼
-                                     Daytona box             your Mac
+ CLIENTS            SERVER — the control plane (one for everyone)                 COMPUTERS
+ web/desktop/  ─▶  ┌───────────────────────────────────────────────────────────┐
+ mobile            │  SHARED      auth · tool catalog · provider catalog       │
+                   │                                                           │
+                   │  USER "Abhinav"                       USER "Sam"   …      │
+                   │  ├ LLM keys + subscriptions (vault)   ├ (same, own)       │
+                   │  ├ settings, skills library           │                   │
+                   │  │                                    │                   │
+                   │  ├ AGENT "Researcher"   AGENT "Coder" ├ AGENT "Writer" …  │
+                   │  │ ├ SOUL.md  (who)     ├ SOUL.md     │                   │
+                   │  │ ├ USER.md  (about you)             │                   │
+                   │  │ ├ MEMORY.md (learned)              │                   │
+                   │  │ ├ skills/, routines, inbox         │                   │
+                   │  │ └ computer ──────┐   └ computer ─┐ │                   │
+                   │  │                  │               │ │                   │
+                   │  └ MESSAGING between this user's agents · SENTINEL        │
+                   └─────────────────────┼───────────────┼─────────────────────┘
+                                         ▼               ▼
+                                   Daytona box        your Mac
 ```
 
 - **Clients**: desktop (Electron) first, the same UI on the web, mobile (Expo) later. The UI is one package (`packages/client`); each client is a thin shell around it. All use the same HTTP API with bearer tokens.
-- **Server**: one Node process. Runs anywhere — your Mac or a cloud VM.
-- **Computers**: your Mac / Windows / Linux machine, a Docker container, or a Daytona / E2B sandbox. All are the same thing to the server: a machine running the **computer daemon**.
+- **Server (control plane)**: one Node process that serves **every user**. Anyone can create an account. It runs anywhere: your Mac in development, a cloud VM in production.
+- **Users**: each account has its own provider keys, settings and **its own agents**. One user might have 5 agents, another 10. Users never see each other's data.
+- **Computers**: your Mac / Windows / Linux machine, a Docker container, or a Daytona / E2B sandbox. All are the same thing to the server: a machine running the **computer daemon**. Each computer belongs to one user.
+
+### Multi-user rules
+- **Every row has an owner.** Tables carry `userId`, and every query filters by it. Core functions take `userId` as their first argument.
+- **Agents talk only within their user.** Your Researcher can message your Coder, never someone else's agent.
+- **Keys are per user.** pi gets a credential store scoped to one user, so a model call can only ever use that user's keys.
+- **Not found = not yours.** Asking for something that belongs to another user answers 404, so IDs reveal nothing.
 
 ---
 
@@ -60,6 +67,8 @@ Where the agent does its work: files, shell, later browser / terminal / MCP.
 - Native machines: you install the daemon and pair it. Docker / Daytona / E2B: the daemon is baked into the image and a **provider** creates the machine.
 
 ### 3. Messaging between agents
+Agents of the **same user** can talk to each other; agents of different users can't.
+
 - **Direct message** — `send_message(to, text)` drops a message in the target's inbox tagged with the sender; the reply comes back the same way.
 - **Group chat** — you + several agents. An agent replies when @mentioned or when it's the coordinator. A hop limit prevents loops.
 - **Shared files** — hand-offs via a shared folder.
@@ -72,7 +81,7 @@ A schedule, webhook or event simply drops a message in the agent's inbox. Same r
 A check that runs before risky actions (deleting, sending anything outward, spending, unknown commands). Outcome: **allow**, **deny**, or **ask you**. When it asks, the turn pauses and resumes once you answer.
 
 ### 6. Vault
-LLM keys (and later website logins) are encrypted at rest on the server and injected only at the moment of use. The model never sees raw secrets.
+Each user's LLM keys and subscription tokens (and later website logins) are encrypted at rest on the server and injected only at the moment of use. The model never sees raw secrets.
 
 ### Two swap points
 | Interface | Now | Later |
@@ -108,6 +117,8 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 ---
 
 ## Security
+- Accounts: email + password (hashed with scrypt), sessions as bearer tokens.
+- Isolation between users: see [Multi-user rules](#multi-user-rules).
 - LLM keys stay on the server, encrypted (AES-GCM envelope).
 - Each computer gets its own token via **pairing**: server shows a code → `computer connect <server> --code 1234`.
 - Computers are confined to their workspace folder.
@@ -126,7 +137,7 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 | Client UI | React 19.3, TanStack Router (hash history) + TanStack Query |
 | UI components | **Opaline UI only** (`~/solin/opaline-ui`, grown from Spar's UI). Nothing outside it. |
 | Desktop | Electron (Vite renderer, tsdown main/preload, sandboxed preload, `app://` protocol, token in OS keychain via `safeStorage`) |
-| Auth | Better Auth (email + password, bearer tokens for every client; passkeys later) |
+| Auth | Better Auth (email + password, open sign-up, bearer tokens for every client; passkeys later) |
 | Agent | `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai` |
 | Database | SQLite + Drizzle (Postgres when hosted) |
 | Schemas | TypeBox (tools / events), Zod 4 (forms) |
@@ -236,7 +247,7 @@ docker/Dockerfile   base Linux image + computer daemon preinstalled
 
 ### `packages/core` — the brain
 ```
-src/server.ts               createCore(): wires everything, starts on boot
+src/index.ts                createCore(): wires everything; the public API used by apps/server
 src/bus.ts                  event bus: save event to DB → fan out to SSE listeners (per chat / per user)
 
 src/agents/service.ts       create / update / delete agent, assign computer, list
@@ -260,28 +271,38 @@ src/sentinel/policy.ts      rules: allow / deny / needs you (by tool risk + args
 src/sentinel/approvals.ts   pause the turn, emit approval.requested, resume on answer
 
 src/vault/crypto.ts         AES-GCM envelope encryption with SECRET_KEY
-src/vault/service.ts        save / get provider keys; used by runtime's getApiKey
+src/vault/credential-store.ts  pi's CredentialStore on top of the DB, one per user, encrypted
+
+src/models/service.ts       provider catalog, per-user pi Models, save/remove keys, available models
+src/models/logins.ts        subscription sign-in (OAuth) as pollable state
+src/settings/service.ts     per-user settings (default model)
+src/errors.ts               InvalidRequestError (→ 400), NotFoundError (→ 404)
 
 src/routines/scheduler.ts   wakes due routines → message into the agent's inbox
 src/routines/webhooks.ts    webhook trigger → inbox
 
-src/index.ts                public API used by apps/server
 ```
 
 ### `apps/server` — Hono HTTP API
+Thin: it checks who you are and what you sent, then calls core.
 ```
-src/env.ts          loads .env, data folder, secrets (generated once into <data>/secrets.json if unset)
-src/core.ts         the one createCore() instance
-src/auth.ts         Better Auth: email + password, bearer plugin, sign-up closes after the owner
-src/app.ts          routes:
-                      GET  /api/setup                      first run?
-                      *    /api/auth/*                     Better Auth
-                      GET  /api/providers                  catalog + saved keys (hints only)
-                      PUT/DELETE /api/providers/:id/key    save / remove a key
-                      GET  /api/models                     models the user can use
-                      GET/PUT /api/settings(/default-model)
-                    later: chats/messages (POST), chats/events (SSE), runs/stop, approvals, computers/ws
-src/index.ts        starts the server (127.0.0.1:3000 by default)
+src/index.ts               starts listening (127.0.0.1:3000 by default)
+src/config.ts              settings from .env with defaults; secrets generated once into <data>/secrets.json
+src/core.ts                the one createCore() instance
+src/auth.ts                Better Auth: email + password, open sign-up, bearer tokens
+src/app.ts                 assembles the API, in order: CORS → public → requireUser → user routes
+
+src/http/types.ts          AppEnv: what routes can read from the request (userId)
+src/http/require-user.ts   middleware: bearer token → session → c.set("userId")
+src/http/validate.ts       jsonBody(schema): Zod-check the body, 400 with the first problem
+src/http/errors.ts         thrown errors → JSON (400 / 404 / 500)
+
+src/routes/providers.ts    GET /api/providers · PUT/DELETE /api/providers/:id/key
+src/routes/models.ts       GET /api/models
+src/routes/settings.ts     GET /api/settings · PUT /api/settings/default-model
+src/routes/logins.ts       POST /api/logins · GET /api/logins/:id · POST …/answer · DELETE
+                           later: agents, chats + events (SSE), runs, approvals, computers (WebSocket)
+test/api.test.ts           real routes + real auth + temp SQLite; proves users are isolated
 ```
 
 ### `packages/client` — the client UI (Opaline UI only)
@@ -290,10 +311,11 @@ src/App.tsx               <ClientApp config>: providers, sign-in gate, hash rout
 src/config.tsx            ClientConfig { serverUrl, tokens, shell }; TokenStore; localStorage store for web
 src/lib/client.ts         one client: Better Auth (bearer) + typed JSON API
 src/lib/provider-icon.ts  pi provider id → Opaline ProviderIcon
-src/screens/Login.tsx     first run = create owner; otherwise sign in
+src/screens/Login.tsx     sign in, or create an account
 src/screens/Layout.tsx    top bar (window drag region, macOS traffic-light inset), nav, sign out
 src/screens/Home.tsx      agents (empty for now) + "connect a provider" prompt
 src/screens/Providers.tsx default model (Opaline ModelPicker) + provider keys
+src/screens/Subscriptions.tsx  ChatGPT / Claude / Copilot sign-in dialog
 later: agents/, chat (Opaline AgentThread), computers, settings
 src/styles.css            Tailwind + Opaline styles
 ```
@@ -328,17 +350,21 @@ src/sandbox.ts           path guard: refuses anything outside the workspace
 
 Server data folder (`~/.<brand>/` or a server volume):
 ```
-data.db                         SQLite: users, agents, chats, events, inbox…
-agents/
-  <agentId>/
-    SOUL.md                     who it is
-    USER.md                     what it knows about you (size-limited)
-    MEMORY.md                   what it has learned (size-limited)
-    skills/<skill>/SKILL.md     its own skills
-shared/
-  skills/                       skills library for all agents
-  files/                        shared drop folder for hand-offs
+data.db                           SQLite: users, sessions, keys, agents, chats, events, inbox…
+secrets.json                      generated SECRET_KEY + auth secret (back it up with data.db)
+device-id                         stable install ID (ChatGPT sign-in)
+users/
+  <userId>/
+    agents/
+      <agentId>/
+        SOUL.md                   who it is
+        USER.md                   what it knows about its user (size-limited)
+        MEMORY.md                 what it has learned (size-limited)
+        skills/<skill>/SKILL.md   its own skills
+    skills/                       this user's skills library, for all their agents
+    shared/                       drop folder for hand-offs between this user's agents
 ```
+Everything a user owns on disk sits under `users/<userId>/`, so isolation is visible in the folder tree too.
 
 On each computer:
 ```
@@ -349,12 +375,7 @@ On each computer:
 
 ## Build order
 
-1. **Foundation** — repo, brand, protocol, db, Better Auth login, vault, provider keys, model picker.
-2. **Agents** — create agent (name, job, soul) + its folder, inbox, status.
-3. **Chat** — runner + pi runtime, event bus, SSE, live text / thinking / tool cards, stop / steer.
-4. **Computers** — daemon, pairing, native Mac, Docker; one computer per agent.
-5. **Messaging** — agent-to-agent DMs, then group chats.
-6. **Then** — Sentinel + approvals, routines, Daytona / E2B, computer live preview, connectors, desktop and mobile apps.
+See [ROADMAP.md](ROADMAP.md): ten phases, from Phase 1 Foundation (done) to mobile. Each phase is a series of small commits, and each phase has a `docs/phase-N-*.md` explaining how it works.
 
 ---
 
