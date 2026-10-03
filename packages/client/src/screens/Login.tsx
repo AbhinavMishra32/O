@@ -1,3 +1,8 @@
+/**
+ * The signed-out screen: sign in, or create a new account.
+ * On success the server returns a bearer token (stored by the shell), and `Gate`
+ * in App.tsx swaps this screen for the app.
+ */
 import { brand } from "@app/brand"
 import {
   Alert,
@@ -17,39 +22,50 @@ import { useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
 import { useClient } from "../lib/context.tsx"
 
-/** First run creates the owner account; after that it's a sign-in screen. */
-export function Login({ hasOwner }: { hasOwner: boolean }) {
+type Mode = "sign-in" | "create-account"
+
+export function Login() {
   const client = useClient()
   const queryClient = useQueryClient()
+  const [mode, setMode] = useState<Mode>("sign-in")
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
-  const creating = !hasOwner
+  const creating = mode === "create-account"
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const name = String(form.get("name") ?? "")
     const email = String(form.get("email") ?? "")
     const password = String(form.get("password") ?? "")
+
     setPending(true)
     setError(null)
     const result = creating
-      ? await client.auth.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+      ? await client.auth.signUp.email({ name, email, password })
       : await client.auth.signIn.email({ email, password })
     setPending(false)
+
     if (result.error) {
       setError(result.error.message ?? "Something went wrong")
       return
     }
+    // Signed in: refetch the session so Gate shows the app.
     await queryClient.invalidateQueries()
+  }
+
+  function switchMode() {
+    setMode(creating ? "sign-in" : "create-account")
+    setError(null)
   }
 
   return (
     <div className="drag flex min-h-full items-center justify-center p-6">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>{creating ? `Set up ${brand.name}` : `Sign in to ${brand.name}`}</CardTitle>
+          <CardTitle>{creating ? `Create your ${brand.name} account` : `Sign in to ${brand.name}`}</CardTitle>
           <CardDescription>
-            {creating ? "Create the owner account. Sign-up closes after this." : "Welcome back."}
+            {creating ? "Your agents, keys and settings are yours alone." : "Welcome back."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -83,6 +99,9 @@ export function Login({ hasOwner }: { hasOwner: boolean }) {
               )}
               <Button type="submit" disabled={pending}>
                 {pending ? "One moment…" : creating ? "Create account" : "Sign in"}
+              </Button>
+              <Button type="button" variant="link" onClick={switchMode}>
+                {creating ? "Already have an account? Sign in" : "New here? Create an account"}
               </Button>
             </FieldGroup>
           </form>

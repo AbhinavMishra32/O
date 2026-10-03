@@ -14,8 +14,9 @@ export function Layout() {
 
   async function signOut() {
     await client.signOut()
-    queryClient.clear()
-    await queryClient.invalidateQueries()
+    // Throw away everything cached for this user and refetch. The session comes
+    // back empty, so Gate shows the sign-in screen.
+    await queryClient.resetQueries()
   }
 
   const nav = "rounded-md px-2 py-1 text-ui text-muted-foreground hover:text-foreground"

@@ -87,7 +87,6 @@ export function createClient(config: ClientConfig) {
       await auth.signOut().catch(() => {})
       tokens.clear()
     },
-    setup: () => request<{ hasOwner: boolean }>("GET", "/api/setup"),
     providers: () =>
       request<{ providers: ProviderInfo[]; saved: SavedCredential[] }>("GET", "/api/providers"),
     saveKey: (provider: string, key: string) =>

@@ -54,22 +54,21 @@ export function ClientApp({ config }: { config: ClientConfig }) {
   )
 }
 
-/** Signed out → login (or first-run setup). Signed in → the app. */
+/** Signed out → the sign-in screen. Signed in → the app. */
 function Gate({ router }: { router: ReturnType<typeof makeRouter> }) {
   const client = useClient()
   const session = useQuery({
     queryKey: ["session"],
-    queryFn: async () => (await client.auth.getSession()).data ?? null,
+    queryFn: async () => {
+      const { data, error } = await client.auth.getSession()
+      if (error) throw new Error(error.message ?? "Can't reach the server")
+      return data ?? null
+    },
   })
-  const setup = useQuery({ queryKey: ["setup"], queryFn: client.setup, enabled: session.data === null })
 
   if (session.isPending) return null
   if (session.error) return <ServerUnreachable message={session.error.message} />
-  if (!session.data) {
-    if (setup.isPending) return null
-    if (setup.error) return <ServerUnreachable message={setup.error.message} />
-    return <Login hasOwner={setup.data.hasOwner} />
-  }
+  if (!session.data) return <Login />
   return <RouterProvider router={router} />
 }
 
