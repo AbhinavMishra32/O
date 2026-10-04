@@ -1,41 +1,9 @@
 /**
- * End-to-end tests for the HTTP API: real routes, real Better Auth, real SQLite
- * (in a temporary folder). The main thing they prove: accounts are separate.
+ * End-to-end tests for accounts, keys and sign-ins through the real API.
+ * The main thing they prove: accounts are separate.
  */
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-
-// Config is read at import time, so point it at a throwaway data folder first.
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "server-test-"))
-process.env.SECRET_KEY = "test-secret-key-that-is-long-enough-123"
-process.env.BETTER_AUTH_SECRET = "test-auth-secret-that-is-long-enough-123"
-const { app } = await import("../src/app.ts")
-
-const webOrigin = "http://localhost:5173"
-
-/** Creates an account and returns a function that calls the API as that user. */
-async function signUp(email: string) {
-  const response = await app.request("/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: webOrigin },
-    body: JSON.stringify({ name: email, email, password: "password123" }),
-  })
-  expect(response.status).toBe(200)
-  const token = response.headers.get("set-auth-token")
-  expect(token).toBeTruthy()
-
-  return (method: string, path: string, body?: unknown) =>
-    app.request(path, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-}
+import { app, signUp } from "./helpers.ts"
 
 describe("accounts", () => {
   it("lets anyone sign up, and keeps each user's data to themselves", async () => {

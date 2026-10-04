@@ -297,14 +297,15 @@ src/app.ts                 assembles the API, in order: CORS → public → requ
 src/http/types.ts          AppEnv: what routes can read from the request (userId)
 src/http/require-user.ts   middleware: bearer token → session → c.set("userId")
 src/http/validate.ts       jsonBody(schema): Zod-check the body, 400 with the first problem
-src/http/errors.ts         thrown errors → JSON (400 / 404 / 500)
+src/http/errors.ts         thrown errors → JSON (400 / 404 / 409 / 500)
 
+src/routes/agents.ts       GET/POST /api/agents · GET/PATCH/DELETE /api/agents/:id · GET/PUT …/files/:name
 src/routes/providers.ts    GET /api/providers · PUT/DELETE /api/providers/:id/key
 src/routes/models.ts       GET /api/models
 src/routes/settings.ts     GET /api/settings · PUT /api/settings/default-model
 src/routes/logins.ts       POST /api/logins · GET /api/logins/:id · POST …/answer · DELETE
                            later: agents, chats + events (SSE), runs, approvals, computers (WebSocket)
-test/api.test.ts           real routes + real auth + temp SQLite; proves users are isolated
+test/                      real routes + real auth + temp SQLite; proves users are isolated
 ```
 
 ### `packages/client` — the client UI (Opaline UI only)

@@ -12,7 +12,7 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 | 2.2 | [Agent files](#22--agent-files) | ✅ |
 | 2.3 | [Templates](#23--templates) | ✅ |
 | 2.4 | [Agent service](#24--agent-service) | ✅ |
-| 2.5 | Agent routes | |
+| 2.5 | [Agent routes](#25--agent-routes) | ✅ |
 | 2.6 | Agents on Home | |
 | 2.7 | Agent page | |
 
@@ -267,3 +267,67 @@ Bob asking for Alice's agent gets the same "Agent not found" as an id that doesn
 
 ### What's next
 **2.5 — Agent routes:** the HTTP API for all of this, with tests that go through the real server.
+
+---
+
+## 2.5 — Agent routes
+
+### What it does
+Puts `core.agents` on the HTTP API, so the apps can use it.
+
+### How it works
+
+[`apps/server/src/routes/agents.ts`](../apps/server/src/routes/agents.ts), mounted at `/api/agents` in [`app.ts`](../apps/server/src/app.ts), after `requireUser`:
+
+| Method + path | Body | Answer |
+|---|---|---|
+| `GET /api/agents` | | `{ agents: [...] }` |
+| `POST /api/agents` | `{ name, job?, provider?, model? }` | **201** + the agent |
+| `GET /api/agents/:id` | | the agent |
+| `PATCH /api/agents/:id` | `{ name?, job?, provider?, model? }` | the changed agent |
+| `DELETE /api/agents/:id` | | **204** |
+| `GET /api/agents/:id/files/:name` | | `{ name, content }` |
+| `PUT /api/agents/:id/files/:name` | `{ content }` | **204** |
+
+Each route is three or four lines: check the body with Zod, call `core.agents` with `c.get("userId")`, return JSON. A full request:
+
+```
+PATCH /api/agents/0199a3f2-…        Authorization: Bearer …        { "name": "Scholar" }
+
+app.ts        CORS → requireUser → userId = "alice"
+agents.ts     jsonBody(changeBody)   is the body { name?: string, … }?        no → 400
+              core.agents.update("alice", "0199a3f2-…", { name: "Scholar" })
+                  not alice's agent              → NotFoundError       → 404
+                  "Scholar" already taken        → ConflictError       → 409
+                  name has odd characters        → InvalidRequestError → 400
+              → 200 { id, name: "Scholar", job, provider, model, status, createdAt, updatedAt }
+```
+
+### REST, briefly
+The routes follow the **REST** style: a URL names a *thing* (a "resource"), and the HTTP method says what to do with it.
+- `/api/agents` is the collection: `GET` lists it, `POST` adds to it.
+- `/api/agents/:id` is one agent: `GET` reads it, `PATCH` changes some fields, `DELETE` removes it.
+- `/api/agents/:id/files/:name` is one of its files: `GET` reads it, `PUT` replaces it entirely.
+
+`PATCH` vs `PUT`: **PATCH** sends only what changes (`{ name }`), and **PUT** sends the whole new thing (the full file text).
+
+Status codes tell the app what happened without reading the message: **201 Created**, **204 No Content** (done, nothing to send back), **400** (your input is wrong), **404** (not found, or not yours), **409 Conflict** (clashes with something that exists).
+
+### Two small details
+- **Where checks live.** Zod only checks *types* here ("name is text"). The real rules (length, characters, uniqueness) live in core, so they're the same no matter who calls core, and the messages are written once.
+- **Dates as numbers.** `createdAt` and `updatedAt` go out as milliseconds since 1970, like `createdAt` on saved keys. Numbers sort and compare easily in the app.
+
+### Tests
+The server tests now share a helper, [`test/helpers.ts`](../apps/server/test/helpers.ts) (`signUp(email)` returns a function that calls the API as that user). [`test/agents.test.ts`](../apps/server/test/agents.test.ts):
+- create, list, rename, delete;
+- read the starter SOUL.md, write MEMORY.md, unknown file → 404;
+- duplicate name → 409, empty name → 400;
+- **Bob gets 404 on every route for Alice's agent**, and it's unchanged afterwards.
+
+### How it fits
+- 2.6 and 2.7 call these routes from the app.
+- Phase 3 adds `/api/agents/:id/chats` beside them.
+- Later routes for computers, routines and approvals follow the same pattern.
+
+### What's next
+**2.6 — Agents on Home:** your agents as cards, and a "New agent" dialog.

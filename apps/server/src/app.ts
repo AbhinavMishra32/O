@@ -6,7 +6,7 @@
  *   1. CORS          only our own apps may call the API from a browser engine
  *   2. Public        health check, and Better Auth (sign up, sign in, sign out)
  *   3. requireUser   from here on, a signed-in user is required
- *   4. User routes   providers, models, settings, subscription sign-in
+ *   4. User routes   agents, providers, models, settings, subscription sign-in
  *
  * If a route throws, `handleError` turns it into a JSON error response.
  */
@@ -17,6 +17,7 @@ import { config } from "./config.ts"
 import { handleError } from "./http/errors.ts"
 import { requireUser } from "./http/require-user.ts"
 import type { AppEnv } from "./http/types.ts"
+import { agentRoutes } from "./routes/agents.ts"
 import { loginRoutes } from "./routes/logins.ts"
 import { modelRoutes } from "./routes/models.ts"
 import { providerRoutes } from "./routes/providers.ts"
@@ -45,6 +46,7 @@ app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw))
 app.use("/api/*", requireUser)
 
 // 4. User routes
+app.route("/api/agents", agentRoutes)
 app.route("/api/providers", providerRoutes)
 app.route("/api/models", modelRoutes)
 app.route("/api/settings", settingsRoutes)
