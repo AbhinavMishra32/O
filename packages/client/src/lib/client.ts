@@ -9,7 +9,16 @@
  */
 import { createAuthClient } from "better-auth/react"
 import type { ClientConfig, TokenStore } from "../config.tsx"
-import type { LoginState, ModelInfo, ProvidersResponse, UserSettings } from "./types.ts"
+import type {
+  AgentChanges,
+  AgentFileName,
+  AgentInfo,
+  LoginState,
+  ModelInfo,
+  NewAgent,
+  ProvidersResponse,
+  UserSettings,
+} from "./types.ts"
 
 /** An error response from the server, with its message and HTTP status. */
 export class ApiError extends Error {
@@ -45,6 +54,45 @@ export class ApiClient {
     }
     this.tokens.clear()
   }
+
+  /* ---- Agents ---- */
+
+  async agents(): Promise<AgentInfo[]> {
+    const response = await this.send("GET", "/api/agents")
+    const body = await response.json()
+    return body.agents
+  }
+
+  async agent(agentId: string): Promise<AgentInfo> {
+    const response = await this.send("GET", agentPath(agentId))
+    return response.json()
+  }
+
+  async createAgent(input: NewAgent): Promise<AgentInfo> {
+    const response = await this.send("POST", "/api/agents", input)
+    return response.json()
+  }
+
+  async updateAgent(agentId: string, changes: AgentChanges): Promise<AgentInfo> {
+    const response = await this.send("PATCH", agentPath(agentId), changes)
+    return response.json()
+  }
+
+  async deleteAgent(agentId: string) {
+    await this.send("DELETE", agentPath(agentId))
+  }
+
+  async agentFile(agentId: string, fileName: AgentFileName): Promise<string> {
+    const response = await this.send("GET", `${agentPath(agentId)}/files/${fileName}`)
+    const body = await response.json()
+    return body.content
+  }
+
+  async saveAgentFile(agentId: string, fileName: AgentFileName, content: string) {
+    await this.send("PUT", `${agentPath(agentId)}/files/${fileName}`, { content })
+  }
+
+  /* ---- Providers and models ---- */
 
   async providers(): Promise<ProvidersResponse> {
     const response = await this.send("GET", "/api/providers")
@@ -115,6 +163,10 @@ export class ApiClient {
     }
     return response
   }
+}
+
+function agentPath(agentId: string): string {
+  return `/api/agents/${encodeURIComponent(agentId)}`
 }
 
 /** Better Auth's client, set up to send our token and save new ones. */

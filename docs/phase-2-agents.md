@@ -13,7 +13,7 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 | 2.3 | [Templates](#23--templates) | ✅ |
 | 2.4 | [Agent service](#24--agent-service) | ✅ |
 | 2.5 | [Agent routes](#25--agent-routes) | ✅ |
-| 2.6 | Agents on Home | |
+| 2.6 | [Agents on Home](#26--agents-on-home) | ✅ |
 | 2.7 | Agent page | |
 
 ---
@@ -331,3 +331,64 @@ The server tests now share a helper, [`test/helpers.ts`](../apps/server/test/hel
 
 ### What's next
 **2.6 — Agents on Home:** your agents as cards, and a "New agent" dialog.
+
+---
+
+## 2.6 — Agents on Home
+
+### What it does
+The home page lists your agents as cards, and **New agent** opens a dialog to create one with a name, a job and a model.
+
+### How it works
+
+New and changed files in `packages/client/src`:
+```
+lib/client.ts             + agents(), agent(), createAgent(), updateAgent(), deleteAgent(),
+                            agentFile(), saveAgentFile()      one method per route from 2.5
+lib/types.ts              + AgentInfo, NewAgent, AgentChanges, AgentFileName
+lib/model-groups.tsx      models grouped by provider for ModelPicker (moved out of
+                          DefaultModelCard so the agent forms can share it)
+screens/home/
+├── HomePage.tsx          the page: heading, "connect a provider" note, cards or empty state
+├── AgentCard.tsx         one agent: name, job, model, status
+├── NewAgentDialog.tsx    the create form
+└── use-agents.ts         useAgents(): the ["agents"] query
+```
+
+Creating an agent, from click to card:
+```
+"New agent"        HomePage sets isCreating = true → <NewAgentDialog> opens
+the form           name, job, and a ModelPicker that starts on your default model
+"Create agent"     submit() reads the form → create.mutate({ name, job, provider, model })
+                     → client.createAgent(...) → POST /api/agents       (2.5)
+                     → core.agents.create(...)                          (2.4)
+  error?           e.g. 409 "You already have an agent called Researcher"
+                     → shown in the dialog, which stays open
+  success          invalidateQueries(["agents"]) → useAgents() refetches → the new card appears
+                     → the dialog closes
+```
+
+### The ideas in there
+
+**Queries and mutations.** TanStack Query has two halves:
+- a **query** *reads* and caches (`useAgents()` → `["agents"]`);
+- a **mutation** *changes* something (`useMutation({ mutationFn: client.createAgent })`).
+
+After a mutation succeeds, you **invalidate** the queries it affected, and they refetch. The card list never has to be updated by hand: the server is the source of truth, and the list is just its latest answer.
+
+**One query key, many screens.** `useAgents()` can be called from any component; they all share the one cached `["agents"]` result and the one request. The same goes for `useModelGroups()`, which both the Default model card and the New agent dialog use.
+
+**Picked vs shown model.** The dialog keeps `pickedModel` (null until you choose) separate from `shownModel` (what's displayed: your pick, else your default, else the first available model). The default isn't copied into state, so if your models finish loading after the dialog opens, the default still shows up correctly.
+
+**Errors from the server, as-is.** The dialog doesn't re-check names; the server does (2.4), and `ApiClient` turns its `{ error }` into the message shown. Checks live in one place.
+
+### What it looks like
+A heading with **New agent** on the right, then a two-column grid of cards (one column on narrow windows). Each card: name, job (up to three lines), and a footer with the provider icon, the model's name and a status badge. With no agents, an empty state with its own **New agent** button.
+
+### How it fits
+- 2.7 makes each card open the agent's page.
+- Phase 3 makes the status badge live (`thinking`, `working`…) as agents run.
+- Phase 5 adds the agent's computer to the card.
+
+### What's next
+**2.7 — Agent page:** open an agent to edit its name, job, model and its three files, or delete it.

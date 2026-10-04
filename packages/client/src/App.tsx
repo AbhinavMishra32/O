@@ -22,7 +22,7 @@ import { useState } from "react"
 import { type ClientConfig, ConfigProvider } from "./config.tsx"
 import { ApiClient } from "./lib/client.ts"
 import { ClientProvider, useClient } from "./lib/context.tsx"
-import { Home } from "./screens/Home.tsx"
+import { HomePage } from "./screens/home/HomePage.tsx"
 import { Layout } from "./screens/Layout.tsx"
 import { Login } from "./screens/Login.tsx"
 import { ProvidersPage } from "./screens/providers/ProvidersPage.tsx"
@@ -31,7 +31,7 @@ import { ProvidersPage } from "./screens/providers/ProvidersPage.tsx"
 
 const rootRoute = createRootRoute({ component: Layout })
 
-const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home })
+const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage })
 
 const providersRoute = createRoute({
   getParentRoute: () => rootRoute,

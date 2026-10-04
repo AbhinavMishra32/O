@@ -57,3 +57,31 @@ export interface LoginState {
     allowEmpty: boolean
   }
 }
+
+/** An agent. Dates are milliseconds since 1970. */
+export interface AgentInfo {
+  id: string
+  name: string
+  job: string
+  provider: string | null
+  model: string | null
+  status: "idle" | "thinking" | "working" | "waiting" | "blocked"
+  createdAt: number
+  updatedAt: number
+}
+
+export interface NewAgent {
+  name: string
+  job?: string
+  provider?: string
+  model?: string
+}
+
+export interface AgentChanges {
+  name?: string
+  job?: string
+  provider?: string
+  model?: string
+}
+
+export type AgentFileName = "SOUL.md" | "USER.md" | "MEMORY.md"
