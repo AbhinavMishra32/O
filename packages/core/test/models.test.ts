@@ -1,0 +1,62 @@
+import { schema } from "@app/db"
+import { describe, expect, it } from "vitest"
+import { createTestCore } from "./helpers.ts"
+
+describe("models", () => {
+  it("lists providers with the featured ones first", () => {
+    const core = createTestCore()
+
+    const ids = core.models.providers().map((provider) => provider.id)
+
+    expect(ids[0]).toBe("anthropic")
+    expect(ids[1]).toBe("openai")
+    expect(ids.length).toBeGreaterThan(20)
+  })
+
+  it("saves an API key encrypted, and only that user can use it", async () => {
+    const core = createTestCore()
+
+    await core.models.saveApiKey("alice", "anthropic", "  sk-ant-abcdefgh1234  ")
+
+    const row = core.db.select().from(schema.providerCredential).get()
+    expect(row?.secret).not.toContain("sk-ant")
+    expect(row?.hint).toBe("…1234")
+
+    const aliceModels = await core.models.available("alice")
+    const aliceProviders = new Set(aliceModels.map((model) => model.provider))
+    expect(aliceProviders).toEqual(new Set(["anthropic"]))
+
+    const auth = await core.models.forUser("alice").getAuth("anthropic")
+    expect(auth?.auth.apiKey).toBe("sk-ant-abcdefgh1234")
+
+    expect(await core.models.available("bob")).toEqual([])
+  })
+
+  it("rejects unknown providers and empty keys", async () => {
+    const core = createTestCore()
+
+    await expect(core.models.saveApiKey("alice", "nope", "abc")).rejects.toThrow("Unknown provider")
+    await expect(core.models.saveApiKey("alice", "anthropic", "   ")).rejects.toThrow("empty")
+  })
+
+  it("removes a key", async () => {
+    const core = createTestCore()
+    await core.models.saveApiKey("alice", "openai", "sk-openai-xyz98765")
+
+    await core.models.remove("alice", "openai")
+
+    expect(core.models.saved("alice")).toEqual([])
+  })
+})
+
+describe("settings", () => {
+  it("stores the default model per user", () => {
+    const core = createTestCore()
+
+    core.settings.setDefaultModel("alice", "anthropic", "claude-sonnet-4-6")
+    core.settings.setDefaultModel("alice", "openai", "gpt-5")
+
+    expect(core.settings.get("alice")).toEqual({ defaultProvider: "openai", defaultModel: "gpt-5" })
+    expect(core.settings.get("bob")).toEqual({ defaultProvider: null, defaultModel: null })
+  })
+})

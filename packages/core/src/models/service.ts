@@ -1,30 +1,22 @@
+/**
+ * Everything about AI models for a user: which providers exist, which ones the
+ * user has connected, and which models they can use.
+ *
+ * Uses pi (`@earendil-works/pi-ai`), which knows every provider, how to call
+ * it, and how to sign in to it. Each user gets their own pi `Models` object,
+ * connected to their own credential store, so it only ever uses their keys.
+ */
 import type { DB } from "@app/db"
 import { schema } from "@app/db"
 import type { AuthContext, MutableModels } from "@earendil-works/pi-ai"
-import { builtinModels, builtinProviders } from "@earendil-works/pi-ai/providers/all"
+import { builtinModels } from "@earendil-works/pi-ai/providers/all"
 import { eq } from "drizzle-orm"
 import { InvalidRequestError } from "../errors.ts"
-import { createCredentialStore } from "../vault/credential-store.ts"
-import type { Cipher } from "../vault/crypto.ts"
+import type { Cipher } from "../vault/cipher.ts"
+import { UserCredentialStore } from "../vault/credential-store.ts"
+import { buildProviderCatalog, type ProviderInfo } from "./catalog.ts"
 
-/** Users only get the credentials they saved, never the server's env vars or files. */
-const isolatedAuth: AuthContext = {
-  env: async () => undefined,
-  fileExists: async () => false,
-}
-
-/** Shown first in pickers. Everything else follows alphabetically. */
-const FEATURED = ["anthropic", "openai", "google", "xai", "openrouter", "meta", "mistral", "deepseek", "groq"]
-
-export interface ProviderInfo {
-  id: string
-  name: string
-  keyLabel: string | null
-  subscription: string | null
-  modelCount: number
-  featured: boolean
-}
-
+/** A model the user can pick, e.g. Claude Sonnet from Anthropic. */
 export interface ModelInfo {
   provider: string
   id: string
@@ -33,6 +25,7 @@ export interface ModelInfo {
   contextWindow: number
 }
 
+/** A credential the user has saved, as the app may see it: never the secret itself. */
 export interface SavedCredential {
   provider: string
   kind: "apiKey" | "oauth"
@@ -40,80 +33,108 @@ export interface SavedCredential {
   createdAt: Date
 }
 
-export function createModelsService(db: DB, cipher: Cipher) {
-  const t = schema.providerCredential
-  const perUser = new Map<string, MutableModels>()
+/**
+ * By default pi also looks for keys in environment variables and config files
+ * on the machine. On a shared server that would mean every user silently uses
+ * the server's keys. This tells pi: there are no env vars and no files.
+ */
+const noMachineCredentials: AuthContext = {
+  env: async () => undefined,
+  fileExists: async () => false,
+}
 
-  /** A pi-ai `Models` collection that resolves auth from this user's vault. */
-  function forUser(userId: string): MutableModels {
-    let models = perUser.get(userId)
+export class ModelsService {
+  private db: DB
+  private cipher: Cipher
+  private catalog: ProviderInfo[] = buildProviderCatalog()
+
+  /** Built on first use and kept, one per user. */
+  private credentialStores = new Map<string, UserCredentialStore>()
+  private piModels = new Map<string, MutableModels>()
+
+  constructor(db: DB, cipher: Cipher) {
+    this.db = db
+    this.cipher = cipher
+  }
+
+  /** pi's models object for this user, wired to this user's credentials only. */
+  forUser(userId: string): MutableModels {
+    let models = this.piModels.get(userId)
     if (!models) {
       models = builtinModels({
-        credentials: createCredentialStore(db, cipher, userId),
-        authContext: isolatedAuth,
+        credentials: this.credentialStoreFor(userId),
+        authContext: noMachineCredentials,
       })
-      perUser.set(userId, models)
+      this.piModels.set(userId, models)
     }
     return models
   }
 
-  const catalog: ProviderInfo[] = builtinProviders()
-    .filter((p) => p.auth.apiKey?.login || p.auth.oauth)
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      keyLabel: p.auth.apiKey?.login ? p.auth.apiKey.name : null,
-      subscription: p.auth.oauth?.name ?? null,
-      modelCount: p.getModels().length,
-      featured: FEATURED.includes(p.id),
-    }))
-    .sort((a, b) => {
-      const fa = FEATURED.indexOf(a.id)
-      const fb = FEATURED.indexOf(b.id)
-      if (fa !== -1 || fb !== -1) return (fa === -1 ? 99 : fa) - (fb === -1 ? 99 : fb)
-      return a.name.localeCompare(b.name)
+  /** Every provider a user could connect. */
+  providers(): ProviderInfo[] {
+    return this.catalog
+  }
+
+  /** The credentials this user has saved: provider, kind and hint only. */
+  saved(userId: string): SavedCredential[] {
+    const table = schema.providerCredential
+    return this.db
+      .select({
+        provider: table.provider,
+        kind: table.kind,
+        hint: table.hint,
+        createdAt: table.createdAt,
+      })
+      .from(table)
+      .where(eq(table.userId, userId))
+      .all()
+  }
+
+  async saveApiKey(userId: string, providerId: string, key: string) {
+    const provider = this.catalog.find((p) => p.id === providerId)
+    if (!provider || provider.keyLabel === null) {
+      throw new InvalidRequestError(`Unknown provider: ${providerId}`)
+    }
+
+    const trimmedKey = key.trim()
+    if (trimmedKey === "") {
+      throw new InvalidRequestError("API key is empty")
+    }
+
+    const store = this.credentialStoreFor(userId)
+    await store.modify(providerId, async () => {
+      return { type: "api_key", key: trimmedKey }
     })
+  }
 
-  return {
-    forUser,
+  /** Remove an API key, or sign out of a subscription. */
+  async remove(userId: string, providerId: string) {
+    await this.forUser(userId).logout(providerId)
+  }
 
-    providers: (): ProviderInfo[] => catalog,
+  /** Every model from every provider this user has connected. */
+  async available(userId: string): Promise<ModelInfo[]> {
+    const models = await this.forUser(userId).getAvailable()
 
-    saved(userId: string): SavedCredential[] {
-      return db
-        .select({ provider: t.provider, kind: t.kind, hint: t.hint, createdAt: t.createdAt })
-        .from(t)
-        .where(eq(t.userId, userId))
-        .all()
-    },
+    const result: ModelInfo[] = []
+    for (const model of models) {
+      result.push({
+        provider: model.provider,
+        id: model.id,
+        name: model.name,
+        reasoning: model.reasoning,
+        contextWindow: model.contextWindow,
+      })
+    }
+    return result
+  }
 
-    async saveApiKey(userId: string, provider: string, key: string) {
-      if (!catalog.some((p) => p.id === provider && p.keyLabel))
-        throw new InvalidRequestError(`Unknown provider: ${provider}`)
-      const trimmed = key.trim()
-      if (!trimmed) throw new InvalidRequestError("API key is empty")
-      await createCredentialStore(db, cipher, userId).modify(provider, async () => ({
-        type: "api_key",
-        key: trimmed,
-      }))
-    },
-
-    async remove(userId: string, provider: string) {
-      await forUser(userId).logout(provider)
-    },
-
-    /** Chat models from providers this user has credentials for. */
-    async available(userId: string): Promise<ModelInfo[]> {
-      const models = await forUser(userId).getAvailable()
-      return models.map((m) => ({
-        provider: m.provider,
-        id: m.id,
-        name: m.name,
-        reasoning: m.reasoning,
-        contextWindow: m.contextWindow,
-      }))
-    },
+  private credentialStoreFor(userId: string): UserCredentialStore {
+    let store = this.credentialStores.get(userId)
+    if (!store) {
+      store = new UserCredentialStore(this.db, this.cipher, userId)
+      this.credentialStores.set(userId, store)
+    }
+    return store
   }
 }
-
-export type ModelsService = ReturnType<typeof createModelsService>

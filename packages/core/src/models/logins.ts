@@ -1,197 +1,297 @@
+/**
+ * Subscription sign-in: lets a user connect ChatGPT, Claude or GitHub Copilot
+ * by logging in with that provider (OAuth), instead of pasting an API key.
+ *
+ * pi already knows how to run each provider's sign-in. But pi's sign-in was made
+ * for a terminal: it calls us back with "show this link", "show this code" or
+ * "ask the user to paste something, and give me the answer".
+ *
+ * Our app is a different program, maybe on a different machine, so it can't
+ * see a terminal. Instead, this service runs the sign-in on the server and
+ * keeps a small `LoginState` object up to date. The app asks for that state
+ * every second and shows whatever it says.
+ *
+ *   start()   begin a sign-in, returns its id
+ *   get()     the current state (what the app polls)
+ *   answer()  send what the user typed into the app
+ *   cancel()  stop it
+ */
 import { randomUUID } from "node:crypto"
-import type { AuthEvent, AuthPrompt, MutableModels } from "@earendil-works/pi-ai"
+import type { AuthEvent, AuthInteraction, AuthPrompt, MutableModels } from "@earendil-works/pi-ai"
 import { InvalidRequestError, NotFoundError } from "../errors.ts"
+import type { ModelsService } from "./service.ts"
 
+/** What the app needs to show for a sign-in in progress. */
 export interface LoginState {
   id: string
   provider: string
-  status: "starting" | "waiting" | "prompt" | "connected" | "error" | "cancelled"
+  status: "starting" | "waiting" | "prompt" | "connected" | "error"
   message: string
-  /** A page the user has to open: the sign-in page, or where to type a device code. */
+  /** A page the user should open: the sign-in page, or where to type a device code. */
   url?: string
-  /** A device code to type on `url` (GitHub Copilot). */
+  /** A code the user types on `url` (GitHub Copilot). */
   code?: string
-  /** Set while the flow is waiting for the user to type something. */
-  prompt?: { message: string; placeholder?: string; allowEmpty: boolean }
+  /** Set when the user should type something into the app. */
+  prompt?: {
+    message: string
+    placeholder?: string
+    /** Whether an empty answer is allowed (Copilot: empty = github.com). */
+    allowEmpty: boolean
+  }
 }
 
-interface Flow {
+/** Everything about one sign-in, including what the app doesn't see. */
+interface LoginFlow {
+  id: string
   userId: string
+  provider: string
+  providerName: string
   state: LoginState
-  controller: AbortController
-  answer?: { resolve(value: string): void; reject(error: Error): void }
-  expires: number
+  /** Aborting this stops pi's sign-in. */
+  abortController: AbortController
+  /** Set while pi is waiting for the user to type something. */
+  pendingAnswer?: PendingAnswer
+  /** When this flow gets thrown away. */
+  expiresAt: number
 }
 
-const FLOW_TTL_MS = 15 * 60_000
+/** The two ends of a promise pi is waiting on: call one to give pi its answer. */
+interface PendingAnswer {
+  resolve: (value: string) => void
+  reject: (error: Error) => void
+}
 
-/**
- * Runs pi's OAuth flows on the server and exposes them as pollable state, so any
- * client (desktop, web, phone) can drive a sign-in. pi persists the resulting
- * credential through the user's vault-backed credential store.
- */
-export function createLoginService(
-  modelsFor: (userId: string) => MutableModels,
-  /** Stable ID of this server install. OpenAI's ChatGPT sign-in sends it as the host ID. */
-  getDeviceId: () => string,
-) {
-  const flows = new Map<string, Flow>()
+/** A sign-in nobody finished is thrown away after this long. */
+const ABANDONED_AFTER_MS = 15 * 60 * 1000
 
-  const sweep = () => {
-    const now = Date.now()
-    for (const [id, flow] of flows) if (flow.expires < now) cancel(flow.userId, id)
+/** A finished sign-in stays readable this long, so the app can see "connected" or the error. */
+const KEEP_FINISHED_FOR_MS = 60 * 1000
+
+export class LoginService {
+  private models: ModelsService
+  private deviceId: string
+  private flows = new Map<string, LoginFlow>()
+
+  /**
+   * @param deviceId a stable ID for this server install; ChatGPT sign-in sends it to OpenAI.
+   */
+  constructor(models: ModelsService, deviceId: string) {
+    this.models = models
+    this.deviceId = deviceId
   }
 
-  function update(flow: Flow, next: Omit<LoginState, "id" | "provider">) {
-    flow.state = { id: flow.state.id, provider: flow.state.provider, ...next }
+  start(userId: string, provider: string): LoginState {
+    this.forgetExpiredFlows()
+
+    const piModels = this.models.forUser(userId)
+    const oauth = piModels.getProvider(provider)?.auth.oauth
+    if (!oauth) {
+      throw new InvalidRequestError("Subscription sign-in is not available for this provider")
+    }
+
+    // Only one sign-in per provider at a time.
+    this.cancelFlowsFor(userId, provider)
+
+    const id = randomUUID()
+    const flow: LoginFlow = {
+      id,
+      userId,
+      provider,
+      providerName: oauth.name,
+      state: { id, provider, status: "starting", message: `Starting ${oauth.name} sign-in…` },
+      abortController: new AbortController(),
+      expiresAt: Date.now() + ABANDONED_AFTER_MS,
+    }
+    this.flows.set(id, flow)
+
+    // Runs in the background. Meanwhile the app polls get() to follow along.
+    void this.runSignIn(flow, piModels)
+
+    return flow.state
   }
 
-  function announce(flow: Flow, event: AuthEvent) {
+  get(userId: string, flowId: string): LoginState {
+    const flow = this.findOwnFlow(userId, flowId)
+    return flow.state
+  }
+
+  /** The user typed something into the app (a pasted URL, a code, an Enterprise domain). */
+  answer(userId: string, flowId: string, value: string) {
+    const flow = this.findOwnFlow(userId, flowId)
+
+    const pendingAnswer = flow.pendingAnswer
+    if (!pendingAnswer) {
+      throw new InvalidRequestError("This sign-in is not waiting for input")
+    }
+    flow.pendingAnswer = undefined
+
+    this.setState(flow, {
+      status: "waiting",
+      message: "Finishing sign-in…",
+      url: flow.state.url,
+      code: flow.state.code,
+    })
+
+    // Hand the answer to pi, which carries on from where it was waiting.
+    pendingAnswer.resolve(value.trim())
+  }
+
+  cancel(userId: string, flowId: string) {
+    const flow = this.flows.get(flowId)
+    if (!flow || flow.userId !== userId) {
+      return
+    }
+
+    flow.abortController.abort()
+    if (flow.pendingAnswer) {
+      flow.pendingAnswer.reject(new Error("Sign-in cancelled"))
+    }
+    this.flows.delete(flowId)
+  }
+
+  /** Runs pi's sign-in from start to finish, updating the flow's state along the way. */
+  private async runSignIn(flow: LoginFlow, piModels: MutableModels) {
+    const interaction: AuthInteraction = {
+      signal: flow.abortController.signal,
+      notify: (event) => this.handleEvent(flow, event),
+      prompt: (prompt) => this.handlePrompt(flow, prompt),
+    }
+    const options = { getDeviceId: () => this.deviceId }
+
+    try {
+      // pi saves the tokens through the user's credential store when this succeeds.
+      await piModels.login(flow.provider, "oauth", interaction, options)
+
+      if (!flow.abortController.signal.aborted) {
+        this.setState(flow, { status: "connected", message: `${flow.providerName} connected` })
+      }
+    } catch (error) {
+      // A cancelled sign-in fails too, but nobody is watching it any more.
+      if (!flow.abortController.signal.aborted) {
+        this.setState(flow, { status: "error", message: friendlyErrorMessage(error) })
+      }
+    }
+
+    flow.expiresAt = Date.now() + KEEP_FINISHED_FOR_MS
+  }
+
+  /** pi telling us something to show: a link, a device code, or progress text. */
+  private handleEvent(flow: LoginFlow, event: AuthEvent) {
     if (event.type === "auth_url") {
-      update(flow, {
+      this.setState(flow, {
         status: "waiting",
-        url: event.url,
         message: event.instructions ?? "Finish signing in in your browser.",
+        url: event.url,
       })
-    } else if (event.type === "device_code") {
-      update(flow, {
+      return
+    }
+
+    if (event.type === "device_code") {
+      this.setState(flow, {
         status: "waiting",
+        message: "Enter this code in your browser to finish signing in.",
         url: event.verificationUri,
         code: event.userCode,
-        message: "Enter this code in your browser to finish signing in.",
       })
-    } else {
-      // Progress text keeps whatever link, code or paste box is already showing.
-      const { id: _id, provider: _provider, ...rest } = flow.state
-      update(flow, { ...rest, message: event.message })
+      return
     }
+
+    // "info" or "progress": change the text, keep showing any link, code or text box.
+    flow.state = { ...flow.state, message: event.message }
   }
 
-  function ask(flow: Flow, prompt: AuthPrompt): Promise<string> {
-    // The only select is "browser or headless?". Browser login keeps a paste fallback, so pick it.
-    if (prompt.type === "select") return Promise.resolve(prompt.options[0]?.id ?? "")
+  /**
+   * pi asking a question. We show a text box in the app and return a promise
+   * that resolves when the user answers (see answer()).
+   */
+  private handlePrompt(flow: LoginFlow, prompt: AuthPrompt): Promise<string> {
+    // pi's only multiple-choice question is "sign in with the browser, or paste a code?".
+    // Browser sign-in still offers a paste box as a backup, so always pick the first option: browser.
+    if (prompt.type === "select") {
+      const browserOption = prompt.options[0]
+      return Promise.resolve(browserOption ? browserOption.id : "")
+    }
+
+    this.setState(flow, {
+      status: "prompt",
+      message: flow.state.message,
+      url: flow.state.url,
+      code: flow.state.code,
+      prompt: {
+        message: prompt.message,
+        placeholder: prompt.placeholder,
+        allowEmpty: prompt.type === "text",
+      },
+    })
 
     return new Promise<string>((resolve, reject) => {
-      const settle =
-        <T>(fn: (value: T) => void) =>
-        (value: T) => {
-          if (flow.answer === entry) flow.answer = undefined
-          prompt.signal?.removeEventListener("abort", abandon)
-          fn(value)
+      const pendingAnswer: PendingAnswer = { resolve, reject }
+      flow.pendingAnswer = pendingAnswer
+
+      // Claude and ChatGPT show the paste box and, at the same time, wait for the
+      // browser to redirect back. If the redirect arrives first, pi cancels the
+      // question: hide the box and let pi finish on its own.
+      prompt.signal?.addEventListener("abort", () => {
+        const stillWaitingForThisAnswer = flow.pendingAnswer === pendingAnswer
+        if (!stillWaitingForThisAnswer) {
+          return
         }
-      // Claude and ChatGPT race a paste box against a localhost callback and abort the box when the callback wins.
-      const abandon = () => {
-        settle(reject)(new Error("Sign-in completed in the browser"))
-        update(flow, { status: "waiting", message: "Finishing sign-in…" })
-      }
-      const entry = { resolve: settle(resolve), reject: settle(reject) }
-      flow.answer = entry
-      prompt.signal?.addEventListener("abort", abandon, { once: true })
-      update(flow, {
-        status: "prompt",
-        message: flow.state.message,
-        url: flow.state.url,
-        code: flow.state.code,
-        // A blank answer only means something for free text (Copilot: blank = github.com).
-        prompt: {
-          message: prompt.message,
-          placeholder: prompt.placeholder,
-          allowEmpty: prompt.type === "text",
-        },
+
+        flow.pendingAnswer = undefined
+        this.setState(flow, { status: "waiting", message: "Finishing sign-in…" })
+        reject(new Error("Sign-in completed in the browser"))
       })
     })
   }
 
-  function owned(userId: string, id: string): Flow {
-    const flow = flows.get(id)
-    if (!flow || flow.userId !== userId) throw new NotFoundError("Sign-in not found")
+  /** Replace the state the app sees, keeping the flow's id and provider. */
+  private setState(flow: LoginFlow, state: Omit<LoginState, "id" | "provider">) {
+    flow.state = { id: flow.id, provider: flow.provider, ...state }
+  }
+
+  /** The flow, if it exists and belongs to this user. Otherwise "not found", so ids reveal nothing. */
+  private findOwnFlow(userId: string, flowId: string): LoginFlow {
+    const flow = this.flows.get(flowId)
+    if (!flow || flow.userId !== userId) {
+      throw new NotFoundError("Sign-in not found")
+    }
     return flow
   }
 
-  function cancel(userId: string, id: string) {
-    const flow = flows.get(id)
-    if (!flow || flow.userId !== userId) return
-    flow.controller.abort()
-    flow.answer?.reject(new Error("Sign-in cancelled"))
-    flows.delete(id)
-  }
-
-  return {
-    start(userId: string, provider: string): LoginState {
-      sweep()
-      const models = modelsFor(userId)
-      const oauth = models.getProvider(provider)?.auth.oauth
-      if (!oauth) throw new InvalidRequestError("Subscription sign-in is not available for this provider")
-      // One sign-in per provider at a time.
-      for (const [id, flow] of flows)
-        if (flow.userId === userId && flow.state.provider === provider) cancel(userId, id)
-
-      const id = randomUUID()
-      const controller = new AbortController()
-      const flow: Flow = {
-        userId,
-        controller,
-        expires: Date.now() + FLOW_TTL_MS,
-        state: { id, provider, status: "starting", message: `Starting ${oauth.name} sign-in…` },
+  private cancelFlowsFor(userId: string, provider: string) {
+    for (const flow of this.flows.values()) {
+      if (flow.userId === userId && flow.provider === provider) {
+        this.cancel(userId, flow.id)
       }
-      flows.set(id, flow)
+    }
+  }
 
-      models
-        .login(
-          provider,
-          "oauth",
-          {
-            signal: controller.signal,
-            notify: (event) => announce(flow, event),
-            prompt: (prompt) => ask(flow, prompt),
-          },
-          { getDeviceId },
-        )
-        .then(() => {
-          if (!controller.signal.aborted)
-            update(flow, { status: "connected", message: `${oauth.name} connected` })
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) update(flow, { status: "error", message: errorMessage(error) })
-        })
-        .finally(() => {
-          // Keep the final state briefly so the client can read it, then forget the flow.
-          flow.expires = Math.min(flow.expires, Date.now() + 60_000)
-        })
-
-      return flow.state
-    },
-
-    get: (userId: string, id: string): LoginState => owned(userId, id).state,
-
-    answer(userId: string, id: string, value: string) {
-      const flow = owned(userId, id)
-      if (!flow.answer) throw new InvalidRequestError("This sign-in is not waiting for input")
-      const answer = flow.answer
-      flow.answer = undefined
-      update(flow, {
-        status: "waiting",
-        url: flow.state.url,
-        code: flow.state.code,
-        message: "Finishing sign-in…",
-      })
-      answer.resolve(value.trim())
-    },
-
-    cancel,
+  private forgetExpiredFlows() {
+    const now = Date.now()
+    for (const flow of this.flows.values()) {
+      if (flow.expiresAt < now) {
+        this.cancel(flow.userId, flow.id)
+      }
+    }
   }
 }
 
-function errorMessage(error: unknown): string {
+/**
+ * A short message the user can understand. Providers' token errors often
+ * include request URLs and response bodies, which shouldn't be shown.
+ */
+function friendlyErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
-  if (message.includes("invalid_grant")) return "That code was wrong or has expired. Try again."
-  // Token exchange errors echo request URLs and response bodies; keep only the summary.
-  return (
-    message
-      .split(/\n| url=/)[0]
-      ?.trim()
-      .slice(0, 200) || "Sign-in failed"
-  )
-}
 
-export type LoginService = ReturnType<typeof createLoginService>
+  if (message.includes("invalid_grant")) {
+    return "That code was wrong or has expired. Try again."
+  }
+
+  // Keep only the first line, and only the part before any " url=…".
+  const firstLine = message.split("\n")[0] ?? ""
+  const summary = (firstLine.split(" url=")[0] ?? "").trim()
+  if (summary === "") {
+    return "Sign-in failed"
+  }
+  return summary.slice(0, 200)
+}

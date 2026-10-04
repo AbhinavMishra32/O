@@ -1,3 +1,6 @@
+/**
+ * Per-user preferences. For now just the default model, which new agents start with.
+ */
 import type { DB } from "@app/db"
 import { schema } from "@app/db"
 import { eq } from "drizzle-orm"
@@ -7,19 +10,35 @@ export interface UserSettings {
   defaultModel: string | null
 }
 
-export function createSettingsService(db: DB) {
-  const t = schema.userSettings
-  return {
-    get(userId: string): UserSettings {
-      const row = db.select().from(t).where(eq(t.userId, userId)).get()
-      return { defaultProvider: row?.defaultProvider ?? null, defaultModel: row?.defaultModel ?? null }
-    },
-    setDefaultModel(userId: string, provider: string, model: string) {
-      const set = { defaultProvider: provider, defaultModel: model }
-      db.insert(t)
-        .values({ userId, ...set })
-        .onConflictDoUpdate({ target: t.userId, set })
-        .run()
-    },
+const table = schema.userSettings
+
+export class SettingsService {
+  private db: DB
+
+  constructor(db: DB) {
+    this.db = db
+  }
+
+  get(userId: string): UserSettings {
+    const row = this.db.select().from(table).where(eq(table.userId, userId)).get()
+    if (!row) {
+      return { defaultProvider: null, defaultModel: null }
+    }
+    return { defaultProvider: row.defaultProvider, defaultModel: row.defaultModel }
+  }
+
+  setDefaultModel(userId: string, provider: string, model: string) {
+    const values = { defaultProvider: provider, defaultModel: model }
+
+    const existing = this.db.select().from(table).where(eq(table.userId, userId)).get()
+    if (existing) {
+      this.db.update(table).set(values).where(eq(table.userId, userId)).run()
+      return
+    }
+
+    this.db
+      .insert(table)
+      .values({ userId, ...values })
+      .run()
   }
 }
