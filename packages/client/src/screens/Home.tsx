@@ -1,3 +1,7 @@
+/**
+ * The home page. Will list your agents (Phase 2). For now: a nudge to connect
+ * a model provider, and an empty state.
+ */
 import {
   Alert,
   AlertDescription,
@@ -8,22 +12,20 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@opaline/ui"
-import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { useClient } from "../lib/context.tsx"
+import { useProviders } from "./providers/use-providers.ts"
 
 export function Home() {
-  const client = useClient()
-  const providers = useQuery({ queryKey: ["providers"], queryFn: client.providers })
-  const noKeys = providers.data && providers.data.saved.length === 0
+  const providers = useProviders()
+  const hasNoProviders = providers.data !== undefined && providers.data.saved.length === 0
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6 p-8">
-      {noKeys && (
+      {hasNoProviders && (
         <Alert>
           <AlertTitle>Connect a model provider</AlertTitle>
           <AlertDescription>
-            Agents need an LLM to think with. Add an API key to get started.
+            Agents need an AI model to think with. Sign in with a subscription or add an API key.
           </AlertDescription>
           <div className="mt-3">
             <Link to="/settings/providers" className={buttonVariants({ size: "sm" })}>

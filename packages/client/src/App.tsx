@@ -1,3 +1,14 @@
+/**
+ * The whole UI. The desktop app and the web app both render <ClientApp>,
+ * each with its own config (see config.tsx).
+ *
+ * Wrapping order, outside in:
+ *   ConfigProvider       useConfig(): server address, token store, desktop or web
+ *   ClientProvider       useClient(): the one object that talks to the server
+ *   QueryClientProvider  useQuery(): fetching and caching server data
+ *   TooltipProvider      Opaline tooltips
+ *   Gate                 signed out → sign-in screen; signed in → the app's pages
+ */
 import { TooltipProvider } from "@opaline/ui"
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import {
@@ -9,44 +20,56 @@ import {
 } from "@tanstack/react-router"
 import { useState } from "react"
 import { type ClientConfig, ConfigProvider } from "./config.tsx"
-import { createClient } from "./lib/client.ts"
+import { ApiClient } from "./lib/client.ts"
 import { ClientProvider, useClient } from "./lib/context.tsx"
 import { Home } from "./screens/Home.tsx"
 import { Layout } from "./screens/Layout.tsx"
 import { Login } from "./screens/Login.tsx"
-import { Providers } from "./screens/Providers.tsx"
+import { ProvidersPage } from "./screens/providers/ProvidersPage.tsx"
+
+/* ---- Pages ---- */
 
 const rootRoute = createRootRoute({ component: Layout })
-const routeTree = rootRoute.addChildren([
-  createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/settings/providers", component: Providers }),
-])
 
-// Hash history works the same from a web origin and from the desktop app's custom protocol.
-function makeRouter() {
+const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home })
+
+const providersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/providers",
+  component: ProvidersPage,
+})
+
+const routeTree = rootRoute.addChildren([homeRoute, providersRoute])
+
+/**
+ * URLs look like `#/settings/providers`. The part after # never goes to a
+ * server, so this works the same on http:// (web) and app:// (desktop).
+ */
+function createAppRouter() {
   return createRouter({ routeTree, history: createHashHistory() })
 }
 
+// Tells TanStack Router about our routes, so <Link to="…"> is type-checked.
 declare module "@tanstack/react-router" {
   interface Register {
-    router: ReturnType<typeof makeRouter>
+    router: ReturnType<typeof createAppRouter>
   }
 }
 
-/** The whole client UI. Desktop, web (and later mobile web views) render this. */
+/* ---- App ---- */
+
 export function ClientApp({ config }: { config: ClientConfig }) {
-  const [state] = useState(() => ({
-    client: createClient(config),
-    queryClient: new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } }),
-    router: makeRouter(),
-  }))
+  // Created once, on first render, and kept for the life of the app.
+  const [client] = useState(() => new ApiClient(config))
+  const [queryClient] = useState(() => createQueryClient())
+  const [router] = useState(() => createAppRouter())
 
   return (
     <ConfigProvider config={config}>
-      <ClientProvider client={state.client}>
-        <QueryClientProvider client={state.queryClient}>
+      <ClientProvider client={client}>
+        <QueryClientProvider client={queryClient}>
           <TooltipProvider>
-            <Gate router={state.router} />
+            <Gate router={router} />
           </TooltipProvider>
         </QueryClientProvider>
       </ClientProvider>
@@ -54,21 +77,42 @@ export function ClientApp({ config }: { config: ClientConfig }) {
   )
 }
 
-/** Signed out → the sign-in screen. Signed in → the app. */
-function Gate({ router }: { router: ReturnType<typeof makeRouter> }) {
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        refetchOnWindowFocus: false,
+      },
+    },
+  })
+}
+
+/** Asks the server "who am I?" and shows the right thing. */
+function Gate({ router }: { router: ReturnType<typeof createAppRouter> }) {
   const client = useClient()
+
   const session = useQuery({
     queryKey: ["session"],
     queryFn: async () => {
-      const { data, error } = await client.auth.getSession()
-      if (error) throw new Error(error.message ?? "Can't reach the server")
-      return data ?? null
+      const result = await client.auth.getSession()
+      if (result.error) {
+        throw new Error(result.error.message ?? "Can't reach the server")
+      }
+      // null means "not signed in".
+      return result.data ?? null
     },
   })
 
-  if (session.isPending) return null
-  if (session.error) return <ServerUnreachable message={session.error.message} />
-  if (!session.data) return <Login />
+  if (session.isPending) {
+    return null
+  }
+  if (session.error) {
+    return <ServerUnreachable message={session.error.message} />
+  }
+  if (session.data === null) {
+    return <Login />
+  }
   return <RouterProvider router={router} />
 }
 

@@ -8,6 +8,6 @@ if (!root) throw new Error("#root missing")
 
 createRoot(root).render(
   <StrictMode>
-    <ClientApp config={{ serverUrl: "", tokens: localStorageTokens(), shell: { kind: "web" } }} />
+    <ClientApp config={{ serverUrl: "", tokens: localStorageTokens, shell: { kind: "web" } }} />
   </StrictMode>,
 )

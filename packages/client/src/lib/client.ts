@@ -1,108 +1,152 @@
+/**
+ * The only place the UI talks to the server.
+ *
+ * - `client.auth` is Better Auth's client: sign up, sign in, sign out, session.
+ * - Every other method is one API route.
+ *
+ * Every request carries the user's bearer token. After signing in, the server
+ * sends a new token in the `set-auth-token` header, and we save it.
+ */
 import { createAuthClient } from "better-auth/react"
-import type { ClientConfig } from "../config.tsx"
+import type { ClientConfig, TokenStore } from "../config.tsx"
+import type { LoginState, ModelInfo, ProvidersResponse, UserSettings } from "./types.ts"
 
-/** Typed shapes returned by the server. Kept here until they move to @app/protocol. */
-export interface ProviderInfo {
-  id: string
-  name: string
-  keyLabel: string | null
-  subscription: string | null
-  modelCount: number
-  featured: boolean
-}
-export interface SavedCredential {
-  provider: string
-  kind: "apiKey" | "oauth"
-  hint: string
-  createdAt: number
-}
-export interface ModelInfo {
-  provider: string
-  id: string
-  name: string
-  reasoning: boolean
-  contextWindow: number
-}
-export interface UserSettings {
-  defaultProvider: string | null
-  defaultModel: string | null
-}
-
-/** A subscription sign-in running on the server. */
-export interface LoginState {
-  id: string
-  provider: string
-  status: "starting" | "waiting" | "prompt" | "connected" | "error" | "cancelled"
-  message: string
-  url?: string
-  code?: string
-  prompt?: { message: string; placeholder?: string; allowEmpty: boolean }
-}
-
+/** An error response from the server, with its message and HTTP status. */
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  status: number
+
+  constructor(message: string, status: number) {
     super(message)
+    this.status = status
   }
 }
 
-/** One place that knows how to talk to the server: auth client + JSON API. */
-export function createClient(config: ClientConfig) {
-  const origin = config.serverUrl || window.location.origin
-  const { tokens } = config
+export class ApiClient {
+  auth: AuthClient
+  private serverUrl: string
+  private tokens: TokenStore
 
-  const auth = createAuthClient({
-    baseURL: origin,
+  constructor(config: ClientConfig) {
+    // An empty serverUrl means "same origin" (the web app, where Vite forwards /api to the server).
+    if (config.serverUrl === "") {
+      this.serverUrl = window.location.origin
+    } else {
+      this.serverUrl = config.serverUrl
+    }
+    this.tokens = config.tokens
+    this.auth = createBetterAuthClient(this.serverUrl, this.tokens)
+  }
+
+  async signOut() {
+    try {
+      await this.auth.signOut()
+    } catch {
+      // Even if the server can't be reached, forget the token on this device.
+    }
+    this.tokens.clear()
+  }
+
+  async providers(): Promise<ProvidersResponse> {
+    const response = await this.send("GET", "/api/providers")
+    return response.json()
+  }
+
+  async saveKey(provider: string, key: string) {
+    await this.send("PUT", `/api/providers/${encodeURIComponent(provider)}/key`, { key })
+  }
+
+  async removeKey(provider: string) {
+    await this.send("DELETE", `/api/providers/${encodeURIComponent(provider)}/key`)
+  }
+
+  async models(): Promise<ModelInfo[]> {
+    const response = await this.send("GET", "/api/models")
+    const body = await response.json()
+    return body.models
+  }
+
+  async settings(): Promise<UserSettings> {
+    const response = await this.send("GET", "/api/settings")
+    return response.json()
+  }
+
+  async setDefaultModel(provider: string, model: string) {
+    await this.send("PUT", "/api/settings/default-model", { provider, model })
+  }
+
+  async startLogin(provider: string): Promise<LoginState> {
+    const response = await this.send("POST", "/api/logins", { provider })
+    return response.json()
+  }
+
+  async login(loginId: string): Promise<LoginState> {
+    const response = await this.send("GET", `/api/logins/${encodeURIComponent(loginId)}`)
+    return response.json()
+  }
+
+  async answerLogin(loginId: string, value: string) {
+    await this.send("POST", `/api/logins/${encodeURIComponent(loginId)}/answer`, { value })
+  }
+
+  async cancelLogin(loginId: string) {
+    await this.send("DELETE", `/api/logins/${encodeURIComponent(loginId)}`)
+  }
+
+  /** Sends one request with the bearer token. Throws an ApiError if the server says no. */
+  private async send(method: string, path: string, body?: unknown): Promise<Response> {
+    const headers: Record<string, string> = {}
+
+    const token = this.tokens.get()
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    }
+
+    let jsonBody: string | undefined
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json"
+      jsonBody = JSON.stringify(body)
+    }
+
+    const response = await fetch(this.serverUrl + path, { method, headers, body: jsonBody })
+
+    if (!response.ok) {
+      const message = await readErrorMessage(response)
+      throw new ApiError(message, response.status)
+    }
+    return response
+  }
+}
+
+/** Better Auth's client, set up to send our token and save new ones. */
+function createBetterAuthClient(serverUrl: string, tokens: TokenStore) {
+  return createAuthClient({
+    baseURL: serverUrl,
     fetchOptions: {
-      auth: { type: "Bearer", token: () => tokens.get() ?? "" },
-      onSuccess: (ctx) => {
-        const token = ctx.response.headers.get("set-auth-token")
-        if (token) tokens.set(token)
+      auth: {
+        type: "Bearer",
+        token: () => tokens.get() ?? "",
+      },
+      onSuccess: (context) => {
+        const newToken = context.response.headers.get("set-auth-token")
+        if (newToken) {
+          tokens.set(newToken)
+        }
       },
     },
   })
-
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const token = tokens.get()
-    const res = await fetch(`${origin}${path}`, {
-      method,
-      headers: {
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-    if (!res.ok) {
-      const data = (await res.json().catch(() => null)) as { error?: string } | null
-      throw new ApiError(data?.error ?? `Request failed (${res.status})`, res.status)
-    }
-    return (res.status === 204 ? undefined : await res.json()) as T
-  }
-
-  return {
-    auth,
-    async signOut() {
-      await auth.signOut().catch(() => {})
-      tokens.clear()
-    },
-    providers: () =>
-      request<{ providers: ProviderInfo[]; saved: SavedCredential[] }>("GET", "/api/providers"),
-    saveKey: (provider: string, key: string) =>
-      request<void>("PUT", `/api/providers/${encodeURIComponent(provider)}/key`, { key }),
-    removeKey: (provider: string) =>
-      request<void>("DELETE", `/api/providers/${encodeURIComponent(provider)}/key`),
-    startLogin: (provider: string) => request<LoginState>("POST", "/api/logins", { provider }),
-    login: (id: string) => request<LoginState>("GET", `/api/logins/${encodeURIComponent(id)}`),
-    answerLogin: (id: string, value: string) =>
-      request<void>("POST", `/api/logins/${encodeURIComponent(id)}/answer`, { value }),
-    cancelLogin: (id: string) => request<void>("DELETE", `/api/logins/${encodeURIComponent(id)}`),
-    models: () => request<{ models: ModelInfo[] }>("GET", "/api/models"),
-    settings: () => request<UserSettings>("GET", "/api/settings"),
-    setDefaultModel: (provider: string, model: string) =>
-      request<void>("PUT", "/api/settings/default-model", { provider, model }),
-  }
 }
 
-export type Client = ReturnType<typeof createClient>
+type AuthClient = ReturnType<typeof createBetterAuthClient>
+
+/** The server sends errors as { error: "message" }. */
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = await response.json()
+    if (typeof body.error === "string") {
+      return body.error
+    }
+  } catch {
+    // Not JSON. Fall through to a generic message.
+  }
+  return `Request failed (${response.status})`
+}

@@ -8,7 +8,8 @@
       "!**/.output",
       "!**/routeTree.gen.ts",
       "!**/drizzle",
-      "!**/.claude"
+      "!**/.claude",
+      "!**/.kilo"
     ]
   },
   "formatter": {

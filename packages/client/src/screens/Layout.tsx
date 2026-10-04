@@ -1,3 +1,7 @@
+/**
+ * The frame around every signed-in page: a top bar with navigation and sign
+ * out, and the current page below it.
+ */
 import { brand } from "@app/brand"
 import { Button, cn } from "@opaline/ui"
 import { useQueryClient } from "@tanstack/react-query"
@@ -19,8 +23,8 @@ export function Layout() {
     await queryClient.resetQueries()
   }
 
-  const nav = "rounded-md px-2 py-1 text-ui text-muted-foreground hover:text-foreground"
-  const active = { className: cn(nav, "bg-muted text-foreground") }
+  const linkStyle = "rounded-md px-2 py-1 text-ui text-muted-foreground hover:text-foreground"
+  const activeLinkStyle = { className: cn(linkStyle, "bg-muted text-foreground") }
 
   return (
     <div className="flex h-full flex-col">
@@ -32,10 +36,10 @@ export function Layout() {
       >
         <span className="text-content font-semibold tracking-[-0.01em]">{brand.name}</span>
         <nav className="flex items-center gap-1">
-          <Link to="/" className={nav} activeProps={active} activeOptions={{ exact: true }}>
+          <Link to="/" className={linkStyle} activeProps={activeLinkStyle} activeOptions={{ exact: true }}>
             Agents
           </Link>
-          <Link to="/settings/providers" className={nav} activeProps={active}>
+          <Link to="/settings/providers" className={linkStyle} activeProps={activeLinkStyle}>
             Providers
           </Link>
         </nav>
