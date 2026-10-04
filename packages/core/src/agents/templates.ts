@@ -6,7 +6,7 @@
  * points: the user can edit them on the agent page, and from Phase 4 the agent
  * can update USER.md and MEMORY.md itself.
  */
-import type { AgentFileName } from "./home.ts"
+import type { AgentFileName } from "./files.ts"
 
 export interface TemplateInput {
   agentName: string

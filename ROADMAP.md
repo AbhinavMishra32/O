@@ -84,26 +84,26 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 🚧 **In progress.** 📖 [docs/phase-2-agents.md](docs/phase-2-agents.md) explains each finished substep.
 
-**Goal:** each user can create agents like "Researcher" or "Coder". An agent has a name, a job, a soul, and its own folder on disk. No chatting yet.
+**Goal:** each user can create agents like "Researcher" or "Coder". An agent has a name, a job, a model, and its own SOUL.md / USER.md / MEMORY.md, all stored in the server's database. No chatting yet.
 
 **You'll see:** Home lists *your* agents as cards. "New agent" asks for a name, what it does, and a model. Opening an agent shows its profile and lets you read and edit its `SOUL.md`, `USER.md` and `MEMORY.md`. Another user signing in sees only their own agents.
 
 | Substep | What gets coded |
 |---|---|
 | 2.1 Agent table | `packages/db/src/schema/agents.ts`: id, **userId**, name, job, provider, model, status, createdAt, plus a migration. |
-| 2.2 Agent folder | `core/agents/home.ts`: `users/<userId>/agents/<agentId>/` with SOUL/USER/MEMORY + `skills/`. Safe paths only. |
+| 2.2 Agent files | `agent_file` table + `core/agents/files.ts`: SOUL.md / USER.md / MEMORY.md as rows, 100 KB max each. |
 | 2.3 Templates | `core/agents/templates/`: starter SOUL.md / USER.md / MEMORY.md filled with name and job. |
-| 2.4 Agent service | `core/agents/service.ts`: create, list, get, update, remove. Writes the row **and** the folder, and undoes one if the other fails. Tests for isolation between users. |
+| 2.4 Agent service | `core/agents/service.ts`: create, list, get, update, remove. Creates the agent and its three files in **one transaction**. Tests for isolation between users. |
 | 2.5 Agent routes | `routes/agents.ts`: `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET/PUT /api/agents/:id/files/:name`. API tests. |
 | 2.6 Agents on Home | Client: agent cards, empty state, `NewAgentDialog`. |
 | 2.7 Agent page | Client: profile, model picker, file editor for SOUL/USER/MEMORY. Opaline additions if needed (e.g. a markdown editor). |
 
 **Decisions**
-- **DB vs files.** Things you *query* (name, status, model) go in the DB. Things the *agent reads as text* (soul, memory) go in files: easy to inspect, back up and diff, and the agent can edit them later with its own tools.
-- **Two stores, no shared transaction.** If writing the folder fails after the row is saved, delete the row. Your first taste of keeping two systems consistent.
+- **Everything in the database, on the server.** The agent's "files" are rows in an `agent_file` table, not files on a disk. One thing to back up, one transaction to create an agent with its files, no file paths to attack, and it works when the server runs as several instances.
+- **Transactions.** Creating an agent inserts four rows (the agent + three files). A transaction makes that all-or-nothing.
 - **IDs.** Random, time-sortable IDs (UUIDv7), so renaming never breaks anything and IDs reveal nothing about other users.
 
-**What you'll learn:** data modelling, ownership and authorization ("can *this* user touch *this* agent?"), REST resource design, the filesystem as storage, path traversal, migrations.
+**What you'll learn:** data modelling, ownership and authorization ("can *this* user touch *this* agent?"), REST resource design, transactions, unique constraints, migrations.
 
 **Done when:** two users can each create, rename and delete their own agents, edit their files, and never see each other's.
 
@@ -155,7 +155,7 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | 4.6 Skills UI | Add / edit skills for an agent or for all your agents. |
 
 **Decisions**
-- **Memory as files, not a vector DB.** Readable, editable by you, and enough for a team of agents. Search can come later if it's ever needed.
+- **Memory as plain text files (rows in the database), not a vector DB.** Readable, editable by you, and enough for a team of agents. Search can come later if it's ever needed.
 - **Progressive disclosure for skills:** name + description always in the prompt, body only when used.
 
 **What you'll learn:** tool calling (JSON schemas, how a model picks tools), prompt budgeting, long-term memory design.
@@ -203,7 +203,7 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | 6.2 Direct messages | `send_message(to, text)` → the target's inbox, tagged with the sender. Replies route back. |
 | 6.3 Loop guard | Hop count per message chain + per-agent rate limit. |
 | 6.4 Group chats | Members, who answers (@mention or coordinator), `post_to_group`. |
-| 6.5 Shared folder | `users/<userId>/shared/` for hand-offs between your agents. |
+| 6.5 Shared files | files shared between your agents for hand-offs, stored in the database like agent files. |
 | 6.6 Messaging UI | Group chats, "from Researcher" badges, a view of who's talking to whom. |
 
 **Decisions**

@@ -45,7 +45,7 @@
 ## Building blocks
 
 ### 1. Agent
-An agent's identity lives on the **server** in its own folder, so it can move to a different computer without losing who it is.
+An agent's identity lives in the **server's database**, never on a client or on its computer, so it can move to a different computer without losing who it is. Its text files (SOUL.md, USER.md, MEMORY.md, skills) are rows in the database too: "files" is what they are to the agent and to you, not where they're stored.
 
 | Part | What it is |
 |---|---|
@@ -71,7 +71,7 @@ Agents of the **same user** can talk to each other; agents of different users ca
 
 - **Direct message** — `send_message(to, text)` drops a message in the target's inbox tagged with the sender; the reply comes back the same way.
 - **Group chat** — you + several agents. An agent replies when @mentioned or when it's the coordinator. A hop limit prevents loops.
-- **Shared files** — hand-offs via a shared folder.
+- **Shared files** — hand-offs via files shared between a user's agents (stored in the database, like agent files).
 - **Coordinator pattern** — a "Chief of Staff" agent splits work and messages specialists.
 
 ### 4. Routines
@@ -251,7 +251,7 @@ src/index.ts                createCore(): wires everything; the public API used 
 src/bus.ts                  event bus: save event to DB → fan out to SSE listeners (per chat / per user)
 
 src/agents/service.ts       create / update / delete agent, assign computer, list
-src/agents/home.ts          agent folder on disk: create, read/write SOUL/USER/MEMORY, skills
+src/agents/files.ts         AgentFiles: read/write SOUL.md, USER.md, MEMORY.md (rows in agent_file, 100 KB max)
 src/agents/templates/       SOUL.md, USER.md, MEMORY.md starter templates
 src/agents/prompt.ts        builds system prompt: SOUL + USER + MEMORY + skills index + computer info
 src/agents/inbox.ts         per-agent queue: enqueue (dedupe by nonce), process one at a time
@@ -355,21 +355,15 @@ src/sandbox.ts           path guard: refuses anything outside the workspace
 
 Server data folder (`~/.<brand>/` or a server volume):
 ```
-data.db                           SQLite: users, sessions, keys, agents, chats, events, inbox…
-secrets.json                      generated SECRET_KEY + auth secret (back it up with data.db)
-device-id                         stable install ID (ChatGPT sign-in)
-users/
-  <userId>/
-    agents/
-      <agentId>/
-        SOUL.md                   who it is
-        USER.md                   what it knows about its user (size-limited)
-        MEMORY.md                 what it has learned (size-limited)
-        skills/<skill>/SKILL.md   its own skills
-    skills/                       this user's skills library, for all their agents
-    shared/                       drop folder for hand-offs between this user's agents
+data.db         SQLite: everything. Users, sessions, keys, agents, agent files, chats, events…
+secrets.json    generated SECRET_KEY + auth secret (back it up with data.db)
+device-id       stable install ID (ChatGPT sign-in)
 ```
-Everything a user owns on disk sits under `users/<userId>/`, so isolation is visible in the folder tree too.
+**All user data is in the database.** An agent's SOUL.md, USER.md and MEMORY.md are rows in `agent_file`; skills and shared files will be too. So:
+- backing up the server means backing up `data.db` + `secrets.json`;
+- creating an agent and its files is one database transaction;
+- nothing is ever read from a path built from user input;
+- the server can later run as several instances on Postgres, with no shared disk.
 
 On each computer:
 ```

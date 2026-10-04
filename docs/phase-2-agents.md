@@ -2,14 +2,14 @@
 
 **Status:** in progress · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-2--agents)
 
-After this phase, each user can create their own agents, like "Researcher" or "Coder". An agent has a name, a job, a model, and a folder on disk holding its `SOUL.md`, `USER.md` and `MEMORY.md`. You can open an agent, read and edit those files, rename it, or delete it. No chatting yet: that's Phase 3.
+After this phase, each user can create their own agents, like "Researcher" or "Coder". An agent has a name, a job, a model, and three text files: `SOUL.md`, `USER.md` and `MEMORY.md`. All of it is stored in the **server's database**. You can open an agent, read and edit those files, rename it, or delete it. No chatting yet: that's Phase 3.
 
 Each substep is one commit. Each section below says **what it does**, **how it works**, **how it fits**, and **what's next**.
 
 | # | Substep | Status |
 |---|---|---|
 | 2.1 | [Agent table](#21--agent-table) | ✅ |
-| 2.2 | [Agent folder](#22--agent-folder) | ✅ |
+| 2.2 | [Agent files](#22--agent-files) | ✅ |
 | 2.3 | [Templates](#23--templates) | ✅ |
 | 2.4 | Agent service | |
 | 2.5 | Agent routes | |
@@ -18,34 +18,36 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 
 ---
 
-## The big idea: an agent lives in two places
+## The big idea: an agent is rows in the server's database
 
 ```
-DATABASE  (agent table)                     DISK  (~/.o/users/<userId>/agents/<agentId>/)
-───────────────────────                     ─────────────────────────────────────────────
-id        0199a3f2-…                        SOUL.md     who it is, how it works
-userId    the owner                         USER.md     what it knows about its user
-name      "Researcher"                      MEMORY.md   what it has learned
-job       "Finds and summarises papers"     skills/     its own skills (Phase 4)
-model     anthropic / claude-sonnet-4-6
+agent                                         agent_file  (three rows per agent)
+─────                                         ──────────
+id        0199a3f2-…                ◀──────── agent_id   0199a3f2-…
+user_id   the owner                           name       SOUL.md     who it is, how it works
+name      "Researcher"                        content    "# Researcher\n\nYou are…"
+job       "Finds and summarises papers"
+provider  anthropic                           …          USER.md     what it knows about its user
+model     claude-sonnet-4-6                   …          MEMORY.md   what it has learned
 status    idle
 ```
 
-**Rule of thumb:** if the app needs to *find, list or filter* it, it goes in the database. If the *agent reads it as text*, it goes in a file.
+The agent and its files live **on the server, in its database**. The apps (desktop, web, later phone) only see them through the API, and an agent's computer (Phase 5) never stores them. That's why an agent can switch computers without losing who it is.
 
-Why not put everything in the database?
-- **The agent edits these files itself** (Phase 4 gives it memory tools). Files are the natural thing for an LLM to read and rewrite.
-- **You can look at them.** Open the folder, read your agent's memory, back it up, diff it.
-- **They grow.** A memory file is a document, not a field.
+**Why call them "files" if they're rows?** Because that's what they are to the agent and to you: documents with a name, which the agent reads and rewrites (Phase 4), and which you edit on the agent page. Where they're stored is a server detail.
 
-Keeping two stores in step is the price: creating an agent writes a row *and* a folder, and if one fails we must undo the other. That's substep 2.4.
+**Why the database and not folders on the server's disk?** We started with folders (the first version of 2.2) and switched, because the server is one control plane for many users:
+- **One thing to back up:** `data.db` (plus `secrets.json`).
+- **One transaction:** creating an agent and its three files either fully happens or doesn't happen at all (2.4).
+- **No file paths:** nothing is ever looked up by a path, so path-traversal attacks (`../../`) can't happen.
+- **Scales out:** if the server ever runs as several copies, they share a database, not a disk.
 
 ---
 
 ## 2.1 — Agent table
 
 ### What it does
-Adds an `agent` table to the database: one row per agent, owned by one user.
+Adds an `agent` table to the database: one row per agent, owned by one user. (The agent's files get their own table in 2.2.)
 
 ### How it works
 
@@ -87,73 +89,65 @@ Every database (yours, a teammate's, production) ends up with the same tables by
 ### How it fits
 - 2.4's `AgentService` reads and writes this table, always filtered by `user_id`.
 - Phase 3 adds `chat` and `event` tables that point at `agent.id`.
+- 2.2 adds the `agent_file` table, whose rows point at `agent.id`.
 - Phase 5 adds a `computer_id` column (a new migration) so each agent can have its own computer.
 - Phase 6 uses the unique name to resolve `send_message("Researcher", …)`.
 
 ### What's next
-**2.2 — Agent folder:** creating, reading and deleting `~/.o/users/<userId>/agents/<agentId>/`, safely.
+**2.2 — Agent files:** where SOUL.md, USER.md and MEMORY.md are stored.
 
 ---
 
-## 2.2 — Agent folder
+## 2.2 — Agent files
 
 ### What it does
-Creates, reads, writes and deletes an agent's folder on disk. It doesn't touch the database; 2.4 joins the two.
+Stores each agent's `SOUL.md`, `USER.md` and `MEMORY.md` as rows in a new `agent_file` table, and gives core a small class to read and write them.
 
-### How it works
+> **History:** the first version of this substep (commit `d42a0ef`) stored them as real files in folders on the server's disk. We moved them into the database for the reasons in [the big idea](#the-big-idea-an-agent-is-rows-in-the-servers-database). Git keeps both versions if you want to compare.
 
-[`packages/core/src/agents/home.ts`](../packages/core/src/agents/home.ts) has one class, `AgentHomes`:
+### How it works: the table
 
-```
-new AgentHomes(dataDir)             remembers <dataDir>/users
+In [`packages/db/src/schema/agents.ts`](../packages/db/src/schema/agents.ts), next to `agent`:
 
-create(userId, agentId, files)      make the folder, skills/, and the three files
-readFile(userId, agentId, "SOUL.md")
-writeFile(userId, agentId, "MEMORY.md", text)
-remove(userId, agentId)             delete the folder and everything in it
-folderFor(userId, agentId)          the folder's path, after the safety checks
-```
+| Column | What |
+|---|---|
+| `agent_id` | which agent, references `agent.id` with `onDelete: "cascade"` |
+| `name` | `SOUL.md`, `USER.md` or `MEMORY.md` (an enum, nothing else is accepted) |
+| `content` | the text |
+| `updated_at` | when it last changed |
 
-Creating an agent's home, step by step:
-```
-create("alice", "0199a3f2-…", { "SOUL.md": "...", "USER.md": "...", "MEMORY.md": "..." })
-  1. folderFor() checks both ids  →  ~/.o/users/alice/agents/0199a3f2-…
-  2. mkdir ~/.o/users/alice/agents      (recursive: creates missing parents)
-  3. mkdir …/0199a3f2-…                  (NOT recursive: fails if it already exists)
-  4. mkdir …/0199a3f2-…/skills
-  5. write SOUL.md, USER.md, MEMORY.md
-```
+The **primary key is `(agent_id, name)`**: the pair must be unique, so an agent can't have two `SOUL.md` rows. A primary key made of two columns is called a *composite key*.
 
-### Safety: path traversal
+**Cascade** does the clean-up for us: delete an agent's row, and SQLite deletes its three file rows in the same step. No orphaned files, and no clean-up code to forget.
 
-The classic attack on file code: if a path is built from text someone sent, they can send `../`.
+Like 2.1, the table reached the database through a migration, [`drizzle/0002_agent_files.sql`](../packages/db/drizzle/0002_agent_files.sql). It's a *new* file: `0001` was already committed, and committed migrations are never edited.
+
+### How it works: the class
+
+[`packages/core/src/agents/files.ts`](../packages/core/src/agents/files.ts):
 
 ```
-join("~/.o/users/alice/agents", "../../bob/agents/x")   →   ~/.o/users/bob/agents/x   😬
+new AgentFiles(db)
+read(agentId, "SOUL.md")              → the text, or NotFoundError
+write(agentId, "MEMORY.md", text)     → update the row if it exists, insert it if not
+isAgentFileName(text)                 → is this one of the three names?
 ```
 
-`AgentHomes` blocks this three ways:
-1. **Ids must look like ids.** `SAFE_ID = /^[A-Za-z0-9_-]+$/`: letters, digits, `-`, `_`. Our ids (UUIDs, Better Auth ids) always pass; anything with `/` or `.` fails.
-2. **File names come from a fixed list.** Only `SOUL.md`, `USER.md` and `MEMORY.md`. In TypeScript, `AgentFileName` is exactly those three, *and* the code checks again at runtime, because a value from a URL could be anything.
-3. **A final check:** the built path must still start with `<dataDir>/users/`.
+Two rules it enforces:
+- **Only the three names.** `AgentFileName` is exactly `"SOUL.md" | "USER.md" | "MEMORY.md"` in TypeScript, and `isAgentFileName()` checks text that comes from outside (like a URL in 2.5) at runtime. The database enum is a third check.
+- **100 KB per file** (`MAX_AGENT_FILE_BYTES`). Every file is read into the agent's prompt on every turn (Phase 3), so they can't grow forever.
 
-One layer would do. Three means a mistake in one doesn't become a hole.
-
-### Two more details
-
-**Size limit.** Every file is read into the agent's prompt on every turn (Phase 3), so `writeFile` refuses anything over 100 KB (`MAX_AGENT_FILE_BYTES`).
-
-**Writing safely.** `writeFileSafely()` writes to `SOUL.md.tmp` and then **renames** it to `SOUL.md`. A rename is all-or-nothing on every operating system. If the server crashes mid-write, you're left with the old file intact, never half a new one.
+`AgentFiles` doesn't check *who* is asking. That's on purpose: `AgentService` (2.4) checks that the agent belongs to the user first, then calls these methods. One place does ownership checks, so they can't be forgotten in another.
 
 ### Tests
-[`test/agent-home.test.ts`](../packages/core/test/agent-home.test.ts): creating the folder, refusing a duplicate, read and write, the size limit, `../` attacks, a missing agent, and removal.
+[`test/agent-files.test.ts`](../packages/core/test/agent-files.test.ts): write then read, a missing file, the size limit, files deleted with their agent (cascade), and only the three names accepted.
 
 ### How it fits
 - 2.3 writes the starting text for the three files.
-- 2.4's `AgentService` calls `create` and `remove` together with the database.
-- 2.5 exposes `readFile` and `writeFile` as `GET/PUT /api/agents/:id/files/:name`.
-- Phase 3 reads all three files to build the agent's system prompt.
-- Phase 4's memory tools call `writeFile` when the agent updates its own memory.
+- 2.4's `AgentService` creates an agent row and its three file rows in one transaction.
+- 2.5 exposes `read` and `write` as `GET/PUT /api/agents/:id/files/:name`.
+- Phase 3 reads all three to build the agent's system prompt.
+- Phase 4's memory tools call `write` when the agent updates its own memory. Skills will get a table in the same style.
 
 ### What's next
 **2.3 — Templates:** what a brand-new agent's SOUL.md, USER.md and MEMORY.md say.
@@ -189,10 +183,10 @@ If the job is left blank, SOUL.md says "Help Alice with whatever they ask." inst
 In Phase 3 the three files become the **system prompt**: the text the model sees before your message, telling it who it is. Models follow "You are X. Your job is Y." far more reliably than a description written about them.
 
 ### How it fits
-- 2.4's `AgentService.create` calls `starterFiles(...)` and hands the result to `AgentHomes.create`.
+- 2.4's `AgentService.create` calls `starterFiles(...)` and inserts the three rows together with the agent.
 - The agent page (2.7) lets you rewrite any of it.
 - Phase 3's prompt builder reads these files back.
 - Phase 4 gives the agent tools to update `USER.md` and `MEMORY.md` itself, following the hints in them.
 
 ### What's next
-**2.4 — Agent service:** creating an agent writes a database row *and* a folder. Making those two stay in step.
+**2.4 — Agent service:** creating, listing, renaming and deleting agents, always checking they belong to the user asking.
