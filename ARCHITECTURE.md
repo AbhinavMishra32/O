@@ -317,10 +317,12 @@ src/lib/types.ts          shapes the server returns (until packages/protocol exi
 src/lib/provider-icon.ts  pi provider id → Opaline ProviderIcon
 src/screens/Login.tsx     sign in, or create an account
 src/screens/Layout.tsx    top bar (window drag region, macOS traffic-light inset), nav, sign out
-src/screens/Home.tsx      agents (empty for now) + "connect a provider" prompt
+src/lib/model-groups.tsx  models grouped by provider for ModelPicker (shared)
+src/screens/home/         HomePage (agent cards), AgentCard, NewAgentDialog, useAgents
+src/screens/agent/        AgentPage → ProfileCard, FilesCard (SOUL/USER/MEMORY editor), DeleteAgentCard
 src/screens/providers/    ProvidersPage → DefaultModelCard, SubscriptionsCard (+ SignInDialog),
                           ApiKeysCard (+ ApiKeyDialog), use-providers
-later: agents/, chat (Opaline AgentThread), computers, settings
+later: chat (Opaline AgentThread), computers, settings
 src/styles.css            Tailwind + Opaline styles
 ```
 

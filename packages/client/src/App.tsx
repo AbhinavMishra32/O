@@ -22,6 +22,7 @@ import { useState } from "react"
 import { type ClientConfig, ConfigProvider } from "./config.tsx"
 import { ApiClient } from "./lib/client.ts"
 import { ClientProvider, useClient } from "./lib/context.tsx"
+import { AgentPage } from "./screens/agent/AgentPage.tsx"
 import { HomePage } from "./screens/home/HomePage.tsx"
 import { Layout } from "./screens/Layout.tsx"
 import { Login } from "./screens/Login.tsx"
@@ -33,13 +34,19 @@ const rootRoute = createRootRoute({ component: Layout })
 
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage })
 
+const agentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents/$agentId",
+  component: AgentPage,
+})
+
 const providersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings/providers",
   component: ProvidersPage,
 })
 
-const routeTree = rootRoute.addChildren([homeRoute, providersRoute])
+const routeTree = rootRoute.addChildren([homeRoute, agentRoute, providersRoute])
 
 /**
  * URLs look like `#/settings/providers`. The part after # never goes to a

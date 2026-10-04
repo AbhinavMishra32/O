@@ -1,6 +1,6 @@
 # Phase 2 — Agents
 
-**Status:** in progress · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-2--agents)
+**Status:** ✅ done · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-2--agents)
 
 After this phase, each user can create their own agents, like "Researcher" or "Coder". An agent has a name, a job, a model, and three text files: `SOUL.md`, `USER.md` and `MEMORY.md`. All of it is stored in the **server's database**. You can open an agent, read and edit those files, rename it, or delete it. No chatting yet: that's Phase 3.
 
@@ -14,7 +14,7 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 | 2.4 | [Agent service](#24--agent-service) | ✅ |
 | 2.5 | [Agent routes](#25--agent-routes) | ✅ |
 | 2.6 | [Agents on Home](#26--agents-on-home) | ✅ |
-| 2.7 | Agent page | |
+| 2.7 | [Agent page](#27--agent-page) | ✅ |
 
 ---
 
@@ -392,3 +392,78 @@ A heading with **New agent** on the right, then a two-column grid of cards (one 
 
 ### What's next
 **2.7 — Agent page:** open an agent to edit its name, job, model and its three files, or delete it.
+
+---
+
+## 2.7 — Agent page
+
+### What it does
+Clicking an agent's card opens its page, `#/agents/<id>`, where you can:
+- change its **name, job and model** (Profile);
+- read and edit **SOUL.md, USER.md and MEMORY.md** (Files);
+- **delete** it, after confirming.
+
+### How it works
+
+```
+packages/client/src/screens/agent/
+├── AgentPage.tsx        reads <id> from the URL, loads the agent, stacks the three cards
+├── ProfileCard.tsx      name, job, model; "Save" only when something changed
+├── FilesCard.tsx        a switch for the three files, and an editor for the open one
+├── DeleteAgentCard.tsx  "Delete Researcher" → confirm → delete → back to Home
+└── use-agent.ts         useAgent(id), useAgentFile(id, name)
+```
+In [`App.tsx`](../packages/client/src/App.tsx) there's a new route, `/agents/$agentId`. The `$` makes it a **path parameter**: for `#/agents/0199…`, `useParams()` gives `{ agentId: "0199…" }`. Each card on Home is now a `<Link>` to it.
+
+### Editing a file, step by step
+
+```
+open the page          useAgentFile(id, "SOUL.md") → GET /api/agents/<id>/files/SOUL.md
+                       the editor shows the saved text (draft = null)
+type                   draft = your text → "unsaved changes" → the file switch is disabled
+"Discard changes"      draft = null → back to the saved text
+"Save SOUL.md"         PUT /api/agents/<id>/files/SOUL.md { content }
+                       → refetch that file → draft = null → the switch works again
+```
+
+### The ideas in there
+
+**Query keys as a tree.** The keys are `["agents"]` (the list), `["agents", id]` (one agent) and `["agents", id, "files", "SOUL.md"]` (one file). Invalidating `["agents"]` refreshes **everything that starts with it**. So after saving the profile, one call updates this page *and* the card on Home.
+
+**Draft vs saved.** The editor keeps two things apart: what the server has (`file.data`) and what you've typed (`draft`). `null` means "not edited", so the box shows the saved text. That gives "unsaved changes", "discard" and "save" for free, by comparing the two.
+
+**Not losing work.** While a file has unsaved changes, the SOUL / USER / MEMORY switch is disabled, so a stray click can't throw your edit away.
+
+**Fresh forms with `key`.** `<ProfileCard key={agent.updatedAt} …>`: when the saved agent changes (after you save), its `updatedAt` changes, React treats it as a new component, and the form starts again from the saved values. The same trick gives each file its own editor (`key={openFile}`).
+
+**Deleting safely.** The confirm dialog deletes, *then* navigates Home, *then* forgets the cached agent and refreshes the list. In that order, the page never tries to reload an agent that no longer exists.
+
+**Files in a code font.** The editor uses Opaline's mono font (`font-mono text-source-sm`), since these are Markdown documents the agent reads, not form fields.
+
+### How it fits
+- Phase 3 adds a chat to this page: the agent's conversation, live.
+- Phase 4 adds a Skills section, and you'll see USER.md and MEMORY.md change as the agent updates them itself.
+- Phase 5 adds the agent's computer here.
+
+### What's next
+Phase 2 is done. **Phase 3 — Chat:** talk to an agent and watch it think, live. See the [roadmap](../ROADMAP.md#phase-3--chat).
+
+---
+
+## Try it yourself
+
+**Two users, two teams.** Create an account and two agents, then sign out and create another account. The second one starts with no agents, and can use the same agent names.
+
+**Look at the rows.** Each agent is one row in `agent` and three in `agent_file`:
+```bash
+sqlite3 ~/.o/data.db "select name, job, provider, model from agent;"
+```
+```bash
+sqlite3 ~/.o/data.db "select agent_id, name, length(content) from agent_file;"
+```
+
+**Watch the cascade.** Delete an agent in the app, then run the second query again: its three files are gone too.
+
+**Try to break the name rule.** Create "Researcher", then "researcher": you get a 409. Then read [`test/agents.test.ts`](../packages/core/test/agents.test.ts) to see the "two at the same moment" test.
+
+**Read the code in this order:** `db/schema/agents.ts` → `core/agents/files.ts` → `core/agents/templates.ts` → `core/agents/service.ts` → `server/routes/agents.ts` → `client/screens/home/` → `client/screens/agent/`.

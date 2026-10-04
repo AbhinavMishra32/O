@@ -7,8 +7,8 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 | # | Phase | You can… | Status |
 |---|---|---|---|
 | 1 | [Foundation](#phase-1--foundation) | create an account, connect models (keys or subscriptions) | ✅ done |
-| 2 | [Agents](#phase-2--agents) | create named agents with a soul | 🚧 in progress |
-| 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | |
+| 2 | [Agents](#phase-2--agents) | create named agents with a soul | ✅ done |
+| 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | next |
 | 4 | [Memory & skills](#phase-4--memory--skills) | agents remember you and learn skills | |
 | 5 | [Computers](#phase-5--computers) | give each agent a machine to work on | |
 | 6 | [Messaging](#phase-6--messaging) | your agents talk to each other | |
@@ -82,7 +82,7 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 ## Phase 2 — Agents
 
-🚧 **In progress.** 📖 [docs/phase-2-agents.md](docs/phase-2-agents.md) explains each finished substep.
+✅ **Done.** 📖 [docs/phase-2-agents.md](docs/phase-2-agents.md) explains every substep.
 
 **Goal:** each user can create agents like "Researcher" or "Coder". An agent has a name, a job, a model, and its own SOUL.md / USER.md / MEMORY.md, all stored in the server's database. No chatting yet.
 
@@ -96,7 +96,7 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | 2.4 Agent service | `core/agents/service.ts`: create, list, get, update, remove. Creates the agent and its three files in **one transaction**. Tests for isolation between users. |
 | 2.5 Agent routes | `routes/agents.ts`: `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET/PUT /api/agents/:id/files/:name`. API tests. |
 | 2.6 Agents on Home | Client: agent cards, empty state, `NewAgentDialog`. |
-| 2.7 Agent page | Client: profile, model picker, file editor for SOUL/USER/MEMORY. Opaline additions if needed (e.g. a markdown editor). |
+| 2.7 Agent page | Client: profile, model picker, file editor for SOUL/USER/MEMORY, delete. |
 
 **Decisions**
 - **Everything in the database, on the server.** The agent's "files" are rows in an `agent_file` table, not files on a disk. One thing to back up, one transaction to create an agent with its files, no file paths to attack, and it works when the server runs as several instances.
