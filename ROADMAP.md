@@ -7,7 +7,7 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 | # | Phase | You can… | Status |
 |---|---|---|---|
 | 1 | [Foundation](#phase-1--foundation) | create an account, connect models (keys or subscriptions) | ✅ done |
-| 2 | [Agents](#phase-2--agents) | create named agents with a soul | next |
+| 2 | [Agents](#phase-2--agents) | create named agents with a soul | 🚧 in progress |
 | 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | |
 | 4 | [Memory & skills](#phase-4--memory--skills) | agents remember you and learn skills | |
 | 5 | [Computers](#phase-5--computers) | give each agent a machine to work on | |
@@ -81,6 +81,8 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 ---
 
 ## Phase 2 — Agents
+
+🚧 **In progress.** 📖 [docs/phase-2-agents.md](docs/phase-2-agents.md) explains each finished substep.
 
 **Goal:** each user can create agents like "Researcher" or "Coder". An agent has a name, a job, a soul, and its own folder on disk. No chatting yet.
 
