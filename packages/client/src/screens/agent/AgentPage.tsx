@@ -1,14 +1,16 @@
 /**
  * One agent's page (#/agents/<id>):
  *
- *   ProfileCard       name, job and model
- *   FilesCard         read and edit SOUL.md, USER.md and MEMORY.md
- *   DeleteAgentCard   delete the agent
+ *   ProfileCard        name, description and model
+ *   InstructionsCard   its system prompt
+ *   MemoryCard         the documents it keeps for itself
+ *   DeleteAgentCard    delete the agent
  */
 import { Alert, AlertDescription, Skeleton } from "@opaline/ui"
 import { Link, useParams } from "@tanstack/react-router"
 import { DeleteAgentCard } from "./DeleteAgentCard.tsx"
-import { FilesCard } from "./FilesCard.tsx"
+import { InstructionsCard } from "./InstructionsCard.tsx"
+import { MemoryCard } from "./MemoryCard.tsx"
 import { ProfileCard } from "./ProfileCard.tsx"
 import { useAgent } from "./use-agent.ts"
 
@@ -33,9 +35,9 @@ export function AgentPage() {
       {agent.data && (
         <>
           <h1 className="text-content-title font-semibold">{agent.data.name}</h1>
-          {/* key: start the form fresh whenever the saved agent changes */}
-          <ProfileCard key={agent.data.updatedAt} agent={agent.data} />
-          <FilesCard agentId={agent.data.id} />
+          <ProfileCard agent={agent.data} />
+          <InstructionsCard agent={agent.data} />
+          <MemoryCard agentId={agent.data.id} />
           <DeleteAgentCard agent={agent.data} />
         </>
       )}

@@ -1,4 +1,4 @@
-/** Edit an agent's name, job and model. Nothing is saved until "Save". */
+/** Edit an agent's name, description and model. Nothing is saved until "Save". */
 import {
   Alert,
   AlertDescription,
@@ -13,7 +13,6 @@ import {
   FieldGroup,
   FieldLabel,
   Input,
-  Textarea,
 } from "@opaline/ui"
 import { ModelPicker } from "@opaline/ui/thread"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -28,7 +27,7 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
   const { groups } = useModelGroups()
 
   const [name, setName] = useState(agent.name)
-  const [job, setJob] = useState(agent.job)
+  const [description, setDescription] = useState(agent.description)
   const [model, setModel] = useState<ModelChoice | null>(currentModel(agent))
 
   const save = useMutation({
@@ -36,8 +35,11 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agents"] }),
   })
 
-  const modelChanged = model?.provider !== agent.provider || model?.model !== agent.model
-  const hasChanges = name !== agent.name || job !== agent.job || modelChanged
+  // No model is null on both sides, so compare like with like.
+  const pickedProvider = model ? model.provider : null
+  const pickedModel = model ? model.model : null
+  const modelChanged = pickedProvider !== agent.provider || pickedModel !== agent.model
+  const hasChanges = name !== agent.name || description !== agent.description || modelChanged
 
   // What the Model field shows: the picker, a button to choose one, or a note.
   let modelField = <FieldDescription>No models yet. Connect a provider first.</FieldDescription>
@@ -59,7 +61,7 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    const changes: AgentChanges = { name, job }
+    const changes: AgentChanges = { name, description }
     if (modelChanged && model) {
       changes.provider = model.provider
       changes.model = model.model
@@ -85,20 +87,17 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
                 maxLength={40}
                 required
               />
-              <FieldDescription>
-                Renaming doesn't change SOUL.md. Edit it below if you want it to match.
-              </FieldDescription>
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="agent-job">What it does</FieldLabel>
-              <Textarea
-                id="agent-job"
-                value={job}
-                onChange={(event) => setJob(event.target.value)}
-                maxLength={500}
-                rows={3}
+              <FieldLabel htmlFor="agent-description">Description</FieldLabel>
+              <Input
+                id="agent-description"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                maxLength={300}
               />
+              <FieldDescription>One line on what it's for. Other agents read this.</FieldDescription>
             </Field>
 
             <Field>

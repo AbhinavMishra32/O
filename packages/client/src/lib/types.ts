@@ -58,30 +58,43 @@ export interface LoginState {
   }
 }
 
-/** An agent. Dates are milliseconds since 1970. */
+/** An agent's definition. Dates are milliseconds since 1970. */
 export interface AgentInfo {
   id: string
   name: string
-  job: string
+  description: string
+  instructions: string
   provider: string | null
   model: string | null
-  status: "idle" | "thinking" | "working" | "waiting" | "blocked"
   createdAt: number
   updatedAt: number
 }
 
 export interface NewAgent {
   name: string
-  job?: string
+  description?: string
+  instructions?: string
   provider?: string
   model?: string
 }
 
 export interface AgentChanges {
   name?: string
-  job?: string
+  description?: string
+  instructions?: string
   provider?: string
   model?: string
 }
 
-export type AgentFileName = "SOUL.md" | "USER.md" | "MEMORY.md"
+/** A memory document in the list (no content). */
+export interface MemorySummary {
+  name: string
+  bytes: number
+  updatedAt: number
+}
+
+export interface MemoryDocument {
+  name: string
+  content: string
+  updatedAt: number
+}

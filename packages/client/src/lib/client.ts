@@ -11,9 +11,10 @@ import { createAuthClient } from "better-auth/react"
 import type { ClientConfig, TokenStore } from "../config.tsx"
 import type {
   AgentChanges,
-  AgentFileName,
   AgentInfo,
   LoginState,
+  MemoryDocument,
+  MemorySummary,
   ModelInfo,
   NewAgent,
   ProvidersResponse,
@@ -82,14 +83,25 @@ export class ApiClient {
     await this.send("DELETE", agentPath(agentId))
   }
 
-  async agentFile(agentId: string, fileName: AgentFileName): Promise<string> {
-    const response = await this.send("GET", `${agentPath(agentId)}/files/${fileName}`)
+  /* ---- An agent's memory ---- */
+
+  async memories(agentId: string): Promise<MemorySummary[]> {
+    const response = await this.send("GET", `${agentPath(agentId)}/memory`)
     const body = await response.json()
-    return body.content
+    return body.documents
   }
 
-  async saveAgentFile(agentId: string, fileName: AgentFileName, content: string) {
-    await this.send("PUT", `${agentPath(agentId)}/files/${fileName}`, { content })
+  async memory(agentId: string, name: string): Promise<MemoryDocument> {
+    const response = await this.send("GET", memoryPath(agentId, name))
+    return response.json()
+  }
+
+  async saveMemory(agentId: string, name: string, content: string) {
+    await this.send("PUT", memoryPath(agentId, name), { content })
+  }
+
+  async deleteMemory(agentId: string, name: string) {
+    await this.send("DELETE", memoryPath(agentId, name))
   }
 
   /* ---- Providers and models ---- */
@@ -167,6 +179,10 @@ export class ApiClient {
 
 function agentPath(agentId: string): string {
   return `/api/agents/${encodeURIComponent(agentId)}`
+}
+
+function memoryPath(agentId: string, name: string): string {
+  return `${agentPath(agentId)}/memory/${encodeURIComponent(name)}`
 }
 
 /** Better Auth's client, set up to send our token and save new ones. */

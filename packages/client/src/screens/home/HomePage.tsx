@@ -52,7 +52,7 @@ export function HomePage() {
           <EmptyHeader>
             <EmptyTitle>No agents yet</EmptyTitle>
             <EmptyDescription>
-              Each agent has a name, a job and its own soul and memory. Create your first one.
+              An agent has a name, a description, instructions and a model. Create your first one.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>

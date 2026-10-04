@@ -1,6 +1,7 @@
 /**
- * Creates an agent: a name, what it's for, and the model it thinks with.
- * The model starts as your default model (or the first one you can use).
+ * Creates an agent from what the user writes: name, description, instructions
+ * and model. Only the name is required. The model picker starts on your default
+ * model (that's what the default model setting is for).
  */
 import {
   Alert,
@@ -59,7 +60,8 @@ export function NewAgentDialog({ onClose }: { onClose: () => void }) {
 
     const input: NewAgent = {
       name: String(form.get("name") ?? ""),
-      job: String(form.get("job") ?? ""),
+      description: String(form.get("description") ?? ""),
+      instructions: String(form.get("instructions") ?? ""),
     }
     if (shownModel) {
       input.provider = shownModel.provider
@@ -81,25 +83,31 @@ export function NewAgentDialog({ onClose }: { onClose: () => void }) {
         <form onSubmit={submit}>
           <DialogHeader>
             <DialogTitle>New agent</DialogTitle>
-            <DialogDescription>You can change all of this later.</DialogDescription>
+            <DialogDescription>Only the name is required. You can change everything later.</DialogDescription>
           </DialogHeader>
 
           <FieldGroup className="py-4">
             <Field>
               <FieldLabel htmlFor="name">Name</FieldLabel>
-              <Input id="name" name="name" placeholder="Researcher" maxLength={40} autoFocus required />
+              <Input id="name" name="name" maxLength={40} autoFocus required />
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="job">What it does</FieldLabel>
+              <FieldLabel htmlFor="description">Description</FieldLabel>
+              <Input id="description" name="description" maxLength={300} />
+              <FieldDescription>One line on what it's for. Other agents read this.</FieldDescription>
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="instructions">Instructions</FieldLabel>
               <Textarea
-                id="job"
-                name="job"
-                placeholder="Finds papers on a topic and summarises what they found."
-                maxLength={500}
-                rows={3}
+                id="instructions"
+                name="instructions"
+                rows={6}
+                spellCheck={false}
+                className="font-mono text-source-sm"
               />
-              <FieldDescription>Written into its SOUL.md as its job.</FieldDescription>
+              <FieldDescription>Its system prompt: who it is, how it works, its rules.</FieldDescription>
             </Field>
 
             <Field>
