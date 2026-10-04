@@ -10,7 +10,7 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 |---|---|---|
 | 2.1 | [Agent table](#21--agent-table) | ✅ |
 | 2.2 | [Agent folder](#22--agent-folder) | ✅ |
-| 2.3 | Templates | |
+| 2.3 | [Templates](#23--templates) | ✅ |
 | 2.4 | Agent service | |
 | 2.5 | Agent routes | |
 | 2.6 | Agents on Home | |
@@ -157,3 +157,42 @@ One layer would do. Three means a mistake in one doesn't become a hole.
 
 ### What's next
 **2.3 — Templates:** what a brand-new agent's SOUL.md, USER.md and MEMORY.md say.
+
+---
+
+## 2.3 — Templates
+
+### What it does
+Writes the starting text of a new agent's `SOUL.md`, `USER.md` and `MEMORY.md`, filled in with its name, its job and its user's name.
+
+### How it works
+
+[`packages/core/src/agents/templates.ts`](../packages/core/src/agents/templates.ts) is plain functions that return text:
+
+```ts
+starterFiles({ agentName: "Researcher", job: "Find and summarise papers.", userName: "Alice" })
+// → { "SOUL.md": "# Researcher\n\nYou are Researcher, one of Alice's agents. …",
+//     "USER.md": "# About Alice\n\nNothing yet. …",
+//     "MEMORY.md": "# Researcher's memory\n\nNothing yet. …" }
+```
+
+They're TypeScript template strings (text between backticks, with `${…}` filled in), not separate `.md` files. That keeps everything in one place, with no file loading and no template library.
+
+What each file says:
+- **SOUL.md** is addressed *to the agent* ("You are Researcher…"), because the agent reads it as instructions at the start of every turn. It covers: its job, how it works (direct, asks when unsure, honest about what it did), and what its other two files are for.
+- **USER.md** starts nearly empty, with a hint about what belongs there.
+- **MEMORY.md** starts empty, with the same kind of hint.
+
+If the job is left blank, SOUL.md says "Help Alice with whatever they ask." instead of an empty section.
+
+### Why the agent's files are written in the second person
+In Phase 3 the three files become the **system prompt**: the text the model sees before your message, telling it who it is. Models follow "You are X. Your job is Y." far more reliably than a description written about them.
+
+### How it fits
+- 2.4's `AgentService.create` calls `starterFiles(...)` and hands the result to `AgentHomes.create`.
+- The agent page (2.7) lets you rewrite any of it.
+- Phase 3's prompt builder reads these files back.
+- Phase 4 gives the agent tools to update `USER.md` and `MEMORY.md` itself, following the hints in them.
+
+### What's next
+**2.4 — Agent service:** creating an agent writes a database row *and* a folder. Making those two stay in step.
