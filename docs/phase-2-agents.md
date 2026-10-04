@@ -11,7 +11,7 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 | 2.1 | [Agent table](#21--agent-table) | ✅ |
 | 2.2 | [Agent files](#22--agent-files) | ✅ |
 | 2.3 | [Templates](#23--templates) | ✅ |
-| 2.4 | Agent service | |
+| 2.4 | [Agent service](#24--agent-service) | ✅ |
 | 2.5 | Agent routes | |
 | 2.6 | Agents on Home | |
 | 2.7 | Agent page | |
@@ -190,3 +190,80 @@ In Phase 3 the three files become the **system prompt**: the text the model sees
 
 ### What's next
 **2.4 — Agent service:** creating, listing, renaming and deleting agents, always checking they belong to the user asking.
+
+---
+
+## 2.4 — Agent service
+
+### What it does
+The one place in core that creates, lists, changes and deletes agents, and reads and writes their files. Every method checks that the agent belongs to the user asking.
+
+### How it works
+
+[`packages/core/src/agents/service.ts`](../packages/core/src/agents/service.ts), the `AgentService` class, available as `core.agents`:
+
+```
+list(userId)                                  this user's agents, oldest first
+get(userId, agentId)                          one agent, or "Agent not found"
+create(userId, { name, job?, provider?, model? })
+update(userId, agentId, { name?, job?, provider?, model? })
+remove(userId, agentId)
+readFile(userId, agentId, "SOUL.md")
+writeFile(userId, agentId, "MEMORY.md", text)
+```
+
+### Creating an agent, step by step
+
+```
+core.agents.create("alice", { name: " Researcher ", job: "Find papers." })
+
+1. cleanName(" Researcher ")    → "Researcher"     (trimmed; 1–40 chars; letters, digits, space . _ -)
+2. cleanJob("Find papers.")     → "Find papers."   (trimmed; at most 500 chars)
+3. checkNameIsFree              does alice already have a "researcher" (any case)?  → ConflictError
+4. chooseModel                  none given → alice's default model, if she can still use it
+5. newAgentId()                 → "0199a3f2-7c1e-7…"   (UUIDv7)
+6. starterFiles(...)            → SOUL.md, USER.md, MEMORY.md text   (2.3)
+7. ONE TRANSACTION:
+     INSERT agent       (id, user_id = alice, name, job, provider, model)
+     INSERT agent_file  (id, "SOUL.md",   …)
+     INSERT agent_file  (id, "USER.md",   …)
+     INSERT agent_file  (id, "MEMORY.md", …)
+8. return get("alice", id)
+```
+
+### The ideas in there
+
+**Transactions.** Step 7 is four inserts. If the third failed, without a transaction you'd have an agent with one file: a half-made agent. `db.transaction(...)` makes them **all-or-nothing**: if anything inside throws, SQLite undoes everything inside it. That's the main win of keeping files in the database (2.2).
+
+**Ownership on every method.** Each method starts with `findOwnAgent(userId, agentId)`, which looks for a row with *both* that id *and* that owner:
+```sql
+SELECT * FROM agent WHERE id = ? AND user_id = ?
+```
+Bob asking for Alice's agent gets the same "Agent not found" as an id that doesn't exist. Bob can't even learn that the id is real. `AgentFiles` (2.2) doesn't check owners at all, so the service *must* check first, and it does on every path.
+
+**Unique names, two layers.** Agents will message each other by name (Phase 6), so a user can't have two agents with the same name.
+1. `checkNameIsFree` compares names ignoring case, so "researcher" clashes with "Researcher", and gives a friendly error.
+2. But two requests at the same moment can *both* pass that check before either saves. That's a **race condition**. The database's unique index on `(user_id, name)` (2.1) is the backstop: the second insert fails, and the service turns that database error into the same friendly `ConflictError`. A test fires two creates at once to prove it.
+
+**A third kind of error.** `ConflictError` joins `InvalidRequestError` and `NotFoundError` in [`errors.ts`](../packages/core/src/errors.ts). It means "this clashes with something that exists", and becomes HTTP **409 Conflict** in 2.5.
+
+**Choosing the model.** Leave provider and model out, and the agent gets your default model, but only if you can still use it (its key or subscription is still connected); otherwise it starts with no model. Give both, and they must be a model you can use right now. Give only one, and it's an error.
+
+**Renaming doesn't touch SOUL.md.** It says "You are Researcher…", but you may have rewritten it, so the service doesn't overwrite it. You can edit it on the agent page (2.7).
+
+### Tests
+[`test/agents.test.ts`](../packages/core/test/agents.test.ts):
+- creating with starter files and the default model, or with no model;
+- name rules, and duplicate names (ignoring case, two at once, but fine across users);
+- unusable models refused;
+- **Bob can't list, get, change, read, write or delete Alice's agent**;
+- renaming (including a case-only rename), editing files, and deleting with files.
+
+### How it fits
+- 2.5 turns each method into an HTTP route.
+- Phase 3's runner loads an agent with `get` and its files with `readFile` to build the prompt.
+- Phase 4's memory tools use `writeFile`.
+- Phase 6's `send_message("Researcher", …)` finds agents by name within the same user, relying on the names being unique.
+
+### What's next
+**2.5 — Agent routes:** the HTTP API for all of this, with tests that go through the real server.

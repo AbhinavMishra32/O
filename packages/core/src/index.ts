@@ -2,12 +2,14 @@
  * The brain of O. The server creates one `Core` at startup and calls into it
  * from its routes. Nothing in here knows about HTTP.
  *
+ *   core.agents     each user's agents and their SOUL.md / USER.md / MEMORY.md
  *   core.models     providers, API keys, which models a user can use
  *   core.logins     subscription sign-in (ChatGPT, Claude, Copilot)
  *   core.settings   per-user preferences
  */
 import { resolve } from "node:path"
 import { type DB, openDb } from "@app/db"
+import { AgentService } from "./agents/service.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
 import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
@@ -24,6 +26,7 @@ export interface CoreOptions {
 export interface Core {
   dataDir: string
   db: DB
+  agents: AgentService
   models: ModelsService
   logins: LoginService
   settings: SettingsService
@@ -37,11 +40,15 @@ export function createCore(options: CoreOptions): Core {
   const models = new ModelsService(db, cipher)
   const logins = new LoginService(models, readOrCreateDeviceId(dataDir))
   const settings = new SettingsService(db)
+  const agents = new AgentService(db, models, settings)
 
-  return { dataDir, db, models, logins, settings }
+  return { dataDir, db, agents, models, logins, settings }
 }
 
-export { InvalidRequestError, NotFoundError } from "./errors.ts"
+export type { AgentFileName } from "./agents/files.ts"
+export { isAgentFileName, MAX_AGENT_FILE_BYTES } from "./agents/files.ts"
+export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
+export { ConflictError, InvalidRequestError, NotFoundError } from "./errors.ts"
 export type { ProviderInfo } from "./models/catalog.ts"
 export type { LoginState } from "./models/logins.ts"
 export type { ModelInfo, SavedCredential } from "./models/service.ts"
