@@ -17,10 +17,11 @@
                    │  ├ settings, skills library           │                   │
                    │  │                                    │                   │
                    │  ├ AGENT "Researcher"   AGENT "Coder" ├ AGENT "Writer" …  │
-                   │  │ ├ SOUL.md  (who)     ├ SOUL.md     │                   │
-                   │  │ ├ USER.md  (about you)             │                   │
-                   │  │ ├ MEMORY.md (learned)              │                   │
-                   │  │ ├ skills/, routines, inbox         │                   │
+                   │  │ ├ definition: name, description,  │                   │
+                   │  │ │  instructions, model, tools     │                   │
+                   │  │ ├ memory (documents it keeps)     │                   │
+                   │  │ ├ skills, routines, inbox         │                   │
+                   │  │ ├ sessions → runs (status here)   │                   │
                    │  │ └ computer ──────┐   └ computer ─┐ │                   │
                    │  │                  │               │ │                   │
                    │  └ MESSAGING between this user's agents · SENTINEL        │
@@ -45,18 +46,23 @@
 ## Building blocks
 
 ### 1. Agent
-An agent's identity lives in the **server's database**, never on a client or on its computer, so it can move to a different computer without losing who it is. Its text files (SOUL.md, USER.md, MEMORY.md, skills) are rows in the database too: "files" is what they are to the agent and to you, not where they're stored.
+An agent is a **definition**, stored in the server's database: the same shape as an agent in the OpenAI Agents SDK, Claude Managed Agents, Mastra or Google ADK. It lives on the server, never on a client or on its computer, so it can switch computers without losing who it is.
 
-| Part | What it is |
-|---|---|
-| `SOUL.md` | Name, job, personality, how it works. Written at creation; the agent can refine it (with approval). |
-| `USER.md` | What it knows about you. Size-limited. |
-| `MEMORY.md` | What it has learned. Size-limited; the agent curates it. |
-| `skills/` | Its own skills (`SKILL.md` with frontmatter). Can also use the shared library. |
-| Routines | When it wakes by itself (schedule, webhook, event). |
-| Inbox | One queue per agent. User messages, agent messages and routine wakes all land here and run one at a time. |
-| Status | `idle · thinking · working · waiting · blocked · done`, streamed live. |
-| Computer | The machine it works on. Own computer by default; sharing is allowed. |
+| Part | What it is | Who writes it |
+|---|---|---|
+| `name` | e.g. "Researcher". Unique per user; agents message each other by name. | you |
+| `description` | One line on what it's for. Shown on its card; other agents read it to decide whom to ask. | you |
+| `instructions` | Its system prompt in Markdown: who it is, how it works, its rules. | you |
+| `model` | Provider + model it thinks with. (+ thinking level, Phase 3) | you |
+| Memory | Documents it keeps for itself between conversations (`user.md`, `projects.md`…). Starts empty. | the agent (Phase 4), and you |
+| Skills | Reusable know-how (`SKILL.md` with frontmatter). Its own, plus your shared library. | you (Phase 4) |
+| Tools | What it can do: memory, computer, messaging… | you pick (Phase 4+) |
+| Routines | When it wakes by itself (schedule, webhook). | you (Phase 8) |
+| Computer | The machine it works on. | you (Phase 5) |
+
+**No status on the agent.** Like every framework we looked at, status lives on **runs**: a *session* is a conversation with an agent; a *run* is one turn in it (`queued → running → completed / failed / cancelled`, later `waiting_for_approval`). "Is this agent busy?" means "does it have a running run?" (Phase 3).
+
+**Instructions vs memory.** You own the instructions; the agent owns its memory. They're kept apart, as in Anthropic's memory tool, Managed Agents memory stores, Letta's memory blocks and Deep Agents' `/memories/`.
 
 ### 2. Computer
 Where the agent does its work: files, shell, later browser / terminal / MCP.
@@ -95,10 +101,10 @@ Each user's LLM keys and subscription tokens (and later website logins) are encr
 
 1. Client `POST`s a message with a `nonce` (retries never double-run). Server saves it, replies "accepted" immediately.
 2. Message enters the agent's **inbox**.
-3. **Runner** picks it up, loads SOUL + USER + MEMORY + skills + chat history, builds the system prompt.
+3. **Runner** picks it up, builds the context: the agent's instructions + its memory (the list of documents) + skills index + session history.
 4. **Runtime** (pi) calls the model. Text and thinking stream out as events.
 5. Tool call → **Sentinel** check → **computer hub** → WebSocket → **daemon** on the agent's computer. Output streams back live.
-6. Repeat until done. Turn ends as `done`, `stopped` or `error`. Agent may update `MEMORY.md`.
+6. Repeat until done. The run ends as `completed`, `cancelled` or `failed`. The agent may update its memory along the way.
 7. Every step is **saved first, then streamed** over SSE to all open clients. Reconnects resume with `Last-Event-ID`.
 8. **Stop** / **steer** / **approve** go to the same runner mid-turn.
 
@@ -187,11 +193,11 @@ src/index.ts        export const brand = { name, slug, cliName, dataDirName, doc
 src/ids.ts          branded IDs: UserId, AgentId, ChatId, ComputerId, EventId
 src/events.ts       events sent to clients (AG-UI shaped):
                     run.started/finished, text.delta, thinking.delta,
-                    tool.started/output/finished, agent.status, approval.requested, message.from_agent
+                    tool.started/output/finished, approval.requested, message.from_agent
 src/commands.ts     client → server: sendMessage{chatId,text,nonce}, stop, steer, approve/deny
 src/computer.ts     server ↔ computer RPC: hello{os,shell,workspace}, exec, execOutput,
                     readFile, writeFile, listDir, ping; request/response envelope
-src/agent.ts        AgentProfile, AgentStatus (idle|thinking|working|waiting|blocked|done)
+src/agent.ts        Agent definition shape; RunStatus (queued|running|completed|failed|cancelled)
 src/index.ts        re-exports
 ```
 
@@ -199,10 +205,12 @@ src/index.ts        re-exports
 ```
 src/schema/auth.ts          Better Auth tables (users, sessions, accounts, passkeys)
 src/schema/providers.ts     provider_credentials: userId, provider, encrypted blob, kind (apiKey|oauth)
-src/schema/agents.ts        agents: id, userId, name, job, model, status, computerId, avatar
+src/schema/agents.ts        agent: id, userId, name, description, instructions, provider, model
+                            memory: agentId, name, content   (the agent's memory documents)
 src/schema/computers.ts     computers: id, userId, name, kind (native|docker|daytona|e2b), os, status, tokenHash
-src/schema/chats.ts         chats: id, kind (direct|group), title; chat_members: chatId, agentId|userId
-src/schema/events.ts        events: id (sequence), chatId, agentId, type, payload JSON, createdAt  ← source of truth
+src/schema/sessions.ts      session: a conversation with an agent (later: group chats with members)
+src/schema/runs.ts          run: one turn; status queued|running|completed|failed|cancelled; agent version
+src/schema/events.ts        events: id (sequence), sessionId, runId, type, payload JSON, createdAt  ← source of truth
 src/schema/inbox.ts         inbox_items: agentId, from (user|agent|routine), chatId, text, nonce, state
 src/schema/routines.ts      routines: agentId, trigger (cron|webhook|event), prompt, nextRunAt
 src/schema/approvals.ts     approvals: agentId, action JSON, state (pending|allowed|denied), decidedAt
@@ -227,8 +235,7 @@ src/types.ts                ToolDef { name, description, params (TypeBox), risk,
                             ctx = { agent, computer, sendEvent, signal }
 src/computer/shell.ts       shell: runs a command on the agent's computer, streams output
 src/computer/files.ts       read_file, write_file, edit_file, list_dir (via the daemon)
-src/agent/memory.ts         memory_read / memory_update: edit MEMORY.md, USER.md (enforces size limits)
-src/agent/soul.ts           soul_update: agent refines its own SOUL.md (needs approval)
+src/agent/memory.ts         memory: view / create / str_replace / insert / delete / rename on the agent's memory store
 src/agent/skills.ts         skill_list / skill_read / skill_write
 src/agent/messaging.ts      send_message(to, text), list_agents, post_to_group(chatId, text)
 src/index.ts                registry: default tool set per agent
@@ -250,14 +257,12 @@ docker/Dockerfile   base Linux image + computer daemon preinstalled
 src/index.ts                createCore(): wires everything; the public API used by apps/server
 src/bus.ts                  event bus: save event to DB → fan out to SSE listeners (per chat / per user)
 
-src/agents/service.ts       create / update / delete agent, assign computer, list
-src/agents/files.ts         AgentFiles: read/write SOUL.md, USER.md, MEMORY.md (rows in agent_file, 100 KB max)
-src/agents/templates/       SOUL.md, USER.md, MEMORY.md starter templates
-src/agents/prompt.ts        builds system prompt: SOUL + USER + MEMORY + skills index + computer info
+src/agents/service.ts       AgentService: create / list / get / update / remove a user's agents
+src/agents/memory.ts        MemoryService: list / read / write / remove an agent's memory documents (100 KB each)
+src/agents/prompt.ts        builds the context: instructions + memory + skills index + computer info
 src/agents/inbox.ts         per-agent queue: enqueue (dedupe by nonce), process one at a time
 src/agents/runner.ts        turn loop: take inbox item → load history → runtime.run →
-                            stream events to bus → save → set status → next item
-src/agents/status.ts        status changes + broadcast
+                            stream events to bus → save → set the run's status → next item
 
 src/messaging/direct.ts     agent → agent DM: deliver to target inbox, tag sender
 src/messaging/groups.ts     group chats: members, who responds (@mention / coordinator), hop limit
@@ -299,7 +304,8 @@ src/http/require-user.ts   middleware: bearer token → session → c.set("userI
 src/http/validate.ts       jsonBody(schema): Zod-check the body, 400 with the first problem
 src/http/errors.ts         thrown errors → JSON (400 / 404 / 409 / 500)
 
-src/routes/agents.ts       GET/POST /api/agents · GET/PATCH/DELETE /api/agents/:id · GET/PUT …/files/:name
+src/routes/agents.ts       GET/POST /api/agents · GET/PATCH/DELETE /api/agents/:id
+src/routes/memory.ts       GET /api/agents/:id/memory · GET/PUT/DELETE /api/agents/:id/memory/:name
 src/routes/providers.ts    GET /api/providers · PUT/DELETE /api/providers/:id/key
 src/routes/models.ts       GET /api/models
 src/routes/settings.ts     GET /api/settings · PUT /api/settings/default-model
@@ -319,7 +325,7 @@ src/screens/Login.tsx     sign in, or create an account
 src/screens/Layout.tsx    top bar (window drag region, macOS traffic-light inset), nav, sign out
 src/lib/model-groups.tsx  models grouped by provider for ModelPicker (shared)
 src/screens/home/         HomePage (agent cards), AgentCard, NewAgentDialog, useAgents
-src/screens/agent/        AgentPage → ProfileCard, FilesCard (SOUL/USER/MEMORY editor), DeleteAgentCard
+src/screens/agent/        AgentPage → ProfileCard, InstructionsCard, MemoryCard (+ MemoryDialog), DeleteAgentCard
 src/screens/providers/    ProvidersPage → DefaultModelCard, SubscriptionsCard (+ SignInDialog),
                           ApiKeysCard (+ ApiKeyDialog), use-providers
 later: chat (Opaline AgentThread), computers, settings
@@ -362,7 +368,7 @@ data.db         SQLite: everything. Users, sessions, keys, agents, agent files, 
 secrets.json    generated SECRET_KEY + auth secret (back it up with data.db)
 device-id       stable install ID (ChatGPT sign-in)
 ```
-**All user data is in the database.** An agent's SOUL.md, USER.md and MEMORY.md are rows in `agent_file`; skills and shared files will be too. So:
+**All user data is in the database.** An agent's definition is a row in `agent`, its memory documents are rows in `memory`; skills and shared memory will be too. So:
 - backing up the server means backing up `data.db` + `secrets.json`;
 - creating an agent and its files is one database transaction;
 - nothing is ever read from a path built from user input;

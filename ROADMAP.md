@@ -84,28 +84,27 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 ✅ **Done.** 📖 [docs/phase-2-agents.md](docs/phase-2-agents.md) explains every substep.
 
-**Goal:** each user can create agents like "Researcher" or "Coder". An agent has a name, a job, a model, and its own SOUL.md / USER.md / MEMORY.md, all stored in the server's database. No chatting yet.
+**Goal:** each user can create agents like "Researcher" or "Coder". An agent is a **definition**: a name, a description, instructions (its system prompt) and a model. Each agent also has a **memory store**: documents it keeps for itself. Everything lives in the server's database. No chatting yet.
 
-**You'll see:** Home lists *your* agents as cards. "New agent" asks for a name, what it does, and a model. Opening an agent shows its profile and lets you read and edit its `SOUL.md`, `USER.md` and `MEMORY.md`. Another user signing in sees only their own agents.
+**You'll see:** Home lists *your* agents as cards. "New agent" asks for a name, a description, instructions and a model; you write all of it. Opening an agent lets you edit its profile and instructions, browse and edit its memory, or delete it. Another user sees only their own agents.
 
-| Substep | What gets coded |
+| Substep | What got built |
 |---|---|
-| 2.1 Agent table | `packages/db/src/schema/agents.ts`: id, **userId**, name, job, provider, model, status, createdAt, plus a migration. |
-| 2.2 Agent files | `agent_file` table + `core/agents/files.ts`: SOUL.md / USER.md / MEMORY.md as rows, 100 KB max each. |
-| 2.3 Templates | `core/agents/templates/`: starter SOUL.md / USER.md / MEMORY.md filled with name and job. |
-| 2.4 Agent service | `core/agents/service.ts`: create, list, get, update, remove. Creates the agent and its three files in **one transaction**. Tests for isolation between users. |
-| 2.5 Agent routes | `routes/agents.ts`: `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET/PUT /api/agents/:id/files/:name`. API tests. |
-| 2.6 Agents on Home | Client: agent cards, empty state, `NewAgentDialog`. |
-| 2.7 Agent page | Client: profile, model picker, file editor for SOUL/USER/MEMORY, delete. |
+| 2.1 Agent table | `agent` table, owned by a user, unique name per user. |
+| 2.2 Agent service | `core/agents/service.ts`: create, list, get, update, remove, all checked against the owner. |
+| 2.3 Agent routes | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`. |
+| 2.4 Agents on Home | cards and a New agent dialog. |
+| 2.5 Agent page | profile, instructions and delete. |
+| 2.6 Agents as definitions | after researching OpenAI, Anthropic, Mastra, LangGraph, Letta and pi: no status on the agent, `description` + `instructions` fields, a memory store instead of fixed SOUL/USER/MEMORY files, nothing pre-written. |
+| 2.7 Memory store | `memory` table, `core/agents/memory.ts`, `/api/agents/:id/memory`, the Memory card. |
 
 **Decisions**
-- **Everything in the database, on the server.** The agent's "files" are rows in an `agent_file` table, not files on a disk. One thing to back up, one transaction to create an agent with its files, no file paths to attack, and it works when the server runs as several instances.
-- **Transactions.** Creating an agent inserts four rows (the agent + three files). A transaction makes that all-or-nothing.
-- **IDs.** Random, time-sortable IDs (UUIDv7), so renaming never breaks anything and IDs reveal nothing about other users.
+- **An agent is a definition, not a process.** Status lives on runs (Phase 3), never on the agent. That's how every framework we looked at does it.
+- **Instructions vs memory.** You write the instructions; the agent writes its memory (from Phase 4). They're separate on purpose.
+- **Everything in the database, on the server.** One thing to back up, no file paths to attack, works when the server runs as several instances.
+- **Unique names per user,** because agents will message each other by name.
 
-**What you'll learn:** data modelling, ownership and authorization ("can *this* user touch *this* agent?"), REST resource design, transactions, unique constraints, migrations.
-
-**Done when:** two users can each create, rename and delete their own agents, edit their files, and never see each other's.
+**What you learned:** data modelling, ownership and authorization, REST resource design, unique constraints and races, migrations (including a hand-written one), and how the industry models agents.
 
 ---
 
@@ -117,14 +116,15 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 | Substep | What gets coded |
 |---|---|
-| 3.1 Protocol | `packages/protocol` *(new)*: every shape that crosses a wire. Events (`run.started`, `text.delta`, `thinking.delta`, `run.finished`, `agent.status`…) and commands (`sendMessage`, `stop`). Replaces the hand-copied types in `client/src/lib/client.ts`. |
+| 3.1 Protocol | `packages/protocol` *(new)*: every shape that crosses a wire. Events (`run.started`, `text.delta`, `thinking.delta`, `run.finished`…) and commands (`sendMessage`, `stop`). Replaces the hand-copied types in `client/src/lib/types.ts`. |
 | 3.2 Runtime | `packages/runtime` *(new)*: **swap point #1**. `interface AgentRuntime { run(input): AsyncIterable<RuntimeEvent> }` and `PiRuntime` wrapping `pi-agent-core`. Nothing else imports pi's agent directly. |
-| 3.3 Chats & event log | `db/schema/chats.ts`, `events.ts`: chats per agent, plus an append-only event log, the source of truth for every message and step. |
+| 3.3 Sessions, runs & event log | `session` (one conversation with an agent), `run` (one turn, with status `queued → running → completed / failed / cancelled`), and an append-only `event` log, the source of truth for every message and step. "Is this agent busy?" = does it have a running run. |
 | 3.4 Event bus | `core/bus.ts`: save an event, *then* push it to listeners, filtered so a user only ever receives their own events. |
 | 3.5 Inbox | `core/agents/inbox.ts`: one queue per agent, deduped by `nonce`, processed one at a time. |
-| 3.6 Runner | `core/agents/prompt.ts` + `runner.ts`: take inbox item → build prompt (SOUL + USER + MEMORY + history) → `runtime.run()` → events → bus → status. |
-| 3.7 Routes + SSE | `POST /api/chats/:id/messages`, `GET /api/chats/:id/events` (**SSE**, resumes with `Last-Event-ID`), `POST /api/runs/:id/stop`. |
-| 3.8 Chat UI | `useEventStream()`, events → thread state → `AgentThread`. Stop button. |
+| 3.6 Runner | `core/agents/prompt.ts` + `runner.ts`: take inbox item → build context (instructions + memory + history) → `runtime.run()` → events → bus → run status. |
+| 3.7 Agent versions | every change to an agent's definition saves a version; each run records which version it ran. Archive instead of delete once agents have history. Thinking level per agent. |
+| 3.8 Routes + SSE | `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/events` (**SSE**, resumes with `Last-Event-ID`), `POST /api/runs/:id/stop`. |
+| 3.9 Chat UI | `useEventStream()`, events → thread state → `AgentThread`. Stop button. "Working…" on the agent's card while a run is going. |
 
 **Decisions**
 - **SSE to clients, not WebSocket.** Server → client is one direction; SSE is plain HTTP, reconnects by itself and resumes from the last event ID. Commands go the other way as normal `POST`s.
@@ -143,19 +143,19 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 **Goal:** agents get better over time. They remember things about their user and their work, and can pick up reusable skills.
 
-**You'll see:** tell an agent "I prefer short answers" and it writes that to `USER.md`. You see an "updated memory" step in the chat, and next week it still remembers. Skills you add get used when relevant.
+**You'll see:** tell an agent "I prefer short answers" and it writes that into its memory (say, `user.md`). You see a "memory" step in the chat, the document appears on its Memory card, and next week it still remembers. Skills you add get used when relevant.
 
 | Substep | What gets coded |
 |---|---|
 | 4.1 Tools package | `packages/tools` *(new)*: `ToolDef { name, description, params, risk, run(args, ctx) }` + registry. `ctx` carries `userId` and `agentId`, so tools can only reach their own user's things. |
 | 4.2 Tools in pi | `runtime/pi/tools.ts`: our `ToolDef` → pi's tool format. |
 | 4.3 Tool cards | Client: tool steps render as cards in the thread. |
-| 4.4 Memory tools | `memory_read`, `memory_update` with size limits on USER.md / MEMORY.md. |
+| 4.4 Memory tools | Anthropic-style memory tool over the agent's memory store: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`. The list of documents goes in the context; contents are read on demand. |
 | 4.5 Skills | `skill_list`, `skill_read`: skill index in the prompt, full body loaded on demand. Per-user skill library. |
 | 4.6 Skills UI | Add / edit skills for an agent or for all your agents. |
 
 **Decisions**
-- **Memory as plain text files (rows in the database), not a vector DB.** Readable, editable by you, and enough for a team of agents. Search can come later if it's ever needed.
+- **Memory as documents the agent edits (rows in the database), not a vector DB.** The same model as Anthropic's memory tool, Managed Agents memory stores and Deep Agents' `/memories/`. Readable, editable by you, and enough for a team of agents. Search can come later if it's ever needed.
 - **Progressive disclosure for skills:** name + description always in the prompt, body only when used.
 
 **What you'll learn:** tool calling (JSON schemas, how a model picks tools), prompt budgeting, long-term memory design.
@@ -203,7 +203,7 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | 6.2 Direct messages | `send_message(to, text)` → the target's inbox, tagged with the sender. Replies route back. |
 | 6.3 Loop guard | Hop count per message chain + per-agent rate limit. |
 | 6.4 Group chats | Members, who answers (@mention or coordinator), `post_to_group`. |
-| 6.5 Shared files | files shared between your agents for hand-offs, stored in the database like agent files. |
+| 6.5 Shared memory | a memory store owned by you that several of your agents can read (and optionally write): hand-offs and shared facts, like Managed Agents memory stores and Letta shared blocks. |
 | 6.6 Messaging UI | Group chats, "from Researcher" badges, a view of who's talking to whom. |
 
 **Decisions**

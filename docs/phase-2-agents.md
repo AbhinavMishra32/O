@@ -2,468 +2,362 @@
 
 **Status:** ✅ done · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-2--agents)
 
-After this phase, each user can create their own agents, like "Researcher" or "Coder". An agent has a name, a job, a model, and three text files: `SOUL.md`, `USER.md` and `MEMORY.md`. All of it is stored in the **server's database**. You can open an agent, read and edit those files, rename it, or delete it. No chatting yet: that's Phase 3.
+After this phase, each user can create their own agents, like "Researcher" or "Coder". An agent is a **definition**: a name, a description, instructions (its system prompt) and a model, written by you. Each agent also has a **memory store**: documents it will keep for itself, empty for now. You can open an agent, edit everything, and delete it. No chatting yet: that's Phase 3.
 
-Each substep is one commit. Each section below says **what it does**, **how it works**, **how it fits**, and **what's next**.
-
-| # | Substep | Status |
+| # | Substep | What |
 |---|---|---|
-| 2.1 | [Agent table](#21--agent-table) | ✅ |
-| 2.2 | [Agent files](#22--agent-files) | ✅ |
-| 2.3 | [Templates](#23--templates) | ✅ |
-| 2.4 | [Agent service](#24--agent-service) | ✅ |
-| 2.5 | [Agent routes](#25--agent-routes) | ✅ |
-| 2.6 | [Agents on Home](#26--agents-on-home) | ✅ |
-| 2.7 | [Agent page](#27--agent-page) | ✅ |
+| 2.1 | [Agent table](#21--agent-table) | the `agent` table, owned by a user, unique names |
+| 2.2 | [Agent service](#22--agent-service) | create, list, change, delete, always checking the owner |
+| 2.3 | [Agent routes](#23--agent-routes) | the HTTP API |
+| 2.4 | [Agents on Home](#24--agents-on-home) | cards and the New agent dialog |
+| 2.5 | [Agent page](#25--agent-page) | edit and delete one agent |
+| 2.6 | [Agents as definitions](#26--agents-as-definitions) | the redesign after researching how the industry does it |
+| 2.7 | [Memory store](#27--memory-store) | documents the agent keeps for itself |
+
+> **How this phase went.** The first version gave every agent a `status` and three fixed files (SOUL.md, USER.md, MEMORY.md, first in folders on the server's disk, then in the database), filled in from templates. After researching how OpenAI, Anthropic, Mastra, LangGraph, Letta, Google and pi model agents, that was replaced (2.6). Git history keeps every version; this doc describes what exists now.
 
 ---
 
-## The big idea: an agent is rows in the server's database
+## The big idea: an agent is a definition
+
+Here's what the research found, across OpenAI Agents SDK, Claude Agent SDK and Managed Agents, Mastra, Google ADK, LangGraph Deep Agents, Letta and pi.
+
+**1. An agent is stored configuration.** Almost everyone has the same fields:
+
+| Field | Meaning | O |
+|---|---|---|
+| name | what you call it | ✅ |
+| description | one line on what it's for; other agents and routers read it to decide whom to hand work to | ✅ |
+| instructions / system prompt | its persona, job and rules | ✅ |
+| model (+ settings) | what it thinks with | ✅ (thinking level in Phase 3) |
+| tools / skills / MCP | what it can do | Phase 4+ |
+| sub-agents / handoffs | other agents it can use | Phase 6 |
+| version history | every change saved; runs record which version ran | Phase 3 |
+
+**2. An agent has no status.** Status belongs to a *run*, one execution of the agent:
+- OpenAI responses: `queued → in_progress → completed / failed / cancelled`;
+- LangGraph runs: `pending / running / success / error / interrupted`;
+- Letta runs: `created → running → completed / failed / cancelled`;
+- Claude Managed Agents sessions: `idle / running / terminated`.
+
+"Is this agent busy?" is a question about its runs. That's Phase 3.
+
+**3. Instructions and memory are separate.** You write the instructions. Memory is a separate set of documents the agent writes itself, with tools:
+- Anthropic's memory tool works on files in `/memories` (view, create, str_replace, insert, delete);
+- Managed Agents have memory stores (100 KB per document);
+- Deep Agents keep `/memories/` files;
+- Letta has memory blocks;
+- Mastra has a "working memory" document.
+
+So in O:
 
 ```
-agent                                         agent_file  (three rows per agent)
-─────                                         ──────────
-id        0199a3f2-…                ◀──────── agent_id   0199a3f2-…
-user_id   the owner                           name       SOUL.md     who it is, how it works
-name      "Researcher"                        content    "# Researcher\n\nYou are…"
-job       "Finds and summarises papers"
-provider  anthropic                           …          USER.md     what it knows about its user
-model     claude-sonnet-4-6                   …          MEMORY.md   what it has learned
-status    idle
+agent  (one row)                                   memory  (rows, starts empty)
+──────────────                                     ───────────────────────────
+id            0199a3f2-…                ◀──────── agent_id   0199a3f2-…
+user_id       the owner                            name       "user.md"
+name          "Researcher"                         content    "Abhinav likes short answers."
+description   "Finds and summarises papers."
+instructions  "You are a careful researcher. …"   (the agent will write these itself in Phase 4;
+provider      anthropic                             you can add and edit them now)
+model         claude-sonnet-4-6
 ```
 
-The agent and its files live **on the server, in its database**. The apps (desktop, web, later phone) only see them through the API, and an agent's computer (Phase 5) never stores them. That's why an agent can switch computers without losing who it is.
-
-**Why call them "files" if they're rows?** Because that's what they are to the agent and to you: documents with a name, which the agent reads and rewrites (Phase 4), and which you edit on the agent page. Where they're stored is a server detail.
-
-**Why the database and not folders on the server's disk?** We started with folders (the first version of 2.2) and switched, because the server is one control plane for many users:
-- **One thing to back up:** `data.db` (plus `secrets.json`).
-- **One transaction:** creating an agent and its three files either fully happens or doesn't happen at all (2.4).
-- **No file paths:** nothing is ever looked up by a path, so path-traversal attacks (`../../`) can't happen.
-- **Scales out:** if the server ever runs as several copies, they share a database, not a disk.
+Everything lives in the **server's database**. The apps see it through the API; agents' computers (Phase 5) never store it.
 
 ---
 
 ## 2.1 — Agent table
 
 ### What it does
-Adds an `agent` table to the database: one row per agent, owned by one user. (The agent's files get their own table in 2.2.)
+Adds the `agent` table: one row per agent, owned by one user.
 
 ### How it works
-
-The table is described in TypeScript in [`packages/db/src/schema/agents.ts`](../packages/db/src/schema/agents.ts):
+[`packages/db/src/schema/agents.ts`](../packages/db/src/schema/agents.ts):
 
 | Column | What | Why |
 |---|---|---|
 | `id` | a UUIDv7 | random (reveals nothing), but sorts by creation time |
 | `user_id` | the owner, references `user.id` | `onDelete: "cascade"`: deleting a user deletes their agents |
-| `name` | "Researcher" | **unique per user**: agents will message each other by name in Phase 6 |
-| `job` | one or two sentences | shown on the card, and written into SOUL.md |
-| `provider`, `model` | e.g. `anthropic`, `claude-sonnet-4-6` | the model it thinks with; empty until chosen |
-| `status` | `idle` for now | Phase 3 adds `thinking`, `working`, `waiting`, `blocked` |
-| `created_at`, `updated_at` | timestamps in milliseconds | sorting, and showing "edited 2 min ago" later |
+| `name` | "Researcher" | **unique per user**: agents will message each other by name (Phase 6) |
+| `description` | one line | shown on its card; read by other agents |
+| `instructions` | Markdown | its system prompt |
+| `provider`, `model` | e.g. `anthropic`, `claude-sonnet-4-6` | empty until chosen |
+| `created_at`, `updated_at` | milliseconds | sorting; "edited 2 min ago" later |
 
 Two **indexes**:
-- `agent_user_id` on `user_id`. The most common question is "give me *this user's* agents". An index is like a book's index: the database jumps straight to the right rows instead of reading every row.
-- `agent_user_name`, **unique**, on `(user_id, name)`. The database itself refuses a second "Researcher" for the same user. Two different users can both have a "Researcher".
+- `agent_user_id` on `user_id`: the most common question is "this user's agents". An index lets the database jump straight to them instead of reading every row.
+- `agent_user_name`, **unique**, on `(user_id, name)`: the database itself refuses a second "Researcher" for the same user. Two users can each have one.
 
 ### How a schema change reaches the database: migrations
-
-Changing `agents.ts` doesn't change any database by itself. The steps:
-
 ```
-1. edit packages/db/src/schema/agents.ts           (what we want)
-2. pnpm --filter @app/db db:generate --name agents
-      drizzle-kit compares the schema with the last snapshot (drizzle/meta/)
-      and writes the difference as SQL:
-         drizzle/0001_agents.sql   CREATE TABLE `agent` (…); CREATE INDEX …
+1. edit packages/db/src/schema/agents.ts            (what we want)
+2. pnpm --filter @app/db db:generate --name …
+      drizzle-kit compares the schema with its last snapshot (drizzle/meta/)
+      and writes the difference as SQL: drizzle/0001_agents.sql
 3. next server start: openDb() runs migrate()
-      looks at which migrations this database has already run
-      runs only the new one, 0001_agents.sql
+      runs only the migrations this database hasn't run yet
 ```
-
-Every database (yours, a teammate's, production) ends up with the same tables by running the same numbered files in the same order. **Migrations are never edited after they're committed**; a later change gets `0002_…`.
-
-> Your running dev server applies the new migration the next time it starts. `node --watch` only restarts when a file the server imports changes, and `.sql` files aren't imported.
-
-### How it fits
-- 2.4's `AgentService` reads and writes this table, always filtered by `user_id`.
-- Phase 3 adds `chat` and `event` tables that point at `agent.id`.
-- 2.2 adds the `agent_file` table, whose rows point at `agent.id`.
-- Phase 5 adds a `computer_id` column (a new migration) so each agent can have its own computer.
-- Phase 6 uses the unique name to resolve `send_message("Researcher", …)`.
+Every database (yours, a teammate's, production) ends up the same by running the same numbered files in order. **Committed migrations are never edited**; a change gets a new number.
 
 ### What's next
-**2.2 — Agent files:** where SOUL.md, USER.md and MEMORY.md are stored.
+**2.2:** the code that creates and changes agents, always for the right user.
 
 ---
 
-## 2.2 — Agent files
+## 2.2 — Agent service
 
 ### What it does
-Stores each agent's `SOUL.md`, `USER.md` and `MEMORY.md` as rows in a new `agent_file` table, and gives core a small class to read and write them.
-
-> **History:** the first version of this substep (commit `d42a0ef`) stored them as real files in folders on the server's disk. We moved them into the database for the reasons in [the big idea](#the-big-idea-an-agent-is-rows-in-the-servers-database). Git keeps both versions if you want to compare.
-
-### How it works: the table
-
-In [`packages/db/src/schema/agents.ts`](../packages/db/src/schema/agents.ts), next to `agent`:
-
-| Column | What |
-|---|---|
-| `agent_id` | which agent, references `agent.id` with `onDelete: "cascade"` |
-| `name` | `SOUL.md`, `USER.md` or `MEMORY.md` (an enum, nothing else is accepted) |
-| `content` | the text |
-| `updated_at` | when it last changed |
-
-The **primary key is `(agent_id, name)`**: the pair must be unique, so an agent can't have two `SOUL.md` rows. A primary key made of two columns is called a *composite key*.
-
-**Cascade** does the clean-up for us: delete an agent's row, and SQLite deletes its three file rows in the same step. No orphaned files, and no clean-up code to forget.
-
-Like 2.1, the table reached the database through a migration, [`drizzle/0002_agent_files.sql`](../packages/db/drizzle/0002_agent_files.sql). It's a *new* file: `0001` was already committed, and committed migrations are never edited.
-
-### How it works: the class
-
-[`packages/core/src/agents/files.ts`](../packages/core/src/agents/files.ts):
-
-```
-new AgentFiles(db)
-read(agentId, "SOUL.md")              → the text, or NotFoundError
-write(agentId, "MEMORY.md", text)     → update the row if it exists, insert it if not
-isAgentFileName(text)                 → is this one of the three names?
-```
-
-Two rules it enforces:
-- **Only the three names.** `AgentFileName` is exactly `"SOUL.md" | "USER.md" | "MEMORY.md"` in TypeScript, and `isAgentFileName()` checks text that comes from outside (like a URL in 2.5) at runtime. The database enum is a third check.
-- **100 KB per file** (`MAX_AGENT_FILE_BYTES`). Every file is read into the agent's prompt on every turn (Phase 3), so they can't grow forever.
-
-`AgentFiles` doesn't check *who* is asking. That's on purpose: `AgentService` (2.4) checks that the agent belongs to the user first, then calls these methods. One place does ownership checks, so they can't be forgotten in another.
-
-### Tests
-[`test/agent-files.test.ts`](../packages/core/test/agent-files.test.ts): write then read, a missing file, the size limit, files deleted with their agent (cascade), and only the three names accepted.
-
-### How it fits
-- 2.3 writes the starting text for the three files.
-- 2.4's `AgentService` creates an agent row and its three file rows in one transaction.
-- 2.5 exposes `read` and `write` as `GET/PUT /api/agents/:id/files/:name`.
-- Phase 3 reads all three to build the agent's system prompt.
-- Phase 4's memory tools call `write` when the agent updates its own memory. Skills will get a table in the same style.
-
-### What's next
-**2.3 — Templates:** what a brand-new agent's SOUL.md, USER.md and MEMORY.md say.
-
----
-
-## 2.3 — Templates
-
-### What it does
-Writes the starting text of a new agent's `SOUL.md`, `USER.md` and `MEMORY.md`, filled in with its name, its job and its user's name.
+The one place in core that creates, lists, changes and deletes agents, checking on every call that the agent belongs to the user asking.
 
 ### How it works
-
-[`packages/core/src/agents/templates.ts`](../packages/core/src/agents/templates.ts) is plain functions that return text:
-
-```ts
-starterFiles({ agentName: "Researcher", job: "Find and summarise papers.", userName: "Alice" })
-// → { "SOUL.md": "# Researcher\n\nYou are Researcher, one of Alice's agents. …",
-//     "USER.md": "# About Alice\n\nNothing yet. …",
-//     "MEMORY.md": "# Researcher's memory\n\nNothing yet. …" }
-```
-
-They're TypeScript template strings (text between backticks, with `${…}` filled in), not separate `.md` files. That keeps everything in one place, with no file loading and no template library.
-
-What each file says:
-- **SOUL.md** is addressed *to the agent* ("You are Researcher…"), because the agent reads it as instructions at the start of every turn. It covers: its job, how it works (direct, asks when unsure, honest about what it did), and what its other two files are for.
-- **USER.md** starts nearly empty, with a hint about what belongs there.
-- **MEMORY.md** starts empty, with the same kind of hint.
-
-If the job is left blank, SOUL.md says "Help Alice with whatever they ask." instead of an empty section.
-
-### Why the agent's files are written in the second person
-In Phase 3 the three files become the **system prompt**: the text the model sees before your message, telling it who it is. Models follow "You are X. Your job is Y." far more reliably than a description written about them.
-
-### How it fits
-- 2.4's `AgentService.create` calls `starterFiles(...)` and inserts the three rows together with the agent.
-- The agent page (2.7) lets you rewrite any of it.
-- Phase 3's prompt builder reads these files back.
-- Phase 4 gives the agent tools to update `USER.md` and `MEMORY.md` itself, following the hints in them.
-
-### What's next
-**2.4 — Agent service:** creating, listing, renaming and deleting agents, always checking they belong to the user asking.
-
----
-
-## 2.4 — Agent service
-
-### What it does
-The one place in core that creates, lists, changes and deletes agents, and reads and writes their files. Every method checks that the agent belongs to the user asking.
-
-### How it works
-
 [`packages/core/src/agents/service.ts`](../packages/core/src/agents/service.ts), the `AgentService` class, available as `core.agents`:
 
 ```
-list(userId)                                  this user's agents, oldest first
-get(userId, agentId)                          one agent, or "Agent not found"
-create(userId, { name, job?, provider?, model? })
-update(userId, agentId, { name?, job?, provider?, model? })
-remove(userId, agentId)
-readFile(userId, agentId, "SOUL.md")
-writeFile(userId, agentId, "MEMORY.md", text)
+list(userId)                                      this user's agents, oldest first
+get(userId, agentId)                              one agent, or "Agent not found"
+create(userId, { name, description?, instructions?, provider?, model? })
+update(userId, agentId, { …any of those… })
+remove(userId, agentId)                           deletes it; its memory goes too
+checkOwnership(userId, agentId)                   used by MemoryService (2.7)
 ```
 
-### Creating an agent, step by step
-
+Creating an agent, step by step:
 ```
-core.agents.create("alice", { name: " Researcher ", job: "Find papers." })
+core.agents.create("alice", { name: " Researcher ", description: "Finds papers.", instructions: "…" })
 
-1. cleanName(" Researcher ")    → "Researcher"     (trimmed; 1–40 chars; letters, digits, space . _ -)
-2. cleanJob("Find papers.")     → "Find papers."   (trimmed; at most 500 chars)
-3. checkNameIsFree              does alice already have a "researcher" (any case)?  → ConflictError
-4. chooseModel                  none given → alice's default model, if she can still use it
-5. newAgentId()                 → "0199a3f2-7c1e-7…"   (UUIDv7)
-6. starterFiles(...)            → SOUL.md, USER.md, MEMORY.md text   (2.3)
-7. ONE TRANSACTION:
-     INSERT agent       (id, user_id = alice, name, job, provider, model)
-     INSERT agent_file  (id, "SOUL.md",   …)
-     INSERT agent_file  (id, "USER.md",   …)
-     INSERT agent_file  (id, "MEMORY.md", …)
-8. return get("alice", id)
+1. cleanName            → "Researcher"   trimmed; 1–40 chars; letters, digits, space . _ -
+2. cleanDescription     → at most 300 chars
+3. cleanInstructions    → at most 100 KB (they're sent to the model every turn)
+4. checkNameIsFree      does alice already have a "researcher" (any case)?  → ConflictError
+5. checkModel           none given → no model yet; both given → must be one alice can use right now
+6. INSERT agent         id = a new UUIDv7, user_id = alice, exactly what she wrote
+7. return get("alice", id)
 ```
+Nothing is generated or filled in. What you write is what's saved.
 
 ### The ideas in there
 
-**Transactions.** Step 7 is four inserts. If the third failed, without a transaction you'd have an agent with one file: a half-made agent. `db.transaction(...)` makes them **all-or-nothing**: if anything inside throws, SQLite undoes everything inside it. That's the main win of keeping files in the database (2.2).
-
-**Ownership on every method.** Each method starts with `findOwnAgent(userId, agentId)`, which looks for a row with *both* that id *and* that owner:
+**Ownership on every method.** Each method starts with `findOwnAgent(userId, agentId)`:
 ```sql
 SELECT * FROM agent WHERE id = ? AND user_id = ?
 ```
-Bob asking for Alice's agent gets the same "Agent not found" as an id that doesn't exist. Bob can't even learn that the id is real. `AgentFiles` (2.2) doesn't check owners at all, so the service *must* check first, and it does on every path.
+Bob asking for Alice's agent gets the same "Agent not found" as an id that doesn't exist. He can't even learn the id is real.
 
-**Unique names, two layers.** Agents will message each other by name (Phase 6), so a user can't have two agents with the same name.
-1. `checkNameIsFree` compares names ignoring case, so "researcher" clashes with "Researcher", and gives a friendly error.
-2. But two requests at the same moment can *both* pass that check before either saves. That's a **race condition**. The database's unique index on `(user_id, name)` (2.1) is the backstop: the second insert fails, and the service turns that database error into the same friendly `ConflictError`. A test fires two creates at once to prove it.
+**Unique names, two layers.**
+1. `checkNameIsFree` compares names ignoring case and gives a friendly error.
+2. Two requests at the same moment can *both* pass that check before either saves. That's a **race condition**. The unique index (2.1) is the backstop: the second insert fails, and the service turns that database error into the same friendly `ConflictError`. A test fires two creates at once to prove it.
 
-**A third kind of error.** `ConflictError` joins `InvalidRequestError` and `NotFoundError` in [`errors.ts`](../packages/core/src/errors.ts). It means "this clashes with something that exists", and becomes HTTP **409 Conflict** in 2.5.
-
-**Choosing the model.** Leave provider and model out, and the agent gets your default model, but only if you can still use it (its key or subscription is still connected); otherwise it starts with no model. Give both, and they must be a model you can use right now. Give only one, and it's an error.
-
-**Renaming doesn't touch SOUL.md.** It says "You are Researcher…", but you may have rewritten it, so the service doesn't overwrite it. You can edit it on the agent page (2.7).
+**Three kinds of "your fault" errors** in [`errors.ts`](../packages/core/src/errors.ts): `InvalidRequestError` (bad input, 400), `NotFoundError` (404) and `ConflictError` (clashes with something that exists, 409).
 
 ### Tests
-[`test/agents.test.ts`](../packages/core/test/agents.test.ts):
-- creating with starter files and the default model, or with no model;
-- name rules, and duplicate names (ignoring case, two at once, but fine across users);
-- unusable models refused;
-- **Bob can't list, get, change, read, write or delete Alice's agent**;
-- renaming (including a case-only rename), editing files, and deleting with files.
-
-### How it fits
-- 2.5 turns each method into an HTTP route.
-- Phase 3's runner loads an agent with `get` and its files with `readFile` to build the prompt.
-- Phase 4's memory tools use `writeFile`.
-- Phase 6's `send_message("Researcher", …)` finds agents by name within the same user, relying on the names being unique.
+[`packages/core/test/agents.test.ts`](../packages/core/test/agents.test.ts): saving exactly what was written, only a name required, name rules, duplicates (ignoring case, two at once, fine across users), unusable models, **Bob can't list, get, change or delete Alice's agent**, renaming, deleting.
 
 ### What's next
-**2.5 — Agent routes:** the HTTP API for all of this, with tests that go through the real server.
+**2.3:** putting this on the HTTP API.
 
 ---
 
-## 2.5 — Agent routes
+## 2.3 — Agent routes
 
 ### What it does
-Puts `core.agents` on the HTTP API, so the apps can use it.
+Puts `core.agents` on the HTTP API.
 
 ### How it works
-
-[`apps/server/src/routes/agents.ts`](../apps/server/src/routes/agents.ts), mounted at `/api/agents` in [`app.ts`](../apps/server/src/app.ts), after `requireUser`:
+[`apps/server/src/routes/agents.ts`](../apps/server/src/routes/agents.ts), mounted at `/api/agents` after `requireUser`:
 
 | Method + path | Body | Answer |
 |---|---|---|
 | `GET /api/agents` | | `{ agents: [...] }` |
-| `POST /api/agents` | `{ name, job?, provider?, model? }` | **201** + the agent |
+| `POST /api/agents` | `{ name, description?, instructions?, provider?, model? }` | **201** + the agent |
 | `GET /api/agents/:id` | | the agent |
-| `PATCH /api/agents/:id` | `{ name?, job?, provider?, model? }` | the changed agent |
+| `PATCH /api/agents/:id` | any of the fields | the changed agent |
 | `DELETE /api/agents/:id` | | **204** |
-| `GET /api/agents/:id/files/:name` | | `{ name, content }` |
-| `PUT /api/agents/:id/files/:name` | `{ content }` | **204** |
 
-Each route is three or four lines: check the body with Zod, call `core.agents` with `c.get("userId")`, return JSON. A full request:
-
+A request, end to end:
 ```
-PATCH /api/agents/0199a3f2-…        Authorization: Bearer …        { "name": "Scholar" }
+PATCH /api/agents/0199a3f2-…      Authorization: Bearer …      { "name": "Scholar" }
 
-app.ts        CORS → requireUser → userId = "alice"
-agents.ts     jsonBody(changeBody)   is the body { name?: string, … }?        no → 400
-              core.agents.update("alice", "0199a3f2-…", { name: "Scholar" })
-                  not alice's agent              → NotFoundError       → 404
-                  "Scholar" already taken        → ConflictError       → 409
-                  name has odd characters        → InvalidRequestError → 400
-              → 200 { id, name: "Scholar", job, provider, model, status, createdAt, updatedAt }
+app.ts      CORS → requireUser → userId = "alice"
+agents.ts   jsonBody(changeBody): is it { name?: string, … }?        no → 400
+            core.agents.update("alice", "0199a3f2-…", { name: "Scholar" })
+              not alice's agent        → NotFoundError       → 404
+              "Scholar" already taken  → ConflictError       → 409
+              odd characters           → InvalidRequestError → 400
+            → 200 { id, name: "Scholar", description, instructions, provider, model, … }
 ```
 
-### REST, briefly
-The routes follow the **REST** style: a URL names a *thing* (a "resource"), and the HTTP method says what to do with it.
-- `/api/agents` is the collection: `GET` lists it, `POST` adds to it.
-- `/api/agents/:id` is one agent: `GET` reads it, `PATCH` changes some fields, `DELETE` removes it.
-- `/api/agents/:id/files/:name` is one of its files: `GET` reads it, `PUT` replaces it entirely.
+**REST in one paragraph.** A URL names a *thing* and the HTTP method says what to do with it. `/api/agents` is the collection: `GET` lists it, `POST` adds to it. `/api/agents/:id` is one agent: `GET` reads, `PATCH` changes some fields, `DELETE` removes. Status codes tell the app what happened: **201** created, **204** done with nothing to return, **400** bad input, **404** not found (or not yours), **409** conflict.
 
-`PATCH` vs `PUT`: **PATCH** sends only what changes (`{ name }`), and **PUT** sends the whole new thing (the full file text).
-
-Status codes tell the app what happened without reading the message: **201 Created**, **204 No Content** (done, nothing to send back), **400** (your input is wrong), **404** (not found, or not yours), **409 Conflict** (clashes with something that exists).
-
-### Two small details
-- **Where checks live.** Zod only checks *types* here ("name is text"). The real rules (length, characters, uniqueness) live in core, so they're the same no matter who calls core, and the messages are written once.
-- **Dates as numbers.** `createdAt` and `updatedAt` go out as milliseconds since 1970, like `createdAt` on saved keys. Numbers sort and compare easily in the app.
+**Where checks live.** Zod only checks *types* in the route ("name is text"). The real rules live in core, so they're the same for every caller and the messages are written once.
 
 ### Tests
-The server tests now share a helper, [`test/helpers.ts`](../apps/server/test/helpers.ts) (`signUp(email)` returns a function that calls the API as that user). [`test/agents.test.ts`](../apps/server/test/agents.test.ts):
-- create, list, rename, delete;
-- read the starter SOUL.md, write MEMORY.md, unknown file → 404;
-- duplicate name → 409, empty name → 400;
-- **Bob gets 404 on every route for Alice's agent**, and it's unchanged afterwards.
-
-### How it fits
-- 2.6 and 2.7 call these routes from the app.
-- Phase 3 adds `/api/agents/:id/chats` beside them.
-- Later routes for computers, routines and approvals follow the same pattern.
+[`apps/server/test/agents.test.ts`](../apps/server/test/agents.test.ts), using the shared [`test/helpers.ts`](../apps/server/test/helpers.ts) (`signUp(email)` returns a function that calls the API as that user): create, list, rename, delete, 409 and 400 errors, and **Bob gets 404 on every route** for Alice's agent.
 
 ### What's next
-**2.6 — Agents on Home:** your agents as cards, and a "New agent" dialog.
+**2.4:** showing agents in the app.
 
 ---
 
-## 2.6 — Agents on Home
+## 2.4 — Agents on Home
 
 ### What it does
-The home page lists your agents as cards, and **New agent** opens a dialog to create one with a name, a job and a model.
+The home page lists your agents as cards (name, description, model). **New agent** opens a dialog where you write the name, description and instructions, and pick a model.
 
 ### How it works
-
-New and changed files in `packages/client/src`:
 ```
-lib/client.ts             + agents(), agent(), createAgent(), updateAgent(), deleteAgent(),
-                            agentFile(), saveAgentFile()      one method per route from 2.5
-lib/types.ts              + AgentInfo, NewAgent, AgentChanges, AgentFileName
-lib/model-groups.tsx      models grouped by provider for ModelPicker (moved out of
-                          DefaultModelCard so the agent forms can share it)
-screens/home/
-├── HomePage.tsx          the page: heading, "connect a provider" note, cards or empty state
-├── AgentCard.tsx         one agent: name, job, model, status
-├── NewAgentDialog.tsx    the create form
-└── use-agents.ts         useAgents(): the ["agents"] query
+packages/client/src/
+├── lib/client.ts             agents(), agent(), createAgent(), updateAgent(), deleteAgent()
+├── lib/types.ts              AgentInfo, NewAgent, AgentChanges
+├── lib/model-groups.tsx      models grouped by provider for Opaline's ModelPicker
+│                             (shared with the Default model card)
+└── screens/home/
+    ├── HomePage.tsx          heading, "connect a provider" note, cards or an empty state
+    ├── AgentCard.tsx         one agent; links to its page
+    ├── NewAgentDialog.tsx    the create form
+    └── use-agents.ts         useAgents(): the ["agents"] query
 ```
 
-Creating an agent, from click to card:
+From click to card:
 ```
-"New agent"        HomePage sets isCreating = true → <NewAgentDialog> opens
-the form           name, job, and a ModelPicker that starts on your default model
-"Create agent"     submit() reads the form → create.mutate({ name, job, provider, model })
-                     → client.createAgent(...) → POST /api/agents       (2.5)
-                     → core.agents.create(...)                          (2.4)
-  error?           e.g. 409 "You already have an agent called Researcher"
-                     → shown in the dialog, which stays open
-  success          invalidateQueries(["agents"]) → useAgents() refetches → the new card appears
-                     → the dialog closes
+"New agent"       → <NewAgentDialog> opens. Only the name is required.
+                    The model picker starts on your default model: that's what the
+                    "Default model" setting is for. Everything else starts empty.
+"Create agent"    → client.createAgent(…) → POST /api/agents → core.agents.create
+  error           → e.g. 409 "You already have an agent called Researcher", shown in the dialog
+  success         → invalidate ["agents"] → useAgents() refetches → the card appears → dialog closes
 ```
 
-### The ideas in there
-
-**Queries and mutations.** TanStack Query has two halves:
-- a **query** *reads* and caches (`useAgents()` → `["agents"]`);
-- a **mutation** *changes* something (`useMutation({ mutationFn: client.createAgent })`).
-
-After a mutation succeeds, you **invalidate** the queries it affected, and they refetch. The card list never has to be updated by hand: the server is the source of truth, and the list is just its latest answer.
-
-**One query key, many screens.** `useAgents()` can be called from any component; they all share the one cached `["agents"]` result and the one request. The same goes for `useModelGroups()`, which both the Default model card and the New agent dialog use.
-
-**Picked vs shown model.** The dialog keeps `pickedModel` (null until you choose) separate from `shownModel` (what's displayed: your pick, else your default, else the first available model). The default isn't copied into state, so if your models finish loading after the dialog opens, the default still shows up correctly.
-
-**Errors from the server, as-is.** The dialog doesn't re-check names; the server does (2.4), and `ApiClient` turns its `{ error }` into the message shown. Checks live in one place.
-
-### What it looks like
-A heading with **New agent** on the right, then a two-column grid of cards (one column on narrow windows). Each card: name, job (up to three lines), and a footer with the provider icon, the model's name and a status badge. With no agents, an empty state with its own **New agent** button.
-
-### How it fits
-- 2.7 makes each card open the agent's page.
-- Phase 3 makes the status badge live (`thinking`, `working`…) as agents run.
-- Phase 5 adds the agent's computer to the card.
+**Queries and mutations.** In TanStack Query, a **query** *reads* and caches (`useAgents()`), and a **mutation** *changes* something (`createAgent`). After a mutation, you **invalidate** the queries it affected and they refetch. The list is never edited by hand: the server is the source of truth.
 
 ### What's next
-**2.7 — Agent page:** open an agent to edit its name, job, model and its three files, or delete it.
+**2.5:** one agent's own page.
 
 ---
 
-## 2.7 — Agent page
+## 2.5 — Agent page
 
 ### What it does
-Clicking an agent's card opens its page, `#/agents/<id>`, where you can:
-- change its **name, job and model** (Profile);
-- read and edit **SOUL.md, USER.md and MEMORY.md** (Files);
-- **delete** it, after confirming.
+Clicking a card opens `#/agents/<id>`:
+- **Profile:** name, description, model;
+- **Instructions:** its system prompt, in a code-font editor;
+- **Memory:** its documents (2.7);
+- **Delete:** with a confirmation.
 
 ### How it works
-
 ```
 packages/client/src/screens/agent/
-├── AgentPage.tsx        reads <id> from the URL, loads the agent, stacks the three cards
-├── ProfileCard.tsx      name, job, model; "Save" only when something changed
-├── FilesCard.tsx        a switch for the three files, and an editor for the open one
-├── DeleteAgentCard.tsx  "Delete Researcher" → confirm → delete → back to Home
-└── use-agent.ts         useAgent(id), useAgentFile(id, name)
+├── AgentPage.tsx         reads <id> from the URL, loads the agent, stacks the cards
+├── ProfileCard.tsx       name, description, model; "Save" only when something changed
+├── InstructionsCard.tsx  edit, then Save or Discard
+├── MemoryCard.tsx        the list of memory documents          (2.7)
+├── MemoryDialog.tsx      read / edit / create / delete one     (2.7)
+├── DeleteAgentCard.tsx   "Delete Researcher" → confirm → back to Home
+└── use-agent.ts          useAgent(id), useMemories(id), useMemory(id, name)
 ```
-In [`App.tsx`](../packages/client/src/App.tsx) there's a new route, `/agents/$agentId`. The `$` makes it a **path parameter**: for `#/agents/0199…`, `useParams()` gives `{ agentId: "0199…" }`. Each card on Home is now a `<Link>` to it.
-
-### Editing a file, step by step
-
-```
-open the page          useAgentFile(id, "SOUL.md") → GET /api/agents/<id>/files/SOUL.md
-                       the editor shows the saved text (draft = null)
-type                   draft = your text → "unsaved changes" → the file switch is disabled
-"Discard changes"      draft = null → back to the saved text
-"Save SOUL.md"         PUT /api/agents/<id>/files/SOUL.md { content }
-                       → refetch that file → draft = null → the switch works again
-```
+The route `/agents/$agentId` in [`App.tsx`](../packages/client/src/App.tsx) has a **path parameter**: for `#/agents/0199…`, `useParams()` gives `{ agentId: "0199…" }`.
 
 ### The ideas in there
 
-**Query keys as a tree.** The keys are `["agents"]` (the list), `["agents", id]` (one agent) and `["agents", id, "files", "SOUL.md"]` (one file). Invalidating `["agents"]` refreshes **everything that starts with it**. So after saving the profile, one call updates this page *and* the card on Home.
+**Draft vs saved.** `InstructionsCard` keeps what the server has (`agent.instructions`) apart from what you've typed (`draft`; `null` means "not edited"). Comparing the two gives "unsaved changes", Discard and Save for free.
 
-**Draft vs saved.** The editor keeps two things apart: what the server has (`file.data`) and what you've typed (`draft`). `null` means "not edited", so the box shows the saved text. That gives "unsaved changes", "discard" and "save" for free, by comparing the two.
+**Query keys as a tree.** `["agents"]` (list), `["agents", id]` (one agent), `["agents", id, "memory"]`, `["agents", id, "memory", "user.md"]`. Invalidating `["agents"]` refreshes everything under it, so saving on this page also updates the card on Home.
 
-**Not losing work.** While a file has unsaved changes, the SOUL / USER / MEMORY switch is disabled, so a stray click can't throw your edit away.
+**Comparing like with like.** "No model" is `null` from the server, and the profile form must also use `null` (not `undefined`) for it. Otherwise `undefined !== null` would make the form think something changed and enable Save. (That was a real bug, caught in testing.)
 
-**Fresh forms with `key`.** `<ProfileCard key={agent.updatedAt} …>`: when the saved agent changes (after you save), its `updatedAt` changes, React treats it as a new component, and the form starts again from the saved values. The same trick gives each file its own editor (`key={openFile}`).
-
-**Deleting safely.** The confirm dialog deletes, *then* navigates Home, *then* forgets the cached agent and refreshes the list. In that order, the page never tries to reload an agent that no longer exists.
-
-**Files in a code font.** The editor uses Opaline's mono font (`font-mono text-source-sm`), since these are Markdown documents the agent reads, not form fields.
-
-### How it fits
-- Phase 3 adds a chat to this page: the agent's conversation, live.
-- Phase 4 adds a Skills section, and you'll see USER.md and MEMORY.md change as the agent updates them itself.
-- Phase 5 adds the agent's computer here.
+**Deleting safely.** The confirm dialog deletes, navigates Home, *then* forgets the cached agent. In that order, the page never tries to reload an agent that's gone.
 
 ### What's next
-Phase 2 is done. **Phase 3 — Chat:** talk to an agent and watch it think, live. See the [roadmap](../ROADMAP.md#phase-3--chat).
+**2.6:** stepping back to check this against how everyone else builds agents.
+
+---
+
+## 2.6 — Agents as definitions
+
+### What it does
+Reworks agents to match the industry model (see [the big idea](#the-big-idea-an-agent-is-a-definition)):
+
+| Before | After |
+|---|---|
+| `status` column (idle, thinking…) | **gone**: status belongs to runs (Phase 3) |
+| `job` | renamed **`description`** |
+| SOUL.md (from a template) | **`instructions`**: a field you write |
+| USER.md, MEMORY.md (from templates) | a **memory store** of documents, empty to start (2.7) |
+| starter templates | **gone**: nothing is pre-written |
+
+### How it works: a hand-written migration
+[`drizzle/0003_agents_definition_and_memory.sql`](../packages/db/drizzle/0003_agents_definition_and_memory.sql):
+```sql
+DROP TABLE `agent_file`;
+ALTER TABLE `agent` RENAME COLUMN `job` TO `description`;
+ALTER TABLE `agent` DROP COLUMN `status`;
+ALTER TABLE `agent` ADD `instructions` text DEFAULT '' NOT NULL;
+CREATE TABLE `memory` (…);
+```
+Normally drizzle-kit writes migrations. But when a column disappears and another appears, it can't tell a **rename** (keep the data) from a **drop + add** (lose it), so it stops and asks. Here we wrote the SQL ourselves (`db:generate --custom`), then rebuilt drizzle-kit's snapshot with its API so it knows the new shape. Proof it worked: running `db:generate` afterwards says *"No schema changes, nothing to migrate"*. The migration was also tested on a copy of a real database before committing.
+
+### What's next
+**2.7:** the memory store.
+
+---
+
+## 2.7 — Memory store
+
+### What it does
+Gives each agent a set of **memory documents** (`user.md`, `projects.md`, …), stored in the database. A new agent's memory is empty. In Phase 4 the agent will read and write them itself with memory tools; for now you can add, read, edit and delete them on its page.
+
+### How it works
+
+**The table** (`memory` in [`schema/agents.ts`](../packages/db/src/schema/agents.ts)): `agent_id`, `name`, `content`, `updated_at`. The primary key is `(agent_id, name)`, a *composite key*, so an agent can't have two `user.md` documents. `onDelete: "cascade"` means deleting an agent deletes its memory in the same step.
+
+**The service**, [`core/agents/memory.ts`](../packages/core/src/agents/memory.ts), available as `core.memory`:
+```
+list(userId, agentId)                  names, sizes and dates (not the content)
+read(userId, agentId, "user.md")       one document
+write(userId, agentId, "user.md", text)  create, or replace
+remove(userId, agentId, "user.md")
+```
+Every method first calls `core.agents.checkOwnership(userId, agentId)`, so ownership is checked in one place. Names look like file names (`user.md`, `project-notes.md`: letters, digits, `.`, `_`, `-`, starting with a letter or digit, up to 100 characters), and each document is at most 100 KB.
+
+**The routes**, [`routes/memory.ts`](../apps/server/src/routes/memory.ts), mounted at `/api/agents/:agentId/memory`:
+
+| Method + path | Answer |
+|---|---|
+| `GET /api/agents/:id/memory` | `{ documents: [{ name, bytes, updatedAt }] }` |
+| `GET /api/agents/:id/memory/:name` | `{ name, content, updatedAt }` |
+| `PUT /api/agents/:id/memory/:name` | `{ content }` → **204** |
+| `DELETE /api/agents/:id/memory/:name` | **204** |
+
+**The UI.** `MemoryCard` lists the documents ("Nothing yet." for a new agent) with **New document**. `MemoryDialog` opens one to read, edit, save or delete it, or asks for a name for a new one.
+
+### Why this shape
+It's the same model as Anthropic's memory tool (files under `/memories`), Claude Managed Agents memory stores and Deep Agents' `/memories/`. So in Phase 4 the agent's memory tool can offer the familiar commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), and models trained on those tools will use it naturally.
+
+### Tests
+- [`packages/core/test/memory.test.ts`](../packages/core/test/memory.test.ts): starts empty; write, list, read, replace, remove; name and size rules; only the owner; deleted with the agent.
+- [`apps/server/test/agents.test.ts`](../apps/server/test/agents.test.ts): the same through the API, including **Bob gets 404 on every memory route**.
+
+### How it fits
+- Phase 3 puts the instructions (and the memory list) into the agent's context on every run.
+- Phase 4 gives the agent memory tools over this store.
+- Phase 6 adds a shared memory store several of your agents can use.
+
+### What's next
+Phase 2 is done. **Phase 3 — Chat:** sessions, runs (where status finally lives), streaming. See the [roadmap](../ROADMAP.md#phase-3--chat).
 
 ---
 
 ## Try it yourself
 
-**Two users, two teams.** Create an account and two agents, then sign out and create another account. The second one starts with no agents, and can use the same agent names.
-
-**Look at the rows.** Each agent is one row in `agent` and three in `agent_file`:
+**Look at your database** in a browser, at https://local.drizzle.studio:
 ```bash
-sqlite3 ~/.o/data.db "select name, job, provider, model from agent;"
-```
-```bash
-sqlite3 ~/.o/data.db "select agent_id, name, length(content) from agent_file;"
+DATA_DIR=$HOME/.o pnpm --filter @app/db exec drizzle-kit studio
 ```
 
-**Watch the cascade.** Delete an agent in the app, then run the second query again: its three files are gone too.
+**Two users, two teams.** Create an account and two agents, sign out, create another account: it has no agents, and can reuse the names.
 
-**Try to break the name rule.** Create "Researcher", then "researcher": you get a 409. Then read [`test/agents.test.ts`](../packages/core/test/agents.test.ts) to see the "two at the same moment" test.
+**Watch the cascade.** Add a memory document to an agent, delete the agent, and look at the `memory` table: the document is gone too.
 
-**Read the code in this order:** `db/schema/agents.ts` → `core/agents/files.ts` → `core/agents/templates.ts` → `core/agents/service.ts` → `server/routes/agents.ts` → `client/screens/home/` → `client/screens/agent/`.
+**Try the name rule.** Create "Researcher", then "researcher": 409. Then read the "two requests at the same moment" test in [`agents.test.ts`](../packages/core/test/agents.test.ts).
+
+**Read the code in this order:** `db/schema/agents.ts` → `core/agents/service.ts` → `core/agents/memory.ts` → `server/routes/agents.ts` + `memory.ts` → `client/screens/home/` → `client/screens/agent/`.
