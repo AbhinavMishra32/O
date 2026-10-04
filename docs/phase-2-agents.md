@@ -9,7 +9,7 @@ Each substep is one commit. Each section below says **what it does**, **how it w
 | # | Substep | Status |
 |---|---|---|
 | 2.1 | [Agent table](#21--agent-table) | ✅ |
-| 2.2 | Agent folder | |
+| 2.2 | [Agent folder](#22--agent-folder) | ✅ |
 | 2.3 | Templates | |
 | 2.4 | Agent service | |
 | 2.5 | Agent routes | |
@@ -92,3 +92,68 @@ Every database (yours, a teammate's, production) ends up with the same tables by
 
 ### What's next
 **2.2 — Agent folder:** creating, reading and deleting `~/.o/users/<userId>/agents/<agentId>/`, safely.
+
+---
+
+## 2.2 — Agent folder
+
+### What it does
+Creates, reads, writes and deletes an agent's folder on disk. It doesn't touch the database; 2.4 joins the two.
+
+### How it works
+
+[`packages/core/src/agents/home.ts`](../packages/core/src/agents/home.ts) has one class, `AgentHomes`:
+
+```
+new AgentHomes(dataDir)             remembers <dataDir>/users
+
+create(userId, agentId, files)      make the folder, skills/, and the three files
+readFile(userId, agentId, "SOUL.md")
+writeFile(userId, agentId, "MEMORY.md", text)
+remove(userId, agentId)             delete the folder and everything in it
+folderFor(userId, agentId)          the folder's path, after the safety checks
+```
+
+Creating an agent's home, step by step:
+```
+create("alice", "0199a3f2-…", { "SOUL.md": "...", "USER.md": "...", "MEMORY.md": "..." })
+  1. folderFor() checks both ids  →  ~/.o/users/alice/agents/0199a3f2-…
+  2. mkdir ~/.o/users/alice/agents      (recursive: creates missing parents)
+  3. mkdir …/0199a3f2-…                  (NOT recursive: fails if it already exists)
+  4. mkdir …/0199a3f2-…/skills
+  5. write SOUL.md, USER.md, MEMORY.md
+```
+
+### Safety: path traversal
+
+The classic attack on file code: if a path is built from text someone sent, they can send `../`.
+
+```
+join("~/.o/users/alice/agents", "../../bob/agents/x")   →   ~/.o/users/bob/agents/x   😬
+```
+
+`AgentHomes` blocks this three ways:
+1. **Ids must look like ids.** `SAFE_ID = /^[A-Za-z0-9_-]+$/`: letters, digits, `-`, `_`. Our ids (UUIDs, Better Auth ids) always pass; anything with `/` or `.` fails.
+2. **File names come from a fixed list.** Only `SOUL.md`, `USER.md` and `MEMORY.md`. In TypeScript, `AgentFileName` is exactly those three, *and* the code checks again at runtime, because a value from a URL could be anything.
+3. **A final check:** the built path must still start with `<dataDir>/users/`.
+
+One layer would do. Three means a mistake in one doesn't become a hole.
+
+### Two more details
+
+**Size limit.** Every file is read into the agent's prompt on every turn (Phase 3), so `writeFile` refuses anything over 100 KB (`MAX_AGENT_FILE_BYTES`).
+
+**Writing safely.** `writeFileSafely()` writes to `SOUL.md.tmp` and then **renames** it to `SOUL.md`. A rename is all-or-nothing on every operating system. If the server crashes mid-write, you're left with the old file intact, never half a new one.
+
+### Tests
+[`test/agent-home.test.ts`](../packages/core/test/agent-home.test.ts): creating the folder, refusing a duplicate, read and write, the size limit, `../` attacks, a missing agent, and removal.
+
+### How it fits
+- 2.3 writes the starting text for the three files.
+- 2.4's `AgentService` calls `create` and `remove` together with the database.
+- 2.5 exposes `readFile` and `writeFile` as `GET/PUT /api/agents/:id/files/:name`.
+- Phase 3 reads all three files to build the agent's system prompt.
+- Phase 4's memory tools call `writeFile` when the agent updates its own memory.
+
+### What's next
+**2.3 — Templates:** what a brand-new agent's SOUL.md, USER.md and MEMORY.md say.
