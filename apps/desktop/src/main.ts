@@ -1,93 +1,93 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join, normalize } from "node:path"
-import { pathToFileURL } from "node:url"
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, shell } from "electron"
+/**
+ * Electron's main process: the invisible part of the desktop app.
+ *
+ * It opens the window, and it is the only part allowed to touch the operating
+ * system (files, keychain, the user's browser). The UI inside the window can't;
+ * it asks through the preload bridge (preload.ts), which sends messages here.
+ */
+import { join } from "node:path"
+import { app, BrowserWindow, ipcMain, shell } from "electron"
+import { registerAppProtocol, serveAppProtocol } from "./app-protocol.ts"
+import { clearSessionToken, readSessionToken, saveSessionToken } from "./session-token.ts"
 
-const devUrl = process.env.DESKTOP_DEV_URL
-const serverUrl = process.env.SERVER_URL ?? "http://localhost:3000"
-const rendererDir = join(__dirname, "renderer")
+/** Set by scripts/dev.mjs during development: load the UI from Vite instead of from disk. */
+const DEV_UI_URL = process.env.DESKTOP_DEV_URL
+const PACKAGED_UI_URL = "app://desktop/index.html"
+const SERVER_URL = process.env.SERVER_URL ?? "http://localhost:3000"
 
-// The packaged UI is served from app://desktop so it has a real, stable origin (CORS, storage).
-protocol.registerSchemesAsPrivileged([
-  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
-])
+registerAppProtocol()
+listenToPreload()
 
-/* ---- Session token: encrypted with the OS keychain via safeStorage ---- */
+app.whenReady().then(() => {
+  serveAppProtocol()
+  createWindow()
 
-const tokenFile = () => join(app.getPath("userData"), "session.bin")
+  // macOS: clicking the dock icon with no windows open opens a new one.
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+})
 
-function readToken(): string | null {
-  const file = tokenFile()
-  if (!existsSync(file)) return null
-  try {
-    const data = readFileSync(file)
-    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(data) : data.toString("utf8")
-  } catch {
-    return null
+// macOS apps keep running with no windows; Windows and Linux apps quit.
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit()
   }
-}
-
-function writeToken(token: string) {
-  const data = safeStorage.isEncryptionAvailable()
-    ? safeStorage.encryptString(token)
-    : Buffer.from(token, "utf8")
-  writeFileSync(tokenFile(), data, { mode: 0o600 })
-}
-
-ipcMain.on("config:get", (event) => {
-  event.returnValue = { serverUrl, platform: process.platform }
 })
-ipcMain.on("tokens:get", (event) => {
-  event.returnValue = readToken()
-})
-ipcMain.on("tokens:set", (_event, token: unknown) => {
-  if (typeof token === "string" && token) writeToken(token)
-})
-ipcMain.on("tokens:clear", () => {
-  rmSync(tokenFile(), { force: true })
-})
-
-/* ---- Window ---- */
 
 function createWindow() {
-  const win = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1120,
     height: 760,
     minWidth: 720,
     minHeight: 480,
     show: false,
+    // macOS: hide the title bar but keep the traffic-light buttons.
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
+      // The page can't reach Node.js or Electron, only what preload.ts exposes.
       contextIsolation: true,
       sandbox: true,
     },
   })
-  win.once("ready-to-show", () => win.show())
 
-  // Links that leave the app open in the user's browser.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https://") || url.startsWith("http://")) shell.openExternal(url)
+  // Show the window once it has something to draw, to avoid a white flash.
+  window.once("ready-to-show", () => window.show())
+
+  // Links that would open a new window (e.g. a sign-in page) open in the user's browser instead.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://") || url.startsWith("http://")) {
+      shell.openExternal(url)
+    }
     return { action: "deny" }
   })
 
-  win.loadURL(devUrl ?? "app://desktop/index.html")
+  window.loadURL(DEV_UI_URL ?? PACKAGED_UI_URL)
 }
 
-app.whenReady().then(() => {
-  protocol.handle("app", (request) => {
-    const { pathname } = new URL(request.url)
-    const file = normalize(join(rendererDir, decodeURIComponent(pathname)))
-    if (!file.startsWith(rendererDir)) return new Response("Not found", { status: 404 })
-    return net.fetch(pathToFileURL(file).toString())
+/**
+ * Answers the messages preload.ts sends. "Sync" messages (sendSync) set
+ * event.returnValue; the others don't reply.
+ */
+function listenToPreload() {
+  ipcMain.on("config:get", (event) => {
+    event.returnValue = { serverUrl: SERVER_URL, platform: process.platform }
   })
 
-  createWindow()
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  ipcMain.on("tokens:get", (event) => {
+    event.returnValue = readSessionToken()
   })
-})
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit()
-})
+  ipcMain.on("tokens:set", (_event, token: unknown) => {
+    if (typeof token === "string" && token !== "") {
+      saveSessionToken(token)
+    }
+  })
+
+  ipcMain.on("tokens:clear", () => {
+    clearSessionToken()
+  })
+}
