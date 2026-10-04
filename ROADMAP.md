@@ -44,7 +44,14 @@ This is also a learning project, so the code has to read like an explanation.
 - **Small files, one job each.** If a file needs a table of contents, split it.
 - **Top-down.** The important function first, helpers below it.
 - **Every file starts with a comment** saying what it is for and how it fits. Inside, comments explain *why*, not what.
-- **No clever code.** A boring `for` loop beats a dense chain of `reduce`s.
+- **No clever code.** Write it the way a person would explain it, one step per line:
+  - full names, never short aliases (`providerCredential`, not `t`);
+  - named intermediate variables instead of packing parse + cast + decrypt into one expression;
+  - `if` / `else` with early returns instead of nested ternaries;
+  - plain `async` / `await`; no promise-chain tricks like `.then(fn, fn)`;
+  - no helper lambdas or generics squeezed inside other functions;
+  - a boring `for` loop beats a dense chain of `reduce`s.
+  If a line needs reading twice, rewrite it.
 - **The same shape for every feature:** `schema (db) → service (core) → route (server) → screen (client)`. Once you've read one feature, you can read them all.
 - **`userId` comes first.** Every core function that touches user data takes `userId` as its first argument, and every query filters by it.
 - **Tests read like specs:** `it("does not let one user see another user's sign-in")`.

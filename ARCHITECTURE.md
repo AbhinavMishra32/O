@@ -270,12 +270,14 @@ src/computers/service.ts    create via provider, attach to agent, health
 src/sentinel/policy.ts      rules: allow / deny / needs you (by tool risk + args)
 src/sentinel/approvals.ts   pause the turn, emit approval.requested, resume on answer
 
-src/vault/crypto.ts         AES-GCM envelope encryption with SECRET_KEY
-src/vault/credential-store.ts  pi's CredentialStore on top of the DB, one per user, encrypted
+src/vault/cipher.ts         Cipher: AES-256-GCM encryption with SECRET_KEY
+src/vault/credential-store.ts  UserCredentialStore: pi's CredentialStore on the DB, one per user, locked per provider
 
-src/models/service.ts       provider catalog, per-user pi Models, save/remove keys, available models
-src/models/logins.ts        subscription sign-in (OAuth) as pollable state
-src/settings/service.ts     per-user settings (default model)
+src/models/catalog.ts       the provider list (from pi), popular ones first
+src/models/service.ts       ModelsService: per-user pi Models, save/remove keys, available models
+src/models/logins.ts        LoginService: subscription sign-in (OAuth) as pollable state
+src/settings/service.ts     SettingsService: per-user settings (default model)
+src/device-id.ts            stable install ID (ChatGPT sign-in)
 src/errors.ts               InvalidRequestError (→ 400), NotFoundError (→ 404)
 
 src/routines/scheduler.ts   wakes due routines → message into the agent's inbox
@@ -309,20 +311,23 @@ test/api.test.ts           real routes + real auth + temp SQLite; proves users a
 ```
 src/App.tsx               <ClientApp config>: providers, sign-in gate, hash router
 src/config.tsx            ClientConfig { serverUrl, tokens, shell }; TokenStore; localStorage store for web
-src/lib/client.ts         one client: Better Auth (bearer) + typed JSON API
+src/lib/client.ts         ApiClient: Better Auth (bearer) + one method per API route
+src/lib/types.ts          shapes the server returns (until packages/protocol exists)
 src/lib/provider-icon.ts  pi provider id → Opaline ProviderIcon
 src/screens/Login.tsx     sign in, or create an account
 src/screens/Layout.tsx    top bar (window drag region, macOS traffic-light inset), nav, sign out
 src/screens/Home.tsx      agents (empty for now) + "connect a provider" prompt
-src/screens/Providers.tsx default model (Opaline ModelPicker) + provider keys
-src/screens/Subscriptions.tsx  ChatGPT / Claude / Copilot sign-in dialog
+src/screens/providers/    ProvidersPage → DefaultModelCard, SubscriptionsCard (+ SignInDialog),
+                          ApiKeysCard (+ ApiKeyDialog), use-providers
 later: agents/, chat (Opaline AgentThread), computers, settings
 src/styles.css            Tailwind + Opaline styles
 ```
 
 ### `apps/desktop` — Electron
 ```
-src/main.ts          window, app:// protocol for the packaged UI, token storage via safeStorage, IPC
+src/main.ts          window, app lifecycle, answers preload's IPC messages
+src/app-protocol.ts  serves the packaged UI at app://desktop (refuses paths outside it)
+src/session-token.ts login token on disk, encrypted with the OS keychain (safeStorage)
 src/preload.ts       sandboxed bridge: window.desktop = { serverUrl, platform, tokens }
 src/renderer/        index.html + main.tsx → <ClientApp shell="desktop">
 scripts/dev.mjs      Vite (renderer HMR) + tsdown (main/preload) + Electron

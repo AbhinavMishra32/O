@@ -88,6 +88,25 @@ web ─────┘                                  └──▶ pi-ai
 ```
 `core` doesn't know HTTP exists, and `db` doesn't know `core` exists. That's what lets you understand each piece on its own, and lets `core` be reused by anything later (a CLI, a worker, tests).
 
+### How the code is written
+Every file starts with a comment saying what it's for. Code is written one step per line, with full names. The full rules are in [ROADMAP.md](../ROADMAP.md#how-the-code-is-written).
+
+Things that hold state are **classes**: `Cipher`, `UserCredentialStore`, `ModelsService`, `LoginService`, `SettingsService` in core, and `ApiClient` in the UI. A class makes it obvious *what it remembers* (its fields, like `this.db` or `this.flows`) and *what it can do* (its methods). Nothing is hidden in closures.
+
+```ts
+export class SettingsService {
+  private db: DB                       // what it remembers
+
+  constructor(db: DB) {
+    this.db = db
+  }
+
+  get(userId: string): UserSettings {  // what it can do
+    ...
+  }
+}
+```
+
 ### How it fits
 Every later phase adds packages to this same structure: `protocol` and `runtime` in Phase 3, `tools` in Phase 4, `providers` and `apps/computer` in Phase 5.
 
@@ -275,18 +294,19 @@ Saves your provider API keys **encrypted**, and gives them to pi (the model libr
 You paste `sk-ant-…` into the key dialog and press **Save**:
 
 ```
-Providers.tsx    client.saveKey("anthropic", "sk-ant-…")
-  → PUT /api/providers/anthropic/key   { key }            (routes/providers.ts)
-  → core.models.saveApiKey(userId, "anthropic", key)       (core/models/service.ts)
-  → credentialStore(userId).modify("anthropic", () => ({ type: "api_key", key }))
-  → cipher.encrypt(JSON.stringify(credential))             (core/vault/crypto.ts)
-  → INSERT/UPDATE provider_credential
+ApiKeyDialog.tsx   client.saveKey("anthropic", "sk-ant-…")
+  → PUT /api/providers/anthropic/key   { key }             (server routes/providers.ts)
+  → core.models.saveApiKey(userId, "anthropic", key)        (core models/service.ts)
+       checks the provider exists and the key isn't empty
+  → this user's UserCredentialStore.modify("anthropic", …)  (core vault/credential-store.ts)
+  → cipher.encrypt(the credential as JSON)                  (core vault/cipher.ts)
+  → INSERT or UPDATE provider_credential
         user_id = u_42, provider = anthropic, kind = apiKey
         secret  = "v1.Qm9…"   ← ciphertext only
         hint    = "…a1b2"     ← all the UI ever gets back
 ```
 
-### How the encryption works ([`crypto.ts`](../packages/core/src/vault/crypto.ts))
+### How the encryption works ([`cipher.ts`](../packages/core/src/vault/cipher.ts))
 
 **AES-256-GCM** is the standard choice. Three ingredients:
 
@@ -295,6 +315,8 @@ Providers.tsx    client.saveKey("anthropic", "sk-ant-…")
 | **Key** | 32 secret bytes. Whoever has it can decrypt. | `sha256(SECRET_KEY)` from `secrets.json` |
 | **IV** | 12 random bytes, **new for every encryption** | `randomBytes(12)` |
 | **Auth tag** | 16 bytes produced by encrypting: a tamper seal | `cipher.getAuthTag()` |
+
+The `Cipher` class reads top to bottom like the recipe: make a random IV, encrypt, take the tag, join the four parts with dots. `decrypt` does the reverse: split, check the version, set the tag, decrypt. If the tag doesn't match, `decipher.final()` throws.
 
 Stored as `v1.<iv>.<tag>.<data>`:
 - **`v1`** lets us change the scheme later and still read old rows.
@@ -314,12 +336,24 @@ interface CredentialStore {
 }
 ```
 
-We **implement** that interface on SQLite + the cipher. pi talks to the interface; we decide what's behind it. This is the same trick that will make the agent runtime swappable in Phase 3.
+The class `UserCredentialStore implements CredentialStore` does exactly that, on SQLite + the cipher. pi talks to the interface; we decide what's behind it. This is the same trick that will make the agent runtime swappable in Phase 3.
+
+```ts
+async read(providerId) {
+  const row = this.findRow(providerId)       // this user's row for that provider
+  if (!row) {
+    return undefined
+  }
+  const json = this.cipher.decrypt(row.secret)
+  const credential: Credential = JSON.parse(json)
+  return credential
+}
+```
 
 Three details:
-- **One store per user.** `createCredentialStore(db, cipher, userId)` bakes the user in: every query has `WHERE user_id = ?`. When pi asks for "anthropic", it can only get *this user's* key. This is the multi-user wall for secrets.
-- **`modify` runs one at a time per provider.** Subscription tokens expire and get *refreshed* (1.7). If two requests refreshed at once, one would save a token the provider had already replaced, and the user would be logged out. A per-provider queue (`serial`) prevents that.
-- **`modify` returning nothing means "leave it as it is"**, not "delete". pi relies on this during refresh.
+- **One store per user.** `new UserCredentialStore(db, cipher, userId)` remembers the user, and every query has `WHERE user_id = ?`. When pi asks for "anthropic", it can only get *this user's* key. This is the multi-user wall for secrets. `ModelsService` creates one store per user and reuses it, so everything for that user goes through the same store.
+- **`modify` runs one change at a time per provider.** Subscription tokens expire and get *refreshed* (1.7). If two requests refreshed at once, one would save a token the provider had already replaced, and the user would be logged out. So each provider gets a **lock** (a `Mutex` from the small `async-mutex` library): `lock.runExclusive(…)` waits until any earlier change has finished.
+- **`modify`'s change returning `undefined` means "leave it as it is"**, not "delete". pi relies on this during refresh.
 
 ### How it fits
 Phase 3's runtime uses these keys for every model call. Phase 10's "vault for logins" stores website passwords the same way. Computers (Phase 5) **never** receive keys: they stay on the server.
@@ -341,24 +375,33 @@ Knows every AI provider and model, works out which ones *you* can use (based on 
 - how to call each (they all have different APIs);
 - how to log in to each (API key or OAuth).
 
-Our wrapper is [`core/models/service.ts`](../packages/core/src/models/service.ts):
+Two files in core:
+- [`models/catalog.ts`](../packages/core/src/models/catalog.ts) builds the provider list once at startup. It goes through pi's providers, skips ones a user can't connect from the app, and sorts the popular ones first (`compareProviders`, `featuredRank`).
+- [`models/service.ts`](../packages/core/src/models/service.ts) is the `ModelsService` class. Its key method:
 
 ```ts
-forUser(userId) = builtinModels({
-  credentials: createCredentialStore(db, cipher, userId),   // 1.5
-  authContext: isolatedAuth,
-})
+forUser(userId: string): MutableModels {
+  let models = this.piModels.get(userId)
+  if (!models) {
+    models = builtinModels({
+      credentials: this.credentialStoreFor(userId),   // 1.5
+      authContext: noMachineCredentials,
+    })
+    this.piModels.set(userId, models)
+  }
+  return models
+}
 ```
-Each user gets their own pi `Models` object, wired to their own vault and cached in a `Map`.
+Each user gets their own pi `Models` object, wired to their own credential store, built the first time it's needed and then kept.
 
-**`isolatedAuth` is an important safety detail.** By default pi also looks in environment variables (`ANTHROPIC_API_KEY`) and config files on the machine. That's handy for a CLI, but wrong for a server: every user would silently be using the *server's* keys. `isolatedAuth` tells pi there are no env vars and no files, so it only sees what this user saved.
+**`noMachineCredentials` is an important safety detail.** By default pi also looks in environment variables (`ANTHROPIC_API_KEY`) and config files on the machine. That's handy for a CLI, but wrong for a server: every user would silently be using the *server's* keys. `noMachineCredentials` tells pi there are no env vars and no files, so it only sees what this user saved.
 
 Routes:
 - `GET /api/providers` → pi's catalog, filtered to ones you can log in to, popular ones first, plus *your* saved credentials (hints only).
 - `GET /api/models` → `available(userId)`: pi asks your store "which providers do you have?" and returns their models.
-- `GET/PUT /api/settings…` → [`settings/service.ts`](../packages/core/src/settings/service.ts) stores your default with an **upsert** ("insert, or update if the row exists").
+- `GET/PUT /api/settings…` → `SettingsService` in [`settings/service.ts`](../packages/core/src/settings/service.ts). Saving looks for your row: if it exists, update it; if not, insert one.
 
-On the Providers screen, the **Default model** card uses Opaline's `ModelPicker`. If your saved default stops being usable (you removed that key), it falls back to the first available model.
+On the Providers page, [`DefaultModelCard.tsx`](../packages/client/src/screens/providers/DefaultModelCard.tsx) groups your models by provider (`groupModelsByProvider`) for Opaline's `ModelPicker`. If your saved default stops being usable (you removed that key), `chooseShownModel` falls back to the first available model.
 
 ### How it fits
 In Phase 2, new agents start with your default model. In Phase 3, `forUser(userId)` is exactly what the runtime uses to call the model for that user's agent.
@@ -413,7 +456,19 @@ pi's login is written for a terminal. It calls **callbacks**:
 - `notify({ type: "device_code", userCode })`: "show this code";
 - `prompt({ type: "manual_code" })`: "ask the user something and give me the answer".
 
-Our UI is in another process (maybe another machine), so we can't print to a terminal or wait for keyboard input. Instead, **the server runs the flow and keeps a small state object the app polls:**
+Our UI is in another process (maybe another machine), so we can't print to a terminal or wait for keyboard input. Instead, **the server runs the flow and keeps a small state object the app polls.** That's the `LoginService` class. Its public methods are the four routes:
+
+```
+start(userId, provider)   → begins a sign-in, returns its state (with an id)
+get(userId, id)           → the current state
+answer(userId, id, text)  → what the user typed
+cancel(userId, id)        → stop it
+```
+
+Inside, each step of pi's sign-in has its own private method:
+- `runSignIn` calls pi and waits for the whole sign-in to finish;
+- `handleEvent` turns pi's "show this" into state;
+- `handlePrompt` turns pi's "ask this" into a text box plus a waiting promise.
 
 ```
 App                                  Server (logins.ts)                          pi
@@ -438,7 +493,14 @@ GET /api/logins/abc           ◀───── connected → "Claude is connec
 ```
 
 Worth noticing:
-- **The answer trick.** pi's `prompt()` returns a **Promise**, an answer that arrives later. We keep its `resolve` function in `flow.answer`. When you submit the paste box, `POST /api/logins/abc/answer` calls `resolve(value)`, and pi carries on as if you'd typed it in a terminal.
+- **The answer trick.** pi's `prompt()` must return a **Promise**: an answer that arrives later. `handlePrompt` creates that promise and keeps its `resolve` function in `flow.pendingAnswer`. When you submit the paste box, `POST /api/logins/abc/answer` calls `answer()`, which calls `resolve(value)`, and pi carries on as if you'd typed it in a terminal.
+  ```ts
+  return new Promise<string>((resolve, reject) => {
+    flow.pendingAnswer = { resolve, reject }   // answer() will call resolve later
+    ...
+  })
+  ```
+- **"Not started" doesn't block.** `start()` begins `runSignIn` without waiting for it (`void this.runSignIn(…)`) and answers the app immediately. The sign-in keeps running in the background while the app polls.
 - **Polling, not pushing.** Asking every second is simple and fine for something that takes 30 seconds. Chat (Phase 3) needs real streaming, so it uses SSE instead.
 - **It keeps polling in the background**, because while you're in the browser signing in, the app *is* in the background.
 - **Ownership.** Every lookup checks the flow's owner, so another user asking for flow `abc` gets 404.
@@ -446,7 +508,9 @@ Worth noticing:
 - **Safe errors.** Provider errors can contain URLs and response bodies; the user sees a short summary.
 - **One provider credential slot.** Signing in with Claude replaces a saved Anthropic API key, and the dialog warns you.
 
-The UI is [`Subscriptions.tsx`](../packages/client/src/screens/Subscriptions.tsx): a dialog that renders whatever the state says (link, code, paste box, connected, or error).
+The UI side is in [`screens/providers/`](../packages/client/src/screens/providers):
+- [`SubscriptionsCard.tsx`](../packages/client/src/screens/providers/SubscriptionsCard.tsx): the three rows with Sign in / Sign out.
+- [`SignInDialog.tsx`](../packages/client/src/screens/providers/SignInDialog.tsx): its header comment lists the four steps, and the code follows them in order (start, poll every second, show, answer). `SignInSteps` renders whatever the state says (message, link, code, paste box, connected, error). `useOpenSignInPageOnDesktop` opens the link automatically in the desktop app.
 
 ### How it fits
 When the server moves to the cloud (Phase 9), the browser's redirect to `localhost` lands on *your laptop*, not the server, so the paste box and Copilot's device code become the main paths. Many users signing in to Claude at the same moment would also compete for pi's fixed callback port; whoever loses gets the paste box. Both cases already work, and Phase 9 may add a proper public callback URL.
@@ -467,7 +531,7 @@ This is the most confusing part of Electron:
 
 | Process | File | Can do |
 |---|---|---|
-| **Main** | [`desktop/src/main.ts`](../apps/desktop/src/main.ts) | Full Node.js: files, OS keychain, windows. Invisible. |
+| **Main** | [`desktop/src/main.ts`](../apps/desktop/src/main.ts) + helpers | Full Node.js: files, OS keychain, windows. Invisible. |
 | **Renderer** | [`desktop/src/renderer/main.tsx`](../apps/desktop/src/renderer/main.tsx) | A web page (Chromium) that draws the UI. **Cannot** touch files or the OS. |
 | **Preload** | [`desktop/src/preload.ts`](../apps/desktop/src/preload.ts) | Runs just before the page. The **only bridge** between page and main. |
 
@@ -477,12 +541,12 @@ Why so strict? The page shows content, and content can be hostile (later: agent 
 window.desktop = { serverUrl, platform, tokens: { get, set, clear } }
 ```
 
-**What main does:**
-- **Loads the UI.** In dev, from Vite (`http://localhost:5174`). Packaged, from `app://desktop/index.html`, a custom protocol that serves the built files and refuses paths like `../../etc/passwd`.
-- **Keeps your token** encrypted with **`safeStorage`** (macOS Keychain, Windows DPAPI, Linux keyring) in a file called `session.bin`. Another program reading that file gets garbage.
-- **Opens outside links in your real browser.** This is how subscription sign-in opens claude.ai.
+**The main process, one file per job:**
+- [`main.ts`](../apps/desktop/src/main.ts) **opens the window** and **opens outside links in your real browser** (this is how subscription sign-in opens claude.ai). It also answers the preload's messages.
+- [`app-protocol.ts`](../apps/desktop/src/app-protocol.ts) **serves the UI.** In dev the window loads Vite (`http://localhost:5174`); packaged, it loads `app://desktop/index.html`. This custom protocol serves the built files and refuses anything outside the UI folder, like `app://desktop/../../etc/passwd`.
+- [`session-token.ts`](../apps/desktop/src/session-token.ts) **keeps your token** encrypted with **`safeStorage`** (macOS Keychain, Windows DPAPI, Linux keyring) in a file called `session.bin`. Another program reading that file gets garbage.
 
-Preload and main talk with **IPC** (inter-process messages): `tokens:get`, `tokens:set`, `tokens:clear`, `config:get`.
+Preload and main talk with **IPC** (inter-process messages): `config:get`, `tokens:get`, `tokens:set`, `tokens:clear`. `sendSync` waits for an answer; `send` doesn't.
 
 ### How it works: the web version
 
@@ -496,7 +560,7 @@ Preload and main talk with **IPC** (inter-process messages): `tokens:get`, `toke
 
 ```
 ConfigProvider        useConfig()  serverUrl, tokens, desktop or web
-ClientProvider        useClient()  the one object that talks to the server (lib/client.ts)
+ClientProvider        useClient()  the ApiClient, the one object that talks to the server
 QueryClientProvider   useQuery()   TanStack Query: fetching + caching
 TooltipProvider       Opaline tooltips
   Gate                server down → error · signed out → Login · signed in → the app
@@ -505,9 +569,28 @@ TooltipProvider       Opaline tooltips
 - **Gate** asks the server "who am I?". No session means the sign-in screen; a session means the router.
 - **TanStack Query.** `useQuery({ queryKey, queryFn })` fetches, caches, and tracks loading and errors. After a change, `invalidateQueries()` makes screens refetch. **Sign out** calls `resetQueries()`, which throws away everything cached for that user and refetches, so the next user never sees the previous user's data and Gate shows the sign-in screen.
 - **TanStack Router** with **hash URLs** (`#/settings/providers`). The part after `#` never goes to a server, so it works the same on `http://` and `app://`.
-- **[`lib/client.ts`](../packages/client/src/lib/client.ts)** is the only file that talks to the server: Better Auth's client plus one typed function per route.
+- **[`lib/client.ts`](../packages/client/src/lib/client.ts)** is the only file that talks to the server. The `ApiClient` class has `auth` (Better Auth's client) and one method per route, all going through one private `send()`. `send()` adds the token, turns the body into JSON, and throws an `ApiError` with the server's message if the answer isn't OK. The shapes the server returns are in [`lib/types.ts`](../packages/client/src/lib/types.ts).
+- **Calling it from a component:**
+  ```ts
+  const client = useClient()
+  const providers = useQuery({ queryKey: ["providers"], queryFn: () => client.providers() })
+  ```
 
-**Screens:** [`Login`](../packages/client/src/screens/Login.tsx) (sign in / create account), [`Layout`](../packages/client/src/screens/Layout.tsx) (top bar, nav, sign out), [`Home`](../packages/client/src/screens/Home.tsx) (empty agents list for now), [`Providers`](../packages/client/src/screens/Providers.tsx) + [`Subscriptions`](../packages/client/src/screens/Subscriptions.tsx).
+**Screens:**
+```
+screens/
+├── Login.tsx                 sign in, or create an account
+├── Layout.tsx                top bar, nav, sign out
+├── Home.tsx                  agents (empty for now) + "connect a model" nudge
+└── providers/
+    ├── ProvidersPage.tsx     stacks the three cards below
+    ├── DefaultModelCard.tsx  the model new agents start with
+    ├── SubscriptionsCard.tsx ChatGPT / Claude / Copilot rows
+    ├── SignInDialog.tsx      the subscription sign-in walkthrough (1.7)
+    ├── ApiKeysCard.tsx       providers you can add a key for
+    ├── ApiKeyDialog.tsx      paste / replace / remove one key
+    └── use-providers.ts      shared "providers + saved credentials" query
+```
 
 **Opaline only.** Every button, card, dialog and icon comes from `@opaline/ui`, your own component library. Missing pieces get added there first.
 
@@ -577,7 +660,8 @@ curl -i http://127.0.0.1:3000/api/providers
 pnpm test
 ```
 - [`apps/server/test/api.test.ts`](../apps/server/test/api.test.ts): accounts and isolation through the real API.
-- [`packages/core/test/core.test.ts`](../packages/core/test/core.test.ts): vault and providers.
+- [`packages/core/test/vault.test.ts`](../packages/core/test/vault.test.ts): encryption, tampering, per-user credential stores.
+- [`packages/core/test/models.test.ts`](../packages/core/test/models.test.ts): provider order, saving and removing keys, settings.
 - [`packages/core/test/logins.test.ts`](../packages/core/test/logins.test.ts): the whole sign-in flow against a fake provider.
 
-**Suggested reading order:** `server/config.ts` → `server/app.ts` → `http/require-user.ts` → `routes/providers.ts` → `core/models/service.ts` → `vault/credential-store.ts` → `vault/crypto.ts` → `client/lib/client.ts` → `client/App.tsx` → `core/models/logins.ts` + `Subscriptions.tsx`.
+**Suggested reading order:** `server/config.ts` → `server/app.ts` → `http/require-user.ts` → `routes/providers.ts` → `core/models/service.ts` → `vault/credential-store.ts` → `vault/cipher.ts` → `client/lib/client.ts` → `client/App.tsx` → `screens/providers/ApiKeysCard.tsx` → `core/models/logins.ts` + `SignInDialog.tsx`.

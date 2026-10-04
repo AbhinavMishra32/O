@@ -37,10 +37,21 @@ export const config = {
   authSecret: secret("BETTER_AUTH_SECRET"),
 
   /** Apps allowed to call the API from a browser engine: web (dev), desktop (dev), desktop (packaged). */
-  clientOrigins: (process.env.CLIENT_ORIGINS ?? "http://localhost:5173,http://localhost:5174,app://desktop")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  clientOrigins: readClientOrigins(),
+}
+
+/** A comma-separated list, e.g. "http://localhost:5173, app://desktop". */
+function readClientOrigins(): string[] {
+  const list = process.env.CLIENT_ORIGINS ?? "http://localhost:5173,http://localhost:5174,app://desktop"
+
+  const origins: string[] = []
+  for (const part of list.split(",")) {
+    const origin = part.trim()
+    if (origin !== "") {
+      origins.push(origin)
+    }
+  }
+  return origins
 }
 
 function loadEnvFiles() {
@@ -61,10 +72,19 @@ function secret(name: "SECRET_KEY" | "BETTER_AUTH_SECRET"): string {
 
   mkdirSync(dataDir, { recursive: true })
   const file = resolve(dataDir, "secrets.json")
-  const saved: Record<string, string> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}
-  if (!saved[name]) {
-    saved[name] = randomBytes(32).toString("base64")
-    writeFileSync(file, JSON.stringify(saved, null, 2), { mode: 0o600 })
+
+  let saved: Record<string, string> = {}
+  if (existsSync(file)) {
+    saved = JSON.parse(readFileSync(file, "utf8"))
   }
-  return saved[name]
+
+  const existing = saved[name]
+  if (existing) {
+    return existing
+  }
+
+  const generated = randomBytes(32).toString("base64")
+  saved[name] = generated
+  writeFileSync(file, JSON.stringify(saved, null, 2), { mode: 0o600 })
+  return generated
 }
