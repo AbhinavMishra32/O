@@ -1,12 +1,12 @@
 /**
  * Agents: create, list, look up, change and delete them.
  *
+ * An agent is a definition: a name, a description, instructions (its system
+ * prompt) and a model. The user writes all of it; nothing is generated.
+ *
  * Every method takes the userId of whoever is asking, and only ever touches
  * that user's agents. Asking for someone else's agent gives "not found", the
  * same as an agent that doesn't exist, so ids reveal nothing.
- *
- * Creating an agent writes four rows (the agent and its three files) in one
- * transaction: either all four are saved, or none are.
  */
 import type { DB } from "@app/db"
 import { schema } from "@app/db"
@@ -14,26 +14,24 @@ import { and, asc, eq } from "drizzle-orm"
 import { v7 as uuidv7 } from "uuid"
 import { ConflictError, InvalidRequestError, NotFoundError } from "../errors.ts"
 import type { ModelsService } from "../models/service.ts"
-import type { SettingsService } from "../settings/service.ts"
-import { AGENT_FILE_NAMES, type AgentFileName, AgentFiles } from "./files.ts"
-import { starterFiles } from "./templates.ts"
 
 /** An agent as the rest of the app sees it. */
 export interface AgentInfo {
   id: string
   name: string
-  job: string
+  description: string
+  instructions: string
   provider: string | null
   model: string | null
-  status: (typeof schema.AGENT_STATUSES)[number]
   createdAt: Date
   updatedAt: Date
 }
 
 export interface NewAgent {
   name: string
-  job?: string
-  /** Leave both out to use the user's default model. */
+  description?: string
+  instructions?: string
+  /** Give both, or neither (no model yet). */
   provider?: string
   model?: string
 }
@@ -41,13 +39,16 @@ export interface NewAgent {
 /** Only the fields you want to change. */
 export interface AgentChanges {
   name?: string
-  job?: string
+  description?: string
+  instructions?: string
   provider?: string
   model?: string
 }
 
 export const MAX_NAME_LENGTH = 40
-export const MAX_JOB_LENGTH = 500
+export const MAX_DESCRIPTION_LENGTH = 300
+/** Instructions are sent to the model on every turn (Phase 3), so they can't grow forever. */
+export const MAX_INSTRUCTIONS_BYTES = 100_000
 
 /**
  * Letters (any language), digits, spaces, ".", "_" and "-", starting with a
@@ -56,31 +57,31 @@ export const MAX_JOB_LENGTH = 500
  */
 const NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u
 
-const agentTable = schema.agent
-const fileTable = schema.agentFile
+const table = schema.agent
 
 export class AgentService {
   private db: DB
-  private files: AgentFiles
   private models: ModelsService
-  private settings: SettingsService
 
-  constructor(db: DB, models: ModelsService, settings: SettingsService) {
+  constructor(db: DB, models: ModelsService) {
     this.db = db
-    this.files = new AgentFiles(db)
     this.models = models
-    this.settings = settings
   }
 
   /** This user's agents, oldest first. */
   list(userId: string): AgentInfo[] {
-    return this.db
+    const rows = this.db
       .select()
-      .from(agentTable)
-      .where(eq(agentTable.userId, userId))
-      .orderBy(asc(agentTable.createdAt), asc(agentTable.id))
+      .from(table)
+      .where(eq(table.userId, userId))
+      .orderBy(asc(table.createdAt), asc(table.id))
       .all()
-      .map(toAgentInfo)
+
+    const agents: AgentInfo[] = []
+    for (const row of rows) {
+      agents.push(toAgentInfo(row))
+    }
+    return agents
   }
 
   get(userId: string, agentId: string): AgentInfo {
@@ -90,25 +91,26 @@ export class AgentService {
 
   async create(userId: string, input: NewAgent): Promise<AgentInfo> {
     const name = cleanName(input.name)
-    const job = cleanJob(input.job ?? "")
+    const description = cleanDescription(input.description ?? "")
+    const instructions = cleanInstructions(input.instructions ?? "")
     this.checkNameIsFree(userId, name)
 
-    const model = await this.chooseModel(userId, input.provider, input.model)
-    const agentId = newAgentId()
-    const files = starterFiles({ agentName: name, job, userName: this.userName(userId) })
+    const model = await this.checkModel(userId, input.provider, input.model)
+    const agentId = uuidv7()
 
     try {
-      // All four inserts happen, or none do.
-      this.db.transaction((transaction) => {
-        transaction
-          .insert(agentTable)
-          .values({ id: agentId, userId, name, job, provider: model.provider, model: model.model })
-          .run()
-
-        for (const fileName of AGENT_FILE_NAMES) {
-          transaction.insert(fileTable).values({ agentId, name: fileName, content: files[fileName] }).run()
-        }
-      })
+      this.db
+        .insert(table)
+        .values({
+          id: agentId,
+          userId,
+          name,
+          description,
+          instructions,
+          provider: model.provider,
+          model: model.model,
+        })
+        .run()
     } catch (error) {
       // checkNameIsFree ran first, but two requests at the same moment could both
       // pass it. The database's unique index catches the second one.
@@ -123,7 +125,7 @@ export class AgentService {
 
   async update(userId: string, agentId: string, changes: AgentChanges): Promise<AgentInfo> {
     const current = this.findOwnAgent(userId, agentId)
-    const updates: Partial<typeof agentTable.$inferInsert> = { updatedAt: new Date() }
+    const updates: Partial<typeof table.$inferInsert> = { updatedAt: new Date() }
 
     if (changes.name !== undefined) {
       const name = cleanName(changes.name)
@@ -134,44 +136,45 @@ export class AgentService {
       updates.name = name
     }
 
-    if (changes.job !== undefined) {
-      updates.job = cleanJob(changes.job)
+    if (changes.description !== undefined) {
+      updates.description = cleanDescription(changes.description)
+    }
+
+    if (changes.instructions !== undefined) {
+      updates.instructions = cleanInstructions(changes.instructions)
     }
 
     if (changes.provider !== undefined || changes.model !== undefined) {
-      const model = await this.chooseModel(userId, changes.provider, changes.model)
+      const model = await this.checkModel(userId, changes.provider, changes.model)
       updates.provider = model.provider
       updates.model = model.model
     }
 
-    // Renaming doesn't rewrite SOUL.md: you may have edited it. Update it on the agent page if you like.
-    this.db.update(agentTable).set(updates).where(eq(agentTable.id, agentId)).run()
+    this.db.update(table).set(updates).where(eq(table.id, agentId)).run()
 
     return this.get(userId, agentId)
   }
 
-  /** Deletes the agent. Its files go with it (the foreign key cascades). */
+  /** Deletes the agent. Its memory goes with it (the foreign key cascades). */
   remove(userId: string, agentId: string) {
     this.findOwnAgent(userId, agentId)
-    this.db.delete(agentTable).where(eq(agentTable.id, agentId)).run()
+    this.db.delete(table).where(eq(table.id, agentId)).run()
   }
 
-  async readFile(userId: string, agentId: string, fileName: AgentFileName): Promise<string> {
+  /**
+   * Throws "not found" unless the agent exists and belongs to this user.
+   * Other services (like MemoryService) call this before touching an agent's data.
+   */
+  checkOwnership(userId: string, agentId: string) {
     this.findOwnAgent(userId, agentId)
-    return this.files.read(agentId, fileName)
-  }
-
-  async writeFile(userId: string, agentId: string, fileName: AgentFileName, content: string) {
-    this.findOwnAgent(userId, agentId)
-    await this.files.write(agentId, fileName, content)
   }
 
   /** The agent's row, if it exists and belongs to this user. */
   private findOwnAgent(userId: string, agentId: string) {
     const row = this.db
       .select()
-      .from(agentTable)
-      .where(and(eq(agentTable.id, agentId), eq(agentTable.userId, userId)))
+      .from(table)
+      .where(and(eq(table.id, agentId), eq(table.userId, userId)))
       .get()
 
     if (!row) {
@@ -190,26 +193,15 @@ export class AgentService {
   }
 
   /**
-   * Which model the agent should use:
-   * - none given: the user's default model, if it's still available, otherwise none;
-   * - both given: that model, if this user can use it.
+   * Neither given: no model yet. Both given: it must be a model this user can
+   * use right now (its provider is connected). Only one given: an error.
    */
-  private async chooseModel(
+  private async checkModel(
     userId: string,
     provider: string | undefined,
     model: string | undefined,
   ): Promise<{ provider: string | null; model: string | null }> {
-    const available = await this.models.available(userId)
-
     if (provider === undefined && model === undefined) {
-      const defaults = this.settings.get(userId)
-      const defaultIsAvailable = available.some(
-        (candidate) =>
-          candidate.provider === defaults.defaultProvider && candidate.id === defaults.defaultModel,
-      )
-      if (defaultIsAvailable) {
-        return { provider: defaults.defaultProvider, model: defaults.defaultModel }
-      }
       return { provider: null, model: null }
     }
 
@@ -217,6 +209,7 @@ export class AgentService {
       throw new InvalidRequestError("Give both a provider and a model")
     }
 
+    const available = await this.models.available(userId)
     const isAvailable = available.some(
       (candidate) => candidate.provider === provider && candidate.id === model,
     )
@@ -225,19 +218,6 @@ export class AgentService {
     }
     return { provider, model }
   }
-
-  private userName(userId: string): string {
-    const user = this.db.select().from(schema.user).where(eq(schema.user.id, userId)).get()
-    if (!user) {
-      throw new NotFoundError("User not found")
-    }
-    return user.name
-  }
-}
-
-/** A new id: a UUIDv7, which is random but sorts in creation order. */
-function newAgentId(): string {
-  return uuidv7()
 }
 
 function cleanName(name: string): string {
@@ -255,23 +235,31 @@ function cleanName(name: string): string {
   return trimmed
 }
 
-function cleanJob(job: string): string {
-  const trimmed = job.trim()
+function cleanDescription(description: string): string {
+  const trimmed = description.trim()
 
-  if (trimmed.length > MAX_JOB_LENGTH) {
-    throw new InvalidRequestError(`The job description can be at most ${MAX_JOB_LENGTH} characters`)
+  if (trimmed.length > MAX_DESCRIPTION_LENGTH) {
+    throw new InvalidRequestError(`The description can be at most ${MAX_DESCRIPTION_LENGTH} characters`)
   }
   return trimmed
 }
 
-function toAgentInfo(row: typeof agentTable.$inferSelect): AgentInfo {
+function cleanInstructions(instructions: string): string {
+  const size = Buffer.byteLength(instructions, "utf8")
+  if (size > MAX_INSTRUCTIONS_BYTES) {
+    throw new InvalidRequestError(`Instructions are too long (${size} bytes, max ${MAX_INSTRUCTIONS_BYTES})`)
+  }
+  return instructions
+}
+
+function toAgentInfo(row: typeof table.$inferSelect): AgentInfo {
   return {
     id: row.id,
     name: row.name,
-    job: row.job,
+    description: row.description,
+    instructions: row.instructions,
     provider: row.provider,
     model: row.model,
-    status: row.status,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }

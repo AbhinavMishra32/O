@@ -2,13 +2,15 @@
  * The brain of O. The server creates one `Core` at startup and calls into it
  * from its routes. Nothing in here knows about HTTP.
  *
- *   core.agents     each user's agents and their SOUL.md / USER.md / MEMORY.md
+ *   core.agents     each user's agents: name, description, instructions, model
+ *   core.memory     each agent's memory documents
  *   core.models     providers, API keys, which models a user can use
  *   core.logins     subscription sign-in (ChatGPT, Claude, Copilot)
  *   core.settings   per-user preferences
  */
 import { resolve } from "node:path"
 import { type DB, openDb } from "@app/db"
+import { MemoryService } from "./agents/memory.ts"
 import { AgentService } from "./agents/service.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
 import { LoginService } from "./models/logins.ts"
@@ -27,6 +29,7 @@ export interface Core {
   dataDir: string
   db: DB
   agents: AgentService
+  memory: MemoryService
   models: ModelsService
   logins: LoginService
   settings: SettingsService
@@ -40,13 +43,13 @@ export function createCore(options: CoreOptions): Core {
   const models = new ModelsService(db, cipher)
   const logins = new LoginService(models, readOrCreateDeviceId(dataDir))
   const settings = new SettingsService(db)
-  const agents = new AgentService(db, models, settings)
+  const agents = new AgentService(db, models)
+  const memory = new MemoryService(db, agents)
 
-  return { dataDir, db, agents, models, logins, settings }
+  return { dataDir, db, agents, memory, models, logins, settings }
 }
 
-export type { AgentFileName } from "./agents/files.ts"
-export { isAgentFileName, MAX_AGENT_FILE_BYTES } from "./agents/files.ts"
+export type { MemoryDocument, MemorySummary } from "./agents/memory.ts"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export { ConflictError, InvalidRequestError, NotFoundError } from "./errors.ts"
 export type { ProviderInfo } from "./models/catalog.ts"

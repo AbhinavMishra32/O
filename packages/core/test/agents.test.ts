@@ -1,44 +1,44 @@
-import { schema } from "@app/db"
 import { describe, expect, it } from "vitest"
 import { createTestCore } from "./helpers.ts"
 
-/** A test core where alice has an Anthropic key and a default model. */
+/** A test core where alice has an Anthropic key, so she has models to choose from. */
 async function setup() {
   const core = createTestCore()
   await core.models.saveApiKey("alice", "anthropic", "sk-ant-test-12345678")
-  const firstModel = (await core.models.available("alice"))[0]
-  if (!firstModel) {
+  const model = (await core.models.available("alice"))[0]
+  if (!model) {
     throw new Error("expected Anthropic models")
   }
-  core.settings.setDefaultModel("alice", firstModel.provider, firstModel.id)
-  return { core, defaultModel: firstModel }
+  return { core, model }
 }
 
 describe("creating agents", () => {
-  it("creates an agent with starter files and the user's default model", async () => {
-    const { core, defaultModel } = await setup()
+  it("saves exactly what the user wrote", async () => {
+    const { core, model } = await setup()
 
-    const agent = await core.agents.create("alice", { name: "Researcher", job: "Find papers." })
+    const agent = await core.agents.create("alice", {
+      name: "Researcher",
+      description: "Finds and summarises papers.",
+      instructions: "You are a careful researcher. Cite sources.",
+      provider: model.provider,
+      model: model.id,
+    })
 
     expect(agent).toMatchObject({
       name: "Researcher",
-      job: "Find papers.",
-      provider: defaultModel.provider,
-      model: defaultModel.id,
-      status: "idle",
+      description: "Finds and summarises papers.",
+      instructions: "You are a careful researcher. Cite sources.",
+      provider: model.provider,
+      model: model.id,
     })
-    const soul = await core.agents.readFile("alice", agent.id, "SOUL.md")
-    expect(soul).toContain("You are Researcher, one of Alice's agents.")
-    expect(await core.agents.readFile("alice", agent.id, "USER.md")).toContain("# About Alice")
   })
 
-  it("creates an agent without a model when the user has none", async () => {
+  it("only needs a name; everything else starts empty", async () => {
     const { core } = await setup()
 
-    const agent = await core.agents.create("bob", { name: "Helper" })
+    const agent = await core.agents.create("alice", { name: "Helper" })
 
-    expect(agent.provider).toBeNull()
-    expect(agent.model).toBeNull()
+    expect(agent).toMatchObject({ description: "", instructions: "", provider: null, model: null })
   })
 
   it("checks names", async () => {
@@ -62,13 +62,14 @@ describe("creating agents", () => {
   })
 
   it("refuses the same name even when two requests arrive at the same moment", async () => {
-    const { core } = await setup()
+    const { core, model } = await setup()
+    const input = { name: "Twin", provider: model.provider, model: model.id }
 
     // Both requests pass the "is the name free?" check before either has saved,
     // so it's the database's unique index that stops the second one.
     const results = await Promise.allSettled([
-      core.agents.create("alice", { name: "Twin" }),
-      core.agents.create("alice", { name: "Twin" }),
+      core.agents.create("alice", input),
+      core.agents.create("alice", input),
     ])
 
     const created = results.filter((result) => result.status === "fulfilled")
@@ -104,10 +105,6 @@ describe("one user's agents are invisible to another", () => {
     await expect(core.agents.update("bob", alices.id, { name: "Mine now" })).rejects.toThrow(
       "Agent not found",
     )
-    await expect(core.agents.readFile("bob", alices.id, "SOUL.md")).rejects.toThrow("Agent not found")
-    await expect(core.agents.writeFile("bob", alices.id, "SOUL.md", "hacked")).rejects.toThrow(
-      "Agent not found",
-    )
     expect(() => core.agents.remove("bob", alices.id)).toThrow("Agent not found")
 
     expect(core.agents.get("alice", alices.id).name).toBe("Researcher")
@@ -115,13 +112,17 @@ describe("one user's agents are invisible to another", () => {
 })
 
 describe("changing and deleting agents", () => {
-  it("renames an agent and changes its job", async () => {
+  it("changes name, description and instructions", async () => {
     const { core } = await setup()
     const agent = await core.agents.create("alice", { name: "Researcher" })
 
-    const updated = await core.agents.update("alice", agent.id, { name: "Scholar", job: "Reads a lot." })
+    const updated = await core.agents.update("alice", agent.id, {
+      name: "Scholar",
+      description: "Reads a lot.",
+      instructions: "Be brief.",
+    })
 
-    expect(updated).toMatchObject({ name: "Scholar", job: "Reads a lot." })
+    expect(updated).toMatchObject({ name: "Scholar", description: "Reads a lot.", instructions: "Be brief." })
   })
 
   it("allows changing only the case of a name, but not taking another agent's name", async () => {
@@ -135,22 +136,12 @@ describe("changing and deleting agents", () => {
     )
   })
 
-  it("edits a file", async () => {
-    const { core } = await setup()
-    const agent = await core.agents.create("alice", { name: "Researcher" })
-
-    await core.agents.writeFile("alice", agent.id, "MEMORY.md", "Alice prefers short answers.\n")
-
-    expect(await core.agents.readFile("alice", agent.id, "MEMORY.md")).toBe("Alice prefers short answers.\n")
-  })
-
-  it("deletes an agent together with its files", async () => {
+  it("deletes an agent", async () => {
     const { core } = await setup()
     const agent = await core.agents.create("alice", { name: "Researcher" })
 
     core.agents.remove("alice", agent.id)
 
     expect(core.agents.list("alice")).toEqual([])
-    expect(core.db.select().from(schema.agentFile).all()).toEqual([])
   })
 })
