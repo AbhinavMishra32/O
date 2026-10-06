@@ -130,7 +130,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 3.2 Chats | `chat` table, `ChatService` (create, list, rename, delete, messages), `/api/agents/:id/chats` routes. Owned by the user, like agents. |
 | 3.3 Runs & events | `run` table (`queued → running → completed / failed / cancelled` + `stopReason`) and `event` table (auto-increment id). `RunService.enqueue` dedupes on the app's `clientMessageId`; `EventLog.save` / `after(lastId)`. |
 | 3.4 Live stream | `EventLog` pushes after saving; text and thinking deltas go live only, kept per running run so a reconnect mid-reply catches up. `GET /api/stream`: one **SSE** stream per device, resumes with `Last-Event-ID`. |
-| 3.5 Runner | Takes queued runs (one at a time per chat, many chats at once) → context (instructions + memory list + history) → `runtime.run()` → events → status. Stop aborts it all the way to the model request; the partial reply is kept. A run left `running` by a crash is marked failed at startup. **First real reply.** |
+| 3.5 Runner | Takes queued runs (one at a time per chat, many chats at once) → context (instructions + history; memory joins in Phase 4 with its tools) → `runtime.run()` → events → status. Stop aborts it all the way to the model request; the partial reply is kept. A run left `running` by a crash is marked failed at startup. **First real reply.** |
 | 3.6 Chat UI | `packages/protocol` types in the client, `useStream()`, chat list + `AgentThread`, live text and thinking, Stop, "Working…" on the agent's card. |
 
 **Decisions**

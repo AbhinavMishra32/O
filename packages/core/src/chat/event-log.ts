@@ -34,7 +34,7 @@ import type {
   SavedEventData,
   StreamEvent,
 } from "@app/protocol"
-import { and, asc, eq, gt } from "drizzle-orm"
+import { and, asc, eq, gt, lte } from "drizzle-orm"
 
 export type StreamListener = (event: StreamEvent) => void
 
@@ -105,13 +105,30 @@ export class EventLog {
     return events
   }
 
-  /** The chat's messages in order, read from its message.completed events. */
-  messages(chatId: string): Message[] {
+  /**
+   * The chat's messages, read from its message.completed events, **run by
+   * run**: each run's messages together (your message, then the agent's
+   * reply), runs in the order they were queued.
+   *
+   * Not simply in the order they were saved: a message sent while the agent
+   * is still answering is saved at once, before that answer. Run ids are
+   * UUIDv7, which sort by creation time, so ordering by run id gives the
+   * order the runs were queued in.
+   *
+   * With `upToRunId`, only the messages of that run and the runs before it:
+   * the history a run answers from, without messages still waiting after it.
+   */
+  messages(chatId: string, upToRunId?: string): Message[] {
+    const conditions = [eq(table.chatId, chatId), eq(table.type, "message.completed")]
+    if (upToRunId !== undefined) {
+      conditions.push(lte(table.runId, upToRunId))
+    }
+
     const rows = this.db
       .select()
       .from(table)
-      .where(and(eq(table.chatId, chatId), eq(table.type, "message.completed")))
-      .orderBy(asc(table.id))
+      .where(and(...conditions))
+      .orderBy(asc(table.runId), asc(table.id))
       .all()
 
     const messages: Message[] = []

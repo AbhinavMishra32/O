@@ -11,7 +11,7 @@ After this phase you can talk to any of your agents. The reply streams in word b
 | 3.2 | [Chats](#32--chats) | `chat` table, `ChatService`, routes |
 | 3.3 | [Runs & events](#33--runs--events) | `run` + `event` tables, queueing, the saved log |
 | 3.4 | [Live stream](#34--live-stream) | live deltas, `GET /api/stream` (SSE), reconnects |
-| 3.5 | Runner | runs the queue: context → pi → events → status, Stop. **First real reply.** |
+| 3.5 | [Runner](#35--runner) | runs the queue: context → pi → events → status, Stop. **First real reply.** |
 | 3.6 | Chat UI | chat list, thread, live text and thinking, Stop |
 
 ---
@@ -84,7 +84,6 @@ flowchart LR
   Runner --> EventLog
   Runner --> Context
   Runner --> AgentService
-  Runner --> MemoryService
   Runner --> AgentRuntime
   PiRuntime -. implements .-> AgentRuntime
   PiRuntime --> ModelsService
@@ -259,11 +258,11 @@ Puts every type and interface of Phase 3 into the file it will live in, with bod
 | [`core/src/chat/chat-service.ts`](../packages/core/src/chat/chat-service.ts) | `ChatService`: create, list, rename, delete, messages | 3.2 ✅ |
 | [`core/src/chat/run-service.ts`](../packages/core/src/chat/run-service.ts) | `RunService`: the run table is the queue | 3.3 ✅ |
 | [`core/src/chat/event-log.ts`](../packages/core/src/chat/event-log.ts) | `EventLog`: save then push; live deltas; reconnects | 3.3 ✅ / 3.4 ✅ |
-| [`core/src/chat/context.ts`](../packages/core/src/chat/context.ts) | `buildRunInput()`: what the model sees | 3.5 |
-| [`core/src/chat/runner.ts`](../packages/core/src/chat/runner.ts) | `Runner`: send, cancel, run the queue | 3.5 |
+| [`core/src/chat/context.ts`](../packages/core/src/chat/context.ts) | `buildRunInput()`: what the model sees | 3.5 ✅ |
+| [`core/src/chat/runner.ts`](../packages/core/src/chat/runner.ts) | `Runner`: send, cancel, run the queue | 3.5 ✅ |
 | [`packages/db/src/schema/chats.ts`](../packages/db/src/schema/chats.ts) | the `chat`, `run` and `event` tables | 3.2 ✅ / 3.3 ✅ |
-| [`apps/server/src/routes/chats.ts`](../apps/server/src/routes/chats.ts) | chat and message routes | 3.2 ✅ / 3.5 |
-| [`apps/server/src/routes/runs.ts`](../apps/server/src/routes/runs.ts) | `POST /api/runs/:id/cancel` | 3.5 |
+| [`apps/server/src/routes/chats.ts`](../apps/server/src/routes/chats.ts) | chat and message routes | 3.2 ✅ / 3.5 ✅ |
+| [`apps/server/src/routes/runs.ts`](../apps/server/src/routes/runs.ts) | `POST /api/runs/:id/cancel` | 3.5 ✅ |
 | [`apps/server/src/routes/stream.ts`](../apps/server/src/routes/stream.ts) | `GET /api/stream` (SSE) | 3.4 ✅ |
 
 Every file's header comment says what it **uses**, what **uses it**, and in which substep it's **built**.
@@ -601,4 +600,75 @@ Nothing writes live events yet. In 3.5 the runner calls `events.live` with each 
 
 ### What's next
 **3.5:** the runner. It takes queued runs, builds what the model sees, runs `PiRuntime`, sends its events to the log, sets the run's status, and handles Stop. **First real reply.**
+
+---
+
+## 3.5 — Runner
+
+### What it does
+Agents answer. Send a message and the runner picks up its queued run, gives the model the agent's instructions and the chat so far, streams the reply to your devices, saves each finished message, and marks the run completed. Stop cuts a reply off and keeps what was written. A failing model fails just that run, with the reason. After a restart, runs that were cut off are marked failed and waiting ones start.
+
+### How it works
+
+**[`Runner`](../packages/core/src/chat/runner.ts)**, as `core.runner`:
+
+```
+send(userId, chatId, text, clientMessageId)     POST /api/chats/:id/messages → 202 + the run
+  runs.enqueue(...)  → wake()
+
+wake()                    nothing polls: sending calls it, and every run that ends calls it
+  for each run in runs.nextToStart():          one per chat, many chats at once
+    runs.markRunning(run)                      right away, so it can't start twice
+    new AbortController, remembered by run id
+    execute(run)                               not awaited: each run goes on by itself
+
+execute(run)
+  agent   = agents.get(...)
+  history = events.messages(chatId, up to this run)
+  input   = buildRunInput(userId, agent, history)     no model → "Researcher has no model yet"
+  for await (event of runtime.run(input, signal)):
+    message.completed      → events.save   (saved, then pushed)
+    finished               → remember its stopReason
+    any AG-UI event        → events.live   (pushed, kept while the run goes on)
+  runs.finish(completed | cancelled)
+  on error:  runs.finish(failed, error: "Overloaded")        or cancelled, if it was stopped
+  finally:   abort the signal, events.endLive, forget the controller, wake()
+
+cancel(userId, runId)     POST /api/runs/:id/cancel → 204
+  queued   → finish(cancelled): it never starts
+  running  → abort its controller → pi → the model request; what was written is saved
+  finished → nothing
+
+start()                   once, when the server starts (apps/server/src/index.ts)
+  runs.failInterrupted()  "running" runs from before → failed: "The server restarted…"
+  wake()                  the waiting ones start
+```
+
+**[`buildRunInput`](../packages/core/src/chat/context.ts)**: the agent's model, its instructions as the system prompt, and the history.
+
+### The ideas in there
+
+**Nothing polls.** The runner never checks the database on a timer. There are only two moments a run can start: a message arrives, or a run ends (freeing its chat). Both call `wake()`.
+
+**Fire and forget, safely.** `execute()` isn't awaited, so `send()` returns at once and runs go on side by side. `execute()` catches its own errors; a `.catch` on the call is only a last net, because an unhandled promise rejection would crash Node.
+
+**One run per chat, decided synchronously.** `wake()` marks each run `running` before looking at the next, so the same run can't be started twice, and a second run of a busy chat stays queued.
+
+**Messages are ordered by run, not by when they were saved.** If you send "two" while "one" is still being answered, "two" is saved first. Read in save order, the chat would be `one, two, First answer`, and run 2's history would end with the agent's reply, leaving nothing to answer. So [`events.messages`](../packages/core/src/chat/event-log.ts) orders by **run, then event**: each run's messages stay together, runs in the order they were queued (run ids are UUIDv7, which sort by creation time). The chat reads `one, First answer, two, Second answer`, and a run's history stops at its own run (`upToRunId`): never a message still waiting after it. Found by a test, fixed here.
+
+**`finally` cleans up, whatever happened.** Completed, failed, stopped, or something unexpected (say, the chat was deleted mid-run): the model request is aborted if it's still going, the run's live events are dropped, and the next waiting run starts.
+
+**Restarts.** A run's model request lives in the server process. If the process dies, the request dies with it, so at startup any run still marked `running` is marked failed with a clear reason. What it had finished is saved. Resuming long runs after a restart comes with workers and leases (Phase 9).
+
+**No memory in the context yet.** The agent's memory documents join in Phase 4, with the tools to open them: a list of documents it couldn't read would only confuse it.
+
+### Tests
+- [`packages/core/test/runner.test.ts`](../packages/core/test/runner.test.ts), against pi's fake model: streams the reply live, saves it, completes the run; gives the model the instructions and the whole chat; **answers one message at a time per chat, in order** (and the second turn sees `one, First answer, two`); works on different chats at the same time; Stop mid-reply keeps what was written; Stop on a waiting message cancels it before it starts; only the owner can stop a run; a model error fails the run with its reason and the next message still runs; a clear error when the agent has no model; after a restart, cut-off runs fail and waiting ones are answered. Run repeatedly to check they're stable.
+- [`apps/server/test/runs.test.ts`](../apps/server/test/runs.test.ts): sending answers 202 with the run (without its owner) and the message is in the chat; an empty message is refused; only the owner can stop a run or send to a chat.
+
+### How it fits
+The whole loop now runs on the server: `POST` a message → it's queued and saved → the runner answers → AG-UI events stream to every device on `/api/stream` → the reply is saved → the run ends. 3.6 puts a screen on it.
+
+### What's next
+**3.6:** the chat UI. The app reads `/api/stream`, builds the thread from AG-UI events with live text and thinking, sends messages, and has a Stop button.
 

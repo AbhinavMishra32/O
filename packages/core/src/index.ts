@@ -64,7 +64,7 @@ export function createCore(options: CoreOptions): Core {
   const chats = new ChatService(db, agents, events)
   const runs = new RunService(db, chats, events)
   const runtime = new PiRuntime(models)
-  const runner = new Runner(runs, events, agents, memory, runtime)
+  const runner = new Runner(runs, events, agents, runtime)
 
   return { dataDir, db, agents, memory, chats, runs, events, runner, models, logins, settings }
 }

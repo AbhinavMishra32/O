@@ -166,9 +166,19 @@ export class RunService {
     return run
   }
 
-  /** At startup: runs left "running" by a crash become failed. */
+  /**
+   * At startup: runs left "running" by a crash or restart become failed.
+   * Their model request died with the old process; what they finished is saved.
+   */
   failInterrupted(): void {
-    throw new Error("not built yet: 3.5")
+    const cutOff = this.db.select({ id: table.id }).from(table).where(eq(table.status, "running")).all()
+    for (const row of cutOff) {
+      this.finish(row.id, {
+        status: "failed",
+        stopReason: "error",
+        error: "The server restarted while this was running.",
+      })
+    }
   }
 
   /** A run by id, for the runner (which already knows whose it is). */
@@ -211,7 +221,7 @@ function toRunRecord(row: typeof table.$inferSelect): RunRecord {
 }
 
 /** The run as the apps see it: without its owner. */
-function toRunInfo(run: RunRecord): RunInfo {
+export function toRunInfo(run: RunRecord): RunInfo {
   return {
     id: run.id,
     chatId: run.chatId,
