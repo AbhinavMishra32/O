@@ -15,6 +15,7 @@ import { InvalidRequestError } from "../errors.ts"
 import type { Cipher } from "../vault/cipher.ts"
 import { UserCredentialStore } from "../vault/credential-store.ts"
 import { buildProviderCatalog, type ProviderInfo } from "./catalog.ts"
+import { openaiProviderWithChatGPTModels } from "./chatgpt-models.ts"
 
 /** A model the user can pick, e.g. Claude Sonnet from Anthropic. */
 export interface ModelInfo {
@@ -65,6 +66,8 @@ export class ModelsService {
         credentials: this.credentialStoreFor(userId),
         authContext: noMachineCredentials,
       })
+      // With a ChatGPT sign-in, only list the OpenAI models it can actually run.
+      models.setProvider(openaiProviderWithChatGPTModels())
       this.piModels.set(userId, models)
     }
     return models
@@ -112,7 +115,7 @@ export class ModelsService {
     await this.forUser(userId).logout(providerId)
   }
 
-  /** Every model from every provider this user has connected. */
+  /** Every model this user's saved credentials can actually run. */
   async available(userId: string): Promise<ModelInfo[]> {
     const models = await this.forUser(userId).getAvailable()
 

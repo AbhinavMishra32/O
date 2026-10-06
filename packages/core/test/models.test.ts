@@ -1,6 +1,8 @@
 import { schema } from "@app/db"
 import { describe, expect, it } from "vitest"
-import { createTestCore } from "./helpers.ts"
+import { Cipher } from "../src/vault/cipher.ts"
+import { UserCredentialStore } from "../src/vault/credential-store.ts"
+import { createTestCore, TEST_SECRET_KEY } from "./helpers.ts"
 
 describe("models", () => {
   it("lists providers with the featured ones first", () => {
@@ -37,6 +39,34 @@ describe("models", () => {
 
     await expect(core.models.saveApiKey("alice", "nope", "abc")).rejects.toThrow("Unknown provider")
     await expect(core.models.saveApiKey("alice", "anthropic", "   ")).rejects.toThrow("empty")
+  })
+
+  it("only lists the OpenAI models a ChatGPT sign-in can run", async () => {
+    const core = createTestCore()
+    const aliceStore = new UserCredentialStore(core.db, new Cipher(TEST_SECRET_KEY), "alice")
+    const oneHourFromNow = Date.now() + 60 * 60 * 1000
+    await aliceStore.modify("openai", async () => {
+      return { type: "oauth", access: "chatgpt-token", refresh: "refresh-token", expires: oneHourFromNow }
+    })
+
+    const models = await core.models.available("alice")
+    const ids = models.map((model) => model.id)
+
+    expect(ids).toContain("gpt-5.5")
+    expect(ids).not.toContain("gpt-4")
+    expect(ids).not.toContain("gpt-5.4-mini")
+  })
+
+  it("lists every OpenAI model with an API key", async () => {
+    const core = createTestCore()
+    await core.models.saveApiKey("alice", "openai", "sk-openai-xyz98765")
+
+    const models = await core.models.available("alice")
+    const ids = models.map((model) => model.id)
+
+    expect(ids).toContain("gpt-5.5")
+    expect(ids).toContain("gpt-4")
+    expect(ids).toContain("gpt-5.4-mini")
   })
 
   it("removes a key", async () => {
