@@ -6,7 +6,8 @@
  *   1. CORS          only our own apps may call the API from a browser engine
  *   2. Public        health check, and Better Auth (sign up, sign in, sign out)
  *   3. requireUser   from here on, a signed-in user is required
- *   4. User routes   agents and their memory, providers, models, settings, subscription sign-in
+ *   4. User routes   agents and their memory, chats, runs, the live stream,
+ *                    providers, models, settings, subscription sign-in
  *
  * If a route throws, `handleError` turns it into a JSON error response.
  */
@@ -18,11 +19,14 @@ import { handleError } from "./http/errors.ts"
 import { requireUser } from "./http/require-user.ts"
 import type { AppEnv } from "./http/types.ts"
 import { agentRoutes } from "./routes/agents.ts"
+import { agentChatRoutes, chatRoutes } from "./routes/chats.ts"
 import { loginRoutes } from "./routes/logins.ts"
 import { memoryRoutes } from "./routes/memory.ts"
 import { modelRoutes } from "./routes/models.ts"
 import { providerRoutes } from "./routes/providers.ts"
+import { runRoutes } from "./routes/runs.ts"
 import { settingsRoutes } from "./routes/settings.ts"
+import { streamRoutes } from "./routes/stream.ts"
 
 export const app = new Hono<AppEnv>()
 
@@ -34,7 +38,7 @@ app.use(
     allowHeaders: ["Content-Type", "Authorization"],
     // The client reads the bearer token from this header after signing in.
     exposeHeaders: ["set-auth-token"],
-    allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     credentials: true,
   }),
 )
@@ -48,7 +52,11 @@ app.use("/api/*", requireUser)
 
 // 4. User routes
 app.route("/api/agents/:agentId/memory", memoryRoutes)
+app.route("/api/agents/:agentId/chats", agentChatRoutes)
 app.route("/api/agents", agentRoutes)
+app.route("/api/chats", chatRoutes)
+app.route("/api/runs", runRoutes)
+app.route("/api/stream", streamRoutes)
 app.route("/api/providers", providerRoutes)
 app.route("/api/models", modelRoutes)
 app.route("/api/settings", settingsRoutes)

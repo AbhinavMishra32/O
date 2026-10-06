@@ -4,6 +4,9 @@
  *
  *   core.agents     each user's agents: name, description, instructions, model
  *   core.memory     each agent's memory documents
+ *   core.chats      conversations with an agent
+ *   core.events     the record of every chat, and the live push to the apps
+ *   core.runner     answers messages: queues runs, runs the agent loop, Stop
  *   core.models     providers, API keys, which models a user can use
  *   core.logins     subscription sign-in (ChatGPT, Claude, Copilot)
  *   core.settings   per-user preferences
@@ -12,9 +15,14 @@ import { resolve } from "node:path"
 import { type DB, openDb } from "@app/db"
 import { MemoryService } from "./agents/memory.ts"
 import { AgentService } from "./agents/service.ts"
+import { ChatService } from "./chat/chat-service.ts"
+import { EventLog } from "./chat/event-log.ts"
+import { RunService } from "./chat/run-service.ts"
+import { Runner } from "./chat/runner.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
 import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
+import { PiRuntime } from "./runtime/pi-runtime.ts"
 import { SettingsService } from "./settings/service.ts"
 import { Cipher } from "./vault/cipher.ts"
 
@@ -30,6 +38,9 @@ export interface Core {
   db: DB
   agents: AgentService
   memory: MemoryService
+  chats: ChatService
+  events: EventLog
+  runner: Runner
   models: ModelsService
   logins: LoginService
   settings: SettingsService
@@ -46,11 +57,19 @@ export function createCore(options: CoreOptions): Core {
   const agents = new AgentService(db, models)
   const memory = new MemoryService(db, agents)
 
-  return { dataDir, db, agents, memory, models, logins, settings }
+  // Chat (Phase 3): see docs/phase-3-chat.md for how these connect.
+  const events = new EventLog(db)
+  const chats = new ChatService(db, agents, events)
+  const runs = new RunService(db, chats, events)
+  const runtime = new PiRuntime(models)
+  const runner = new Runner(runs, events, agents, memory, runtime)
+
+  return { dataDir, db, agents, memory, chats, events, runner, models, logins, settings }
 }
 
 export type { MemoryDocument, MemorySummary } from "./agents/memory.ts"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
+export type { RunRecord } from "./chat/run-service.ts"
 export { ConflictError, InvalidRequestError, NotFoundError } from "./errors.ts"
 export type { ProviderInfo } from "./models/catalog.ts"
 export type { LoginState } from "./models/logins.ts"

@@ -7,14 +7,14 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 | # | Phase | You can… | Status |
 |---|---|---|---|
 | 1 | [Foundation](#phase-1--foundation) | create an account, connect models (keys or subscriptions) | ✅ done |
-| 2 | [Agents](#phase-2--agents) | create named agents with a soul | ✅ done |
+| 2 | [Agents](#phase-2--agents) | create agents: name, description, instructions, model, memory | ✅ done |
 | 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | next |
 | 4 | [Memory & skills](#phase-4--memory--skills) | agents remember you and learn skills | |
 | 5 | [Computers](#phase-5--computers) | give each agent a machine to work on | |
 | 6 | [Messaging](#phase-6--messaging) | your agents talk to each other | |
-| 7 | [Sentinel](#phase-7--sentinel--approvals) | approve risky actions before they happen | |
+| 7 | [Sentinel & vault](#phase-7--sentinel-approvals--vault) | approve risky actions; agents sign in without seeing passwords | |
 | 8 | [Routines](#phase-8--routines) | agents wake up on their own | |
-| 9 | [Cloud](#phase-9--cloud-computers--hosting) | run agents on Daytona / E2B, server in the cloud | |
+| 9 | [Hosting](#phase-9--hosting) | the server in the cloud, for many users | |
 | 10 | [Everywhere](#phase-10--everywhere) | phone app, live computer view, connectors | |
 
 ---
@@ -22,6 +22,9 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 ## How a phase gets built
 
 **Each phase is split into substeps. Each substep is one commit** (5–10 per phase), pushed to `main`.
+
+1. **Skeleton first (substep N.0).** Every type and interface of the phase goes into its real file, with bodies that throw "not built yet", a header in each file saying what it uses and what uses it, and a diagram in the phase doc. It's the map of the phase, and the cheapest moment to change its shape.
+2. **Then one substep at a time.** Tests first (they read like the spec), then the code, then its section in the phase doc. Each substep is reviewed before it's committed.
 
 After every commit, that phase's doc, `docs/phase-N-<name>.md`, gets a new section for the substep:
 
@@ -40,7 +43,8 @@ When a phase is finished:
 
 This is also a learning project, so the code has to read like an explanation.
 
-- **Names say what things are.** `inboxItem`, `startTurn`, `computerHub`, not `mgr`, `ctx2`, `handleIt`.
+- **Least code that's still right.** This is production code, not a toy, but the simplest design that does the job properly wins. Reuse what exists (our code or a solid library) before writing new code. Don't split one job into three classes. Add machinery (leases, Redis, workers, caches) in the phase that actually needs it, not before.
+- **Names say what things are.** `queuedRun`, `startRun`, `computerHub`, not `mgr`, `ctx2`, `handleIt`.
 - **Small files, one job each.** If a file needs a table of contents, split it.
 - **Top-down.** The important function first, helpers below it.
 - **Every file starts with a comment** saying what it is for and how it fits. Inside, comments explain *why*, not what.
@@ -114,26 +118,32 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 **You'll see:** a chat thread on the agent page (Opaline `AgentThread`). Text streams in, thinking is collapsible, and a Stop button works. Close the app mid-reply, reopen it, and the reply is still there and still streaming.
 
+**The model** (the same in Anthropic Managed Agents, OpenAI, Letta, LangGraph, pi):
+```
+agent (definition) → chat (one conversation) → run (one turn, has the status) → events (what happened, in order)
+```
+
 | Substep | What gets coded |
 |---|---|
-| 3.1 Protocol | `packages/protocol` *(new)*: every shape that crosses a wire. Events (`run.started`, `text.delta`, `thinking.delta`, `run.finished`…) and commands (`sendMessage`, `stop`). Replaces the hand-copied types in `client/src/lib/types.ts`. |
-| 3.2 Runtime | `packages/runtime` *(new)*: **swap point #1**. `interface AgentRuntime { run(input): AsyncIterable<RuntimeEvent> }` and `PiRuntime` wrapping `pi-agent-core`. Nothing else imports pi's agent directly. |
-| 3.3 Sessions, runs & event log | `session` (one conversation with an agent), `run` (one turn, with status `queued → running → completed / failed / cancelled`), and an append-only `event` log, the source of truth for every message and step. "Is this agent busy?" = does it have a running run. |
-| 3.4 Event bus | `core/bus.ts`: save an event, *then* push it to listeners, filtered so a user only ever receives their own events. |
-| 3.5 Inbox | `core/agents/inbox.ts`: one queue per agent, deduped by `nonce`, processed one at a time. |
-| 3.6 Runner | `core/agents/prompt.ts` + `runner.ts`: take inbox item → build context (instructions + memory + history) → `runtime.run()` → events → bus → run status. |
-| 3.7 Agent versions | every change to an agent's definition saves a version; each run records which version it ran. Archive instead of delete once agents have history. Thinking level per agent. |
-| 3.8 Routes + SSE | `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/events` (**SSE**, resumes with `Last-Event-ID`), `POST /api/runs/:id/stop`. |
-| 3.9 Chat UI | `useEventStream()`, events → thread state → `AgentThread`. Stop button. "Working…" on the agent's card while a run is going. |
+| 3.0 Skeleton | Every type and interface of the phase in its real file, bodies that throw "not built yet", and a diagram of how they connect ([phase doc](docs/phase-3-chat.md)). Nothing runs yet; this is the map. |
+| 3.1 Runtime | `core/runtime`: **swap point #1**. `AgentRuntime.run(input, signal): AsyncIterable<RuntimeEvent>` and `PiRuntime` on `@earendil-works/pi-agent-core` (pi upgraded to 1.0.x). pi's events are turned into ours here and nowhere else. |
+| 3.2 Chats | `chat` table, `ChatService` (create, list, rename, delete, messages), `/api/agents/:id/chats` routes. Owned by the user, like agents. |
+| 3.3 Runs & events | `run` table (`queued → running → completed / failed / cancelled` + `stopReason`) and `event` table (auto-increment id). `RunService.enqueue` dedupes on the app's `clientMessageId`; `EventLog.save` / `after(lastId)`. |
+| 3.4 Live stream | `EventLog` pushes after saving; text and thinking deltas go live only, kept per running run so a reconnect mid-reply catches up. `GET /api/stream`: one **SSE** stream per device, resumes with `Last-Event-ID`. |
+| 3.5 Runner | Takes queued runs (one at a time per chat, many chats at once) → context (instructions + memory list + history) → `runtime.run()` → events → status. Stop aborts it all the way to the model request; the partial reply is kept. A run left `running` by a crash is marked failed at startup. **First real reply.** |
+| 3.6 Chat UI | `packages/protocol` types in the client, `useStream()`, chat list + `AgentThread`, live text and thinking, Stop, "Working…" on the agent's card. |
 
 **Decisions**
-- **SSE to clients, not WebSocket.** Server → client is one direction; SSE is plain HTTP, reconnects by itself and resumes from the last event ID. Commands go the other way as normal `POST`s.
-- **Save first, then stream.** If the server crashes mid-reply, what you saw is what's in the DB. Live view and history are the same data.
-- **Our own event types, not pi's.** pi's events are mapped into ours at the edge; otherwise pi leaks into the UI and the swap point is fake.
-- **Cancellation all the way down** with `AbortSignal`: Stop → route → runner → runtime → the HTTP call to the model.
-- **Many users at once.** Each agent has its own queue, so one user's long task never blocks another's.
+- **Status lives on the run, never on the agent.** "Is this agent busy?" = does it have a running run. From Letta's `RunStatus` + `stop_reason`.
+- **Called "chat", not "session":** Better Auth already owns the `session` table, and the industry has no single word for it (session, thread, conversation).
+- **One run at a time per chat; a message sent while it's busy waits in the queue.** LangGraph's default (`enqueue`); Anthropic queues them too. Different chats of the same agent run in parallel.
+- **Save first, then push.** Finished messages are the record; word-by-word deltas are live only (Anthropic Managed Agents). If the server dies mid-reply, the database still holds everything that was finished.
+- **SSE to clients, one stream per device.** Server → client is one direction; SSE is plain HTTP, reconnects by itself, and resumes from the last event id (LangGraph `Last-Event-ID`, Letta `seq_id`). Commands go the other way as normal `POST`s.
+- **The run keeps going if the app disconnects.** Only Stop cancels it (OpenAI `/cancel`, Vercel AI SDK's warning that aborting the request doesn't stop the work).
+- **Our own event and message types,** in `packages/protocol`, shaped like pi's / Anthropic's content blocks. pi stays behind `PiRuntime`.
+- **Kept simple on purpose, added when needed:** runner leases and separate worker processes (Aegra, Phase 9), Redis for the live push (Phase 9), agent versions (when runs need to record which definition ran), context compaction (Phase 4).
 
-**What you'll learn:** streaming (SSE vs WebSocket vs polling), async iterators, event sourcing (lite), idempotency keys, queues, cancellation, how an LLM agent loop works, context windows.
+**What you'll learn:** streaming (SSE vs WebSocket vs polling), async iterators, event logs, idempotency keys, queues, cancellation, how an LLM agent loop works, context windows.
 
 **Done when:** you can chat with any of your agents on any connected model, stop it mid-reply, refresh without losing anything, and two open windows show the same live stream.
 
@@ -166,28 +176,32 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 ## Phase 5 — Computers
 
-**Goal:** each agent gets a real machine: your Mac, or a Docker container. It runs commands and edits files there, and you watch the output stream live.
+**Goal:** each agent gets a real machine to work on: a **Daytona** cloud sandbox, or your own Mac. It runs commands and edits files there, and you watch the output stream live.
 
-**You'll see:** a Computers page with *your* computers. "Add this Mac" shows a pairing code; you run `o-computer connect <server> --code 1234` and it appears online. "New Docker computer" spins one up. Assign a computer to an agent, ask it to build something, and watch the shell output line by line.
+**You'll see:** a Computers page with *your* computers. "New cloud computer" creates a Daytona sandbox. "Add this Mac" shows a pairing code; you run `o-computer connect <server> --code 1234` and it appears online. Pick a computer for an agent, ask it to build something, and watch the shell output line by line.
+
+**The brain stays on the server; the computer is only the hands** (Anthropic Managed Agents: brain / hands / session). API keys, memory and history never go to a computer.
 
 | Substep | What gets coded |
 |---|---|
-| 5.1 Computer table + pairing | `db/schema/computers.ts` (owned by a **userId**), `core/computers/pairing.ts`: short-lived code → long-lived computer token (stored hashed). |
-| 5.2 Daemon | `apps/computer` *(new)*: dials out over WebSocket, says hello (OS, shell, workspace), reconnects with backoff. |
-| 5.3 Hub | `core/computers/hub.ts`: online-computer registry, request/response with IDs and timeouts. A computer only ever serves its own user's agents. |
-| 5.4 Exec + files | Daemon handlers: run commands in the right shell and stream output; read/write/list inside the workspace only (`sandbox.ts`). |
-| 5.5 Computer tools | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` via the hub. |
-| 5.6 Docker provider | `packages/providers` *(new)*: **swap point #2**, `ComputerProvider { create, start, stop, destroy }` + Dockerfile with the daemon baked in. |
-| 5.7 Computers UI | Computers page, pairing dialog, computer picker on the agent, live terminal output in tool cards. |
+| 5.1 Computer table + tokens | `computer` table (owned by a **userId**, with its `policy`), computer tokens stored hashed, pairing codes for your Mac. |
+| 5.2 Daemon | `apps/computer` *(new)*: dials out over WebSocket, says hello (OS, capabilities), receives its **manifest** (policy, workspace), reconnects with backoff. From Coder's workspace agent. |
+| 5.3 Hub | `core/computers/hub.ts`: online computers, request/response with ids and streamed replies. A computer only ever serves its own user's agents. |
+| 5.4 Sandbox layer | Daemon: every command, **and every file operation**, goes through one `CommandSandbox`, built on Anthropic's `@anthropic-ai/sandbox-runtime` (Seatbelt on macOS, bubblewrap on Linux, network through a domain-allowlist proxy). If the sandbox can't start, nothing runs. |
+| 5.5 Computer tools | `shell` (streamed, with stdin and signals), `read_file`, `write_file`, `edit_file`, `list_dir`, via the hub. A blocked folder or domain tells the agent, which can ask for access (an approval in Phase 7). |
+| 5.6 Daytona provider | `packages/providers` *(new)*: **swap point #2**. `ComputerProvider.create(config) → Computer { start, stop, destroy, getInfo }` (Mastra's shape) and our image with the daemon baked in. Idle → stop (free, disk kept); next tool call → start. |
+| 5.7 Computers UI | Computers page, pairing dialog, policy editor, computer picker on the agent, live terminal output in tool cards. |
 
 **Decisions**
-- **The daemon dials out.** Computers sit behind NAT and firewalls; the server doesn't. The same design covers laptops, Docker and cloud sandboxes.
-- **The computer never sees LLM keys.** It only runs what the server asks.
-- **One protocol for every computer:** native, Docker and Daytona differ only in *how the machine is created*.
+- **One sandbox layer for every computer.** Your Mac and Daytona run the same daemon and the same `CommandSandbox`; only the **policy** differs. The policy is saved on the computer in the database (it's remembered), and the server sends it to the daemon in the manifest. Only you can change it, in the UI; the agent never can.
+- **Default policies:** Daytona starts as `external` (the VM is the wall; full access inside). Your Mac starts as `restricted`: reads and writes only in the folders you pick, `~/.ssh`, shell config and `.git/hooks` always protected, no network until you allow domains. You can change either: e.g. lock a Daytona box down too.
+- **The policy is sandbox-runtime's own config** (`denyRead`, `allowRead`, `allowWrite`, `denyWrite`, `allowedDomains`, `deniedDomains`), the same tool Claude Code uses. Codex and Cursor do the same with Seatbelt / Landlock. Checking paths in the tools alone isn't enough: a script can open any file.
+- **The daemon dials out.** Laptops sit behind NAT; the server doesn't. Coder does the same.
+- **Providers only boot machines.** Commands, files and the browser go through our daemon, so a Mac, Daytona or your own sandbox service later all behave the same. A new provider is ~5 methods.
 
-**What you'll learn:** WebSockets, RPC over messages, reconnect with backoff, spawning processes and streaming output, path traversal, containers, token pairing.
+**What you'll learn:** WebSockets, RPC over messages, reconnect with backoff, spawning processes and streaming output, OS sandboxes (Seatbelt, bubblewrap), path traversal and symlinks, cloud sandboxes, token pairing.
 
-**Done when:** an agent can build and run a small project on your Mac or in Docker, output streams live, it can't touch anything outside its workspace, and nobody else's agents can use your computer.
+**Done when:** an agent can build and run a small project on Daytona or on your Mac, output streams live, on your Mac it can't touch anything outside its folders, and nobody else's agents can use your computers.
 
 ---
 
@@ -200,14 +214,14 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | Substep | What gets coded |
 |---|---|
 | 6.1 Directory | `list_agents` tool: the agent's teammates (same user only). |
-| 6.2 Direct messages | `send_message(to, text)` → the target's inbox, tagged with the sender. Replies route back. |
+| 6.2 Direct messages | `send_message(to, text)` → a queued run in a chat with the target agent, tagged with the sender. Replies route back. |
 | 6.3 Loop guard | Hop count per message chain + per-agent rate limit. |
 | 6.4 Group chats | Members, who answers (@mention or coordinator), `post_to_group`. |
 | 6.5 Shared memory | a memory store owned by you that several of your agents can read (and optionally write): hand-offs and shared facts, like Managed Agents memory stores and Letta shared blocks. |
 | 6.6 Messaging UI | Group chats, "from Researcher" badges, a view of who's talking to whom. |
 
 **Decisions**
-- **Everything is an inbox message.** From you, from another agent, or from a routine: same runner, no special cases.
+- **Everything is a queued run.** A message from you, from another agent, or from a routine: same runner, no special cases.
 - **The user is the boundary.** `send_message` can only resolve agents with the same `userId`.
 
 **What you'll learn:** the actor model (each agent is an actor with a mailbox), coordinator/specialist patterns, preventing feedback loops.
@@ -216,24 +230,32 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 ---
 
-## Phase 7 — Sentinel & approvals
+## Phase 7 — Sentinel, approvals & vault
 
-**Goal:** risky actions wait for your OK. Inspired by Meta Muse.
+**Goal:** risky actions wait for your OK, on whichever device you're holding, and agents can sign in to your accounts (LinkedIn, Google…) **without ever seeing a password**. Inspired by Meta Muse and 1Password's agent autofill.
 
-**You'll see:** an agent wants to run `rm -rf build/` or send an email. The chat shows an approval card (what, why, risk level) with Allow / Deny. The agent waits, then carries on. It also works if you answer an hour later, after a server restart.
+**You'll see:** an agent wants to post on LinkedIn or run `rm -rf build/`. An approval card (what, why, risk) appears on **every device you're signed in on**; you tap Allow on your phone and it disappears everywhere else. To sign in, the agent asks; you approve with Face ID / Touch ID; the login is typed straight into the agent's browser, and the agent only learns "signed in".
 
 | Substep | What gets coded |
 |---|---|
-| 7.1 Policy | `core/sentinel/policy.ts`: tool risk + arguments → `allow`, `deny`, `ask`. |
-| 7.2 Approvals table | `db/schema/approvals.ts`, owned by the agent's user. |
-| 7.3 Pause & resume | `core/sentinel/approvals.ts`: save the request, emit `approval.requested`, resume the turn from the event log on answer. |
-| 7.4 Approval UI | Approval card + pending badge. |
+| 7.1 Sentinel | Every tool call passes `Sentinel.check` first → `allow`, `deny` (with a reason for the model) or `ask`. Risk levels per tool (OpenHands), three outcomes (Claude Agent SDK's `PreToolUse`). |
+| 7.2 Approvals | `approval` table. Requests are typed per kind (Codex): command, action, sign-in, access. The run **ends** with `stopReason: requires_approval`; your answer starts a new run that continues (Letta, OpenAI `RunState`), so it survives restarts and hour-long waits. Decisions: approved, approved for this chat, denied, timed out. |
+| 7.3 Devices | Each signed-in device registers a key pair; answers are signed with it. Approval cards stream to every device over `/api/stream`; the first answer wins. |
+| 7.4 Approval UI | Approval card, pending badge, "allowed for this chat" rules. |
+| 7.5 Vault | **End-to-end encrypted** logins, like Bitwarden: each item has its own key, locked by a key that exists only on your devices. The server stores locked boxes, URL and username included. You add logins only in the vault screen, never in chat. |
+| 7.6 Browser + sign-in | A browser on the agent's computer, and a `Filler` in the daemon the agent can't reach. Sign-in flow: the filler makes a one-time key → approval card → your device finds the login, seals it to that key → the filler checks the **current page** really is that site (browser-use), types username, password and 2FA code, wipes them. The model sees `{ filled: true }`. Passkeys, CAPTCHAs, push-2FA → "Take over" (ChatGPT agent). |
+| 7.7 Audit log | Who asked, what, which device answered. Never values. |
 
-**Decisions:** a paused turn must survive restarts (saved, not a promise in memory). Default to **ask** for anything outbound or destructive.
+**Decisions**
+- **Approval is a saved state, not a promise in memory.** Phone approvals can take minutes; servers restart.
+- **Default to ask** for anything outbound or destructive, and for sign-ins.
+- **The server can't read your logins.** Only your devices hold the vault key; approving *is* the moment one login is unlocked, for one filler, once.
+- **Credentials are bound to their site.** The filler checks the page itself (not the AI), at typing time, so a prompt-injected page can't steal a login.
+- **Prefer OAuth where a site offers it** (Google); LinkedIn doesn't offer it to normal apps, so it uses the filler.
 
-**What you'll learn:** human-in-the-loop design, policy engines, durable workflows, threat modelling for agents (prompt injection, data leaks).
+**What you'll learn:** human-in-the-loop design, policy engines, durable workflows, end-to-end encryption (sealed boxes, key wrapping), threat modelling for agents (prompt injection, data leaks).
 
-**Done when:** destructive and outbound actions always stop for approval, and approvals survive a restart.
+**Done when:** risky actions always stop for approval on any of your devices, approvals survive a restart, and an agent signs in to a real site without the password ever reaching the server or the model.
 
 ---
 
@@ -244,11 +266,11 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | Substep | What gets coded |
 |---|---|
 | 8.1 Routines table | trigger (cron / webhook), prompt, `nextRunAt`, owned by the agent's user. |
-| 8.2 Scheduler | wakes due routines → message into the agent's inbox. |
-| 8.3 Webhooks | a secret URL per routine → inbox. |
+| 8.2 Scheduler | wakes due routines → a queued run for the agent. |
+| 8.3 Webhooks | a secret URL per routine → a queued run. |
 | 8.4 Routines UI | editor with a readable schedule ("every weekday at 9:00"). |
 
-**Decisions:** routines are just inbox messages (same runner, tools and Sentinel). After downtime, a missed run runs once, not ten times.
+**Decisions:** routines are just queued runs (same runner, tools and Sentinel). After downtime, a missed run runs once, not ten times.
 
 **What you'll learn:** cron, time zones, catch-up policies, webhook security.
 
@@ -256,20 +278,19 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 
 ---
 
-## Phase 9 — Cloud computers & hosting
+## Phase 9 — Hosting
 
-**Goal:** the control plane runs in the cloud and agents run on cloud sandboxes, so everything works with your laptop closed, for every user.
+**Goal:** the control plane runs in the cloud for many users, so everything works with your laptop closed. (Cloud *computers* are Daytona, from Phase 5.)
 
 | Substep | What gets coded |
 |---|---|
-| 9.1 Daytona provider | create a sandbox from our image; the daemon dials home like everywhere else. |
-| 9.2 E2B provider | same for E2B. |
-| 9.3 Idle stop | auto-stop idle sandboxes to save money. |
-| 9.4 Deploy the server | Dockerfile, HTTPS, secrets from env, backups. |
-| 9.5 Postgres (optional) | swap SQLite for Postgres when many users share one server. |
-| 9.6 Limits | per-user quotas and rate limits. |
+| 9.1 Deploy the server | Dockerfile, HTTPS, secrets from env, backups. |
+| 9.2 Postgres | swap SQLite for Postgres when many users share one server. |
+| 9.3 Workers | runners in separate processes: runs claimed with a lease, dead runners' runs requeued (Aegra / LangGraph workers); Redis for the live push. |
+| 9.4 More providers | E2B, or your own sandbox service, behind the same `ComputerProvider`. |
+| 9.5 Limits | per-user quotas and rate limits. |
 
-**What you'll learn:** deployment, TLS, cloud sandboxes, SQLite vs Postgres, backups, running a service for many users.
+**What you'll learn:** deployment, TLS, SQLite vs Postgres, queues and leases, backups, running a service for many users.
 
 **Done when:** you can close your laptop and agents keep working, for every user on the server.
 
@@ -281,11 +302,9 @@ Polish and reach. Independent pieces, in any order; each becomes its own substep
 
 | Piece | What it is | What you'll learn |
 |---|---|---|
-| **Mobile app** | Expo app sharing logic with `packages/client`; push notifications for approvals. | React Native, push notifications. |
+| **Mobile app** | Expo app sharing logic with `packages/client`; push notifications for approval cards. | React Native, push notifications. |
 | **Live computer view** | Watch an agent's screen / terminal live. | Streaming, xterm, PTYs. |
-| **Browser for agents** | Agents browse the web on their computer. | Playwright, automation safety. |
 | **Connectors (MCP)** | Gmail, GitHub, Calendar… with credentials in the user's vault. | Model Context Protocol, third-party OAuth. |
-| **Vault for logins** | Agents use website logins without seeing passwords. | Secret injection. |
 | **Passkeys** | Sign in without passwords. | WebAuthn. |
 | **Traces** | Every model call, token count and cost (Langfuse). | LLM observability. |
 | **Desktop release** | Signed, auto-updating builds for Mac / Windows / Linux. | Code signing, auto-update. |
