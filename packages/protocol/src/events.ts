@@ -22,10 +22,16 @@ export type SavedEventData =
   /** completed, failed or cancelled: see run.status and run.stopReason. */
   | { type: "run.finished"; run: RunInfo }
 
+/**
+ * `blockIndex` says which content block of the reply a delta belongs to, so
+ * the app can build `content[blockIndex]` while it streams and end up with
+ * exactly the blocks of the saved message (pi's `contentIndex`, Anthropic's
+ * `index`). One reply can be thinking → text → thinking → text.
+ */
 export type LiveEventData =
   | { type: "message.started"; messageId: string }
-  | { type: "text.delta"; messageId: string; delta: string }
-  | { type: "thinking.delta"; messageId: string; delta: string }
+  | { type: "text.delta"; messageId: string; blockIndex: number; delta: string }
+  | { type: "thinking.delta"; messageId: string; blockIndex: number; delta: string }
 
 /** Which chat and run an event belongs to. Every event has these. */
 interface EventPlace {
