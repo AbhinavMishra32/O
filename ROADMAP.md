@@ -140,7 +140,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 - **Save first, then push.** Finished messages are the record; word-by-word deltas are live only (Anthropic Managed Agents). If the server dies mid-reply, the database still holds everything that was finished.
 - **SSE to clients, one stream per device.** Server → client is one direction; SSE is plain HTTP, reconnects by itself, and resumes from the last event id (LangGraph `Last-Event-ID`, Letta `seq_id`). Commands go the other way as normal `POST`s.
 - **The run keeps going if the app disconnects.** Only Stop cancels it (OpenAI `/cancel`, Vercel AI SDK's warning that aborting the request doesn't stop the work).
-- **Our own event and message types,** in `packages/protocol`, shaped like pi's / Anthropic's content blocks. pi stays behind `PiRuntime`.
+- **AG-UI for messages and live events** (`@ag-ui/core`), the open standard for agent → UI streams: `TEXT_MESSAGE_*`, `REASONING_MESSAGE_*`, later `TOOL_CALL_*` and `RUN_FINISHED` with an interrupt for approvals. Each block of a reply is its own message with its own id. Shared through `packages/protocol`; pi stays behind `PiRuntime`, which speaks AG-UI.
 - **Kept simple on purpose, added when needed:** runner leases and separate worker processes (Aegra, Phase 9), Redis for the live push (Phase 9), agent versions (when runs need to record which definition ran), context compaction (Phase 4).
 
 **What you'll learn:** streaming (SSE vs WebSocket vs polling), async iterators, event logs, idempotency keys, queues, cancellation, how an LLM agent loop works, context windows.

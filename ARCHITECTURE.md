@@ -191,9 +191,9 @@ src/index.ts        export const brand = { name, slug, cliName, dataDirName, doc
 ### `packages/protocol` — shared types (TypeBox)
 ```
 src/ids.ts          branded IDs: UserId, AgentId, ChatId, ComputerId, EventId
-src/events.ts       events sent to clients (AG-UI shaped):
-                    run.started/finished, text.delta, thinking.delta,
-                    tool.started/output/finished, approval.requested, message.from_agent
+src/messages.ts     AG-UI messages (@ag-ui/core): user, reasoning, assistant, later tool
+src/events.ts       events sent to clients: AG-UI streaming events (TEXT_MESSAGE_*,
+                    REASONING_MESSAGE_*, later TOOL_CALL_*), plus saved run and message events
 src/commands.ts     client → server: sendMessage{chatId,text,nonce}, stop, steer, approve/deny
 src/computer.ts     server ↔ computer RPC: hello{os,shell,workspace}, exec, execOutput,
                     readFile, writeFile, listDir, ping; request/response envelope

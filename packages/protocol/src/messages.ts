@@ -1,42 +1,22 @@
 /**
- * Messages: what's said in a chat.
+ * Messages: what's said in a chat. These are AG-UI's message types (@ag-ui/core).
  *
- * A message is a list of content blocks, the same shape pi and Anthropic use.
- * One reply can hold thinking and text, in the order they happened. Tool calls
- * and tool results join in Phase 4.
+ * In AG-UI, one reply from the agent is not one message with blocks inside:
+ * each block is its own message, in order, with its own id.
+ *
+ *   you:    { role: "user",      content: "hi" }
+ *   agent:  { role: "reasoning", content: "They said hi." }    ← its thinking
+ *           { role: "assistant", content: "Hello!" }           ← its text
+ *
+ * Tool calls (Phase 4) attach to an assistant message as `toolCalls`, and
+ * their results are `role: "tool"` messages.
  *
  * Used by: events.ts (message.completed), core (EventLog, Runner, PiRuntime),
  * and the client's chat thread.
  */
+import type { AssistantMessage, ReasoningMessage, UserMessage } from "@ag-ui/core"
 
-export interface TextBlock {
-  type: "text"
-  text: string
-}
+export type { AssistantMessage, ReasoningMessage, UserMessage }
 
-export interface ThinkingBlock {
-  type: "thinking"
-  thinking: string
-}
-
-/** What you type. */
-export interface UserMessage {
-  id: string
-  role: "user"
-  content: TextBlock[]
-  /** Milliseconds since 1970. */
-  createdAt: number
-}
-
-/** What the agent replies. Saved once it's finished, or cut short by Stop. */
-export interface AssistantMessage {
-  id: string
-  role: "assistant"
-  content: (TextBlock | ThinkingBlock)[]
-  /** The model that wrote it, e.g. "anthropic" / "claude-sonnet-4-6". */
-  provider: string
-  model: string
-  createdAt: number
-}
-
-export type Message = UserMessage | AssistantMessage
+/** The kinds of AG-UI message a chat holds today. */
+export type Message = UserMessage | AssistantMessage | ReasoningMessage

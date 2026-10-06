@@ -1,34 +1,43 @@
 /**
- * The agent loop, done by pi (@earendil-works/pi-agent-core).
+ * The agent loop, done by pi (@earendil-works/pi-agent-core), streamed as AG-UI.
  *
  * The only file in O that knows pi's agent. For one turn it:
  *
  *   1. finds the model, through the user's own connected providers
- *   2. turns our messages into pi's (system prompt first, then the chat)
+ *   2. turns our chat into pi messages (system prompt first)
  *   3. runs pi's agent loop with them
- *   4. translates pi's events into ours as they arrive:
+ *   4. translates pi's events into AG-UI's as they arrive
  *
- *        pi message_start  (assistant)      → message.started
- *        pi message_update (text_delta)     → text.delta      (blockIndex = pi's contentIndex)
- *        pi message_update (thinking_delta) → thinking.delta  (blockIndex = pi's contentIndex)
- *        pi message_end    (assistant)      → message.completed
- *        loop ends                          → finished
+ * pi numbers the blocks of a reply (`contentIndex`: thinking, text, thinking…).
+ * AG-UI gives each block its own message with its own id instead. So when pi
+ * starts a block, we give it a new id and remember it by its index:
+ *
+ *   pi text_start      (index 1) → TEXT_MESSAGE_START      { messageId: a1, role: "assistant" }
+ *   pi text_delta      (index 1) → TEXT_MESSAGE_CONTENT    { messageId: a1, delta }
+ *   pi text_end        (index 1) → TEXT_MESSAGE_END        { messageId: a1 } + message.completed
+ *   pi thinking_start  (index 0) → REASONING_MESSAGE_START { messageId: r1, role: "reasoning" }
+ *   pi thinking_delta  (index 0) → REASONING_MESSAGE_CONTENT …
+ *   pi thinking_end    (index 0) → REASONING_MESSAGE_END   + message.completed
+ *   loop ends                    → finished
  *
  * We use pi's low-level `agentLoopContinue`, not its `Agent` class: the chat
  * history lives in our database, so each turn we hand pi the whole
  * conversation and pi keeps nothing between turns.
  *
- * Uses:    runtime/agent-runtime.ts, models/service.ts (forUser), pi-agent-core, pi-ai
+ * Uses:    runtime/agent-runtime.ts, models/service.ts (forUser), pi-agent-core, pi-ai, @ag-ui/core
  * Used by: index.ts (created once), chat/runner.ts (through AgentRuntime)
  * Built:   3.1
  */
-import type { AssistantMessage, Message, StopReason, TextBlock, ThinkingBlock } from "@app/protocol"
+import { EventType } from "@ag-ui/core"
+import type { StopReason, UserMessage } from "@app/protocol"
 import { type AgentLoopConfig, agentLoopContinue } from "@earendil-works/pi-agent-core"
 import type {
   Api,
+  AssistantMessageEvent,
   Model,
   AssistantMessage as PiAssistantMessage,
   Message as PiMessage,
+  TextContent,
   Usage,
 } from "@earendil-works/pi-ai"
 import { v7 as uuidv7 } from "uuid"
@@ -37,6 +46,12 @@ import type { AgentRuntime, RunInput, RuntimeEvent } from "./agent-runtime.ts"
 
 /** All PiRuntime needs from ModelsService. Tests hand in pi's fake models instead. */
 export type ModelsForUser = Pick<ModelsService, "forUser">
+
+/** A block of the reply that pi has started and not yet ended. */
+interface OpenBlock {
+  messageId: string
+  kind: "text" | "thinking"
+}
 
 export class PiRuntime implements AgentRuntime {
   private models: ModelsForUser
@@ -63,48 +78,34 @@ export class PiRuntime implements AgentRuntime {
     const streamFn = models.streamSimple.bind(models)
     const piEvents = agentLoopContinue(context, config, signal, streamFn)
 
-    // 4. Translate. pi has no id for a reply, so we give it one when it starts.
-    let messageId = ""
+    // 4. Translate, keeping track of the blocks pi has open, by contentIndex.
+    const openBlocks = new Map<number, OpenBlock>()
     let stopReason: StopReason = "end_turn"
 
     for await (const event of piEvents) {
-      switch (event.type) {
-        case "message_start": {
-          if (event.message.role === "assistant") {
-            messageId = uuidv7()
-            yield { type: "message.started", messageId }
-          }
-          break
+      if (event.type === "message_update") {
+        const translated = translateUpdate(event.assistantMessageEvent, openBlocks)
+        for (const ourEvent of translated) {
+          yield ourEvent
         }
+        continue
+      }
 
-        case "message_update": {
-          const update = event.assistantMessageEvent
-          if (update.type === "text_delta") {
-            yield { type: "text.delta", messageId, blockIndex: update.contentIndex, delta: update.delta }
-          }
-          if (update.type === "thinking_delta") {
-            yield { type: "thinking.delta", messageId, blockIndex: update.contentIndex, delta: update.delta }
-          }
-          break
+      if (event.type === "message_end" && event.message.role === "assistant") {
+        const reply = event.message
+        if (reply.stopReason === "error") {
+          throw new Error(reply.errorMessage ?? "The model returned an error")
         }
+        stopReason = toStopReason(reply)
 
-        case "message_end": {
-          if (event.message.role !== "assistant") {
-            break
+        // Stop can cut a block off before pi ends it. Close those with what was written.
+        for (const [index, block] of openBlocks) {
+          const written = writtenSoFar(reply, index)
+          for (const ourEvent of closeBlock(block, written)) {
+            yield ourEvent
           }
-          const reply = event.message
-          if (reply.stopReason === "error") {
-            throw new Error(reply.errorMessage ?? "The model returned an error")
-          }
-          stopReason = toStopReason(reply)
-
-          const message = toOurMessage(messageId, reply)
-          // Stop before the first word leaves nothing worth saving.
-          if (message.content.length > 0) {
-            yield { type: "message.completed", message }
-          }
-          break
         }
+        openBlocks.clear()
       }
     }
 
@@ -112,7 +113,94 @@ export class PiRuntime implements AgentRuntime {
   }
 }
 
-/** The system prompt first (if there is one), then the chat. */
+/** One pi stream event → the AG-UI events it means (often one, sometimes none). */
+function translateUpdate(update: AssistantMessageEvent, openBlocks: Map<number, OpenBlock>): RuntimeEvent[] {
+  switch (update.type) {
+    case "text_start": {
+      const block: OpenBlock = { messageId: uuidv7(), kind: "text" }
+      openBlocks.set(update.contentIndex, block)
+      return [{ type: EventType.TEXT_MESSAGE_START, messageId: block.messageId, role: "assistant" }]
+    }
+
+    case "thinking_start": {
+      const block: OpenBlock = { messageId: uuidv7(), kind: "thinking" }
+      openBlocks.set(update.contentIndex, block)
+      return [{ type: EventType.REASONING_MESSAGE_START, messageId: block.messageId, role: "reasoning" }]
+    }
+
+    case "text_delta": {
+      const block = openBlocks.get(update.contentIndex)
+      // AG-UI deltas are never empty.
+      if (!block || update.delta === "") {
+        return []
+      }
+      return [{ type: EventType.TEXT_MESSAGE_CONTENT, messageId: block.messageId, delta: update.delta }]
+    }
+
+    case "thinking_delta": {
+      const block = openBlocks.get(update.contentIndex)
+      if (!block || update.delta === "") {
+        return []
+      }
+      return [{ type: EventType.REASONING_MESSAGE_CONTENT, messageId: block.messageId, delta: update.delta }]
+    }
+
+    case "text_end":
+    case "thinking_end": {
+      const block = openBlocks.get(update.contentIndex)
+      if (!block) {
+        return []
+      }
+      openBlocks.delete(update.contentIndex)
+      return closeBlock(block, update.content)
+    }
+
+    // Tool calls arrive in Phase 4.
+    default:
+      return []
+  }
+}
+
+/** The END event for a block, plus the finished message (unless nothing was written). */
+function closeBlock(block: OpenBlock, content: string): RuntimeEvent[] {
+  const events: RuntimeEvent[] = []
+
+  if (block.kind === "text") {
+    events.push({ type: EventType.TEXT_MESSAGE_END, messageId: block.messageId })
+    if (content !== "") {
+      events.push({ type: "message.completed", message: { id: block.messageId, role: "assistant", content } })
+    }
+    return events
+  }
+
+  events.push({ type: EventType.REASONING_MESSAGE_END, messageId: block.messageId })
+  if (content !== "") {
+    events.push({ type: "message.completed", message: { id: block.messageId, role: "reasoning", content } })
+  }
+  return events
+}
+
+/** The text of block `index` in pi's (possibly cut-off) reply. */
+function writtenSoFar(reply: PiAssistantMessage, index: number): string {
+  const block = reply.content[index]
+  if (block?.type === "text") {
+    return block.text
+  }
+  if (block?.type === "thinking") {
+    return block.thinking
+  }
+  return ""
+}
+
+/**
+ * Our chat as pi messages: the system prompt first (if there is one), then
+ * the conversation.
+ *
+ * AG-UI splits one reply into several messages (thinking, text, text…); pi
+ * wants one assistant message per reply. So the text messages of a reply are
+ * joined back into one, and its thinking is left out: it was for that turn,
+ * and providers don't need it again.
+ */
 function toPiMessages(input: RunInput, model: Model<Api>): PiMessage[] {
   const messages: PiMessage[] = []
 
@@ -122,59 +210,49 @@ function toPiMessages(input: RunInput, model: Model<Api>): PiMessage[] {
 
   for (const message of input.history) {
     if (message.role === "user") {
-      messages.push({ role: "user", content: message.content, timestamp: message.createdAt })
+      messages.push({ role: "user", content: textOf(message), timestamp: Date.now() })
       continue
     }
 
-    // Earlier replies go back as their text only. Their thinking was for that
-    // turn; providers don't need it again (and can't check it without the
-    // signatures we don't keep).
-    const textBlocks: TextBlock[] = []
-    for (const block of message.content) {
-      if (block.type === "text") {
-        textBlocks.push(block)
-      }
+    if (message.role === "reasoning") {
+      continue
     }
+
+    const text: TextContent = { type: "text", text: message.content ?? "" }
+    const previous = messages.at(-1)
+    if (previous?.role === "assistant") {
+      previous.content.push(text)
+      continue
+    }
+
     messages.push({
       role: "assistant",
-      content: textBlocks,
+      content: [text],
       api: model.api,
-      provider: message.provider,
-      model: message.model,
+      provider: model.provider,
+      model: model.id,
       usage: NO_USAGE,
       stopReason: "stop",
-      timestamp: message.createdAt,
+      timestamp: Date.now(),
     })
   }
 
   return messages
 }
 
-/**
- * pi's finished reply as ours: text and thinking blocks, in pi's order, so a
- * delta's blockIndex points at the same block here. (pi's only other block
- * type is a tool call, which can't happen before tools arrive in Phase 4;
- * then it gets its own block type and the indexes still line up.)
- */
-function toOurMessage(id: string, reply: PiAssistantMessage): AssistantMessage {
-  const content: (TextBlock | ThinkingBlock)[] = []
-  for (const block of reply.content) {
-    if (block.type === "text") {
-      content.push({ type: "text", text: block.text })
-    }
-    if (block.type === "thinking") {
-      content.push({ type: "thinking", thinking: block.thinking })
-    }
+/** A user message's text. AG-UI allows a list of parts (text, images…); we send text. */
+function textOf(message: UserMessage): string {
+  if (typeof message.content === "string") {
+    return message.content
   }
 
-  return {
-    id,
-    role: "assistant",
-    content,
-    provider: reply.provider,
-    model: reply.model,
-    createdAt: reply.timestamp,
+  let text = ""
+  for (const part of message.content) {
+    if (part.type === "text") {
+      text += part.text
+    }
   }
+  return text
 }
 
 function toStopReason(reply: PiAssistantMessage): StopReason {

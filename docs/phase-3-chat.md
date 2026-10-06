@@ -8,7 +8,7 @@ After this phase you can talk to any of your agents. The reply streams in word b
 |---|---|---|
 | 3.0 | [Skeleton](#30--skeleton) | every type and interface in its file, and how they connect |
 | 3.1 | [Runtime](#31--runtime) | `PiRuntime`: one turn through pi, our events out |
-| 3.2 | Chats | `chat` table, `ChatService`, routes |
+| 3.2 | [Chats](#32--chats) | `chat` table, `ChatService`, routes |
 | 3.3 | Runs & events | `run` + `event` tables, queueing, the saved log |
 | 3.4 | Live stream | live deltas, `GET /api/stream` (SSE), reconnects |
 | 3.5 | Runner | runs the queue: context → pi → events → status, Stop. **First real reply.** |
@@ -128,15 +128,16 @@ classDiagram
       finishedAt
     }
     class Message {
-      <<union>>
+      <<AG-UI union>>
       UserMessage
+      ReasoningMessage
       AssistantMessage
     }
     class AssistantMessage {
+      <<AG-UI>>
       id
-      content: TextBlock or ThinkingBlock
-      provider
-      model
+      role: assistant
+      content: string
     }
     class SavedEvent {
       id: number, only goes up
@@ -146,11 +147,11 @@ classDiagram
       run.queued / started / finished
     }
     class LiveEvent {
+      <<AG-UI events>>
       chatId
       runId
-      message.started
-      text.delta
-      thinking.delta
+      TEXT_MESSAGE_START / CONTENT / END
+      REASONING_MESSAGE_START / CONTENT / END
     }
     class StreamEvent {
       <<union>>
@@ -227,11 +228,11 @@ sequenceDiagram
   Pi->>Model: stream request
   loop while the model writes
     Model-->>Pi: tokens
-    Pi-->>Runner: text.delta / thinking.delta
+    Pi-->>Runner: TEXT_MESSAGE_CONTENT / REASONING_MESSAGE_CONTENT
     Runner->>Log: live(delta)
     Log-->>App: SSE (live, no id)
   end
-  Pi-->>Runner: message.completed, finished
+  Pi-->>Runner: TEXT_MESSAGE_END + message.completed, finished
   Runner->>Log: save(message.completed: the reply)
   Runner->>Runs: finish(completed)
   Runs->>Log: save(run.finished)
@@ -250,17 +251,18 @@ Puts every type and interface of Phase 3 into the file it will live in, with bod
 
 | File | What | Built in |
 |---|---|---|
-| [`packages/protocol/src/messages.ts`](../packages/protocol/src/messages.ts) | `Message`: your messages and the agent's replies, as content blocks | 3.0 ✅ |
+| [`packages/protocol/src/messages.ts`](../packages/protocol/src/messages.ts) | `Message`: AG-UI's user, reasoning and assistant messages | 3.0 ✅ |
 | [`packages/protocol/src/chats.ts`](../packages/protocol/src/chats.ts) | `ChatInfo`, `RunInfo`, `RunStatus`, `StopReason`, `SendMessageRequest` | 3.0 ✅ |
-| [`packages/protocol/src/events.ts`](../packages/protocol/src/events.ts) | `SavedEvent`, `LiveEvent`, `StreamEvent` | 3.0 ✅ |
+| [`packages/protocol/src/events.ts`](../packages/protocol/src/events.ts) | `SavedEvent`, `LiveEvent` (AG-UI's streaming events), `StreamEvent` | 3.0 ✅ |
 | [`core/src/runtime/agent-runtime.ts`](../packages/core/src/runtime/agent-runtime.ts) | `AgentRuntime`, `RunInput`, `RuntimeEvent`: swap point #1 | 3.0 ✅ |
 | [`core/src/runtime/pi-runtime.ts`](../packages/core/src/runtime/pi-runtime.ts) | `PiRuntime`: the only file that knows pi's agent | 3.1 ✅ |
-| [`core/src/chat/chat-service.ts`](../packages/core/src/chat/chat-service.ts) | `ChatService`: create, list, rename, delete, messages | 3.2 |
+| [`core/src/chat/chat-service.ts`](../packages/core/src/chat/chat-service.ts) | `ChatService`: create, list, rename, delete, messages | 3.2 ✅ |
 | [`core/src/chat/run-service.ts`](../packages/core/src/chat/run-service.ts) | `RunService`: the run table is the queue | 3.3 |
 | [`core/src/chat/event-log.ts`](../packages/core/src/chat/event-log.ts) | `EventLog`: save then push; live deltas; reconnects | 3.3 / 3.4 |
 | [`core/src/chat/context.ts`](../packages/core/src/chat/context.ts) | `buildRunInput()`: what the model sees | 3.5 |
 | [`core/src/chat/runner.ts`](../packages/core/src/chat/runner.ts) | `Runner`: send, cancel, run the queue | 3.5 |
-| [`apps/server/src/routes/chats.ts`](../apps/server/src/routes/chats.ts) | chat and message routes | 3.2 / 3.5 |
+| [`packages/db/src/schema/chats.ts`](../packages/db/src/schema/chats.ts) | the `chat` table (`run` and `event` join it in 3.3) | 3.2 ✅ |
+| [`apps/server/src/routes/chats.ts`](../apps/server/src/routes/chats.ts) | chat and message routes | 3.2 ✅ / 3.5 |
 | [`apps/server/src/routes/runs.ts`](../apps/server/src/routes/runs.ts) | `POST /api/runs/:id/cancel` | 3.5 |
 | [`apps/server/src/routes/stream.ts`](../apps/server/src/routes/stream.ts) | `GET /api/stream` (SSE) | 3.4 |
 
@@ -282,7 +284,7 @@ Every file's header comment says what it **uses**, what **uses it**, and in whic
 ## 3.1 — Runtime
 
 ### What it does
-Runs one turn of an agent through pi: our messages in, our events out. Give it the agent's instructions and the chat so far, and it streams the reply back word by word (`text.delta`), thinking separately (`thinking.delta`), then the finished message and why it stopped. Aborting the signal stops it mid-reply and keeps what was written.
+Runs one turn of an agent through pi: our chat in, **AG-UI** events out. Give it the agent's instructions and the chat so far, and it streams the reply back word by word, its thinking and its text each as their own AG-UI message, then each finished message and why it stopped. Aborting the signal stops it mid-reply and keeps what was written.
 
 ### How it works
 [`PiRuntime.run(input, signal)`](../packages/core/src/runtime/pi-runtime.ts), step by step:
@@ -296,20 +298,27 @@ runtime.run({ userId, provider, model, systemPrompt, history }, signal)
 
 2. toPiMessages(input)
       [ { role: "system", content: systemPrompt },          ← skipped if empty
-        { role: "user", content: [...] },
-        { role: "assistant", content: [text only] },          ← old replies: text, no thinking
-        { role: "user", content: [...] } ]                    ← the message being answered
+        { role: "user", content: "..." },
+        { role: "assistant", content: [text, text] },         ← one old reply's text messages, joined
+        { role: "user", content: "..." } ]                    ← the message being answered
+      old thinking (role "reasoning") is left out
 
 3. agentLoopContinue({ messages }, { model, convertToLlm }, signal, models.streamSimple)
       pi's agent loop, continuing from the conversation we hand it
 
-4. for await (const event of piEvents)  — translate as they arrive:
-      message_start  (assistant)         → { type: "message.started", messageId: <new UUIDv7> }
-      message_update (text_delta)        → { type: "text.delta", messageId, blockIndex, delta }
-      message_update (thinking_delta)    → { type: "thinking.delta", messageId, blockIndex, delta }
-      message_end    (assistant)         → { type: "message.completed", message }
-                     stopReason "error"  → throws the provider's message ("Overloaded")
-   then                                  → { type: "finished", stopReason }
+4. for await (const event of piEvents)  — translate as they arrive.
+   pi numbers a reply's blocks (contentIndex); AG-UI gives each block its own message.
+   So each block gets a new id when it starts, remembered by its index:
+      thinking_start (index 0) → REASONING_MESSAGE_START   { messageId: r1, role: "reasoning" }
+      thinking_delta (index 0) → REASONING_MESSAGE_CONTENT { messageId: r1, delta }
+      thinking_end   (index 0) → REASONING_MESSAGE_END     { messageId: r1 }
+                                 + message.completed       { id: r1, role: "reasoning", content }
+      text_start     (index 1) → TEXT_MESSAGE_START        { messageId: a1, role: "assistant" }
+      text_delta     (index 1) → TEXT_MESSAGE_CONTENT      { messageId: a1, delta }
+      text_end       (index 1) → TEXT_MESSAGE_END          { messageId: a1 }
+                                 + message.completed       { id: a1, role: "assistant", content }
+      message_end, stopReason "error" → throws the provider's message ("Overloaded")
+   then                               → { type: "finished", stopReason }
 ```
 
 pi's stop reasons become ours: `stop` → `end_turn`, `length` → `max_tokens`, `aborted` → `cancelled`.
@@ -318,35 +327,98 @@ pi's stop reasons become ours: `stop` → `end_turn`, `length` → `max_tokens`,
 
 **An async generator.** `async *run()` is a function that `yield`s values over time instead of returning once. The caller reads it with `for await (const event of runtime.run(...))`, and each `yield` hands over the next event the moment pi produces it. pi's loop is itself an async iterable, so the whole thing is one loop translating another, with no buffering in between.
 
-**Every delta says which block it belongs to.** One reply can be several blocks: thinking → text → thinking → text. `blockIndex` (pi's `contentIndex`, Anthropic's `index`) tells the app which one each delta goes into, so it builds `content[blockIndex]` while streaming and ends up with exactly the blocks of the saved message. Without it, two text blocks would be glued together live and split apart once saved. With tools (Phase 4) a reply interleaves even more, so this matters more later.
+**AG-UI, the open standard for agent → UI streams.** The events are AG-UI's (`@ag-ui/core`), not our own. In AG-UI one reply isn't one message with blocks inside: each block (a piece of thinking, a piece of text) is its own message with its own id, in order. Every delta names its message, so the app appends it to the right one even if deltas of different blocks arrive mixed together; that's exactly what AG-UI's own client does (`messages.find(m => m.id === messageId)`, in `@ag-ui/client`'s `apply/default.ts`). A reply that goes thinking → text → thinking → text shows live exactly as it's saved: four messages, same ids, same content. Tool calls (Phase 4) attach to an assistant message with `TOOL_CALL_*` events.
+
+**Every message it starts, it ends.** If Stop cuts a block off before pi ends it, the runtime closes it itself at the end of the reply: its END event, then `message.completed` with what was written.
 
 **pi keeps nothing between turns.** pi has a stateful `Agent` class, but our chat history lives in the database (3.3). So we use pi's low-level `agentLoopContinue` and hand it the whole conversation each turn; pi's README shows this for "direct control". When tools arrive (Phase 4), the same loop runs them.
 
 **The system prompt is a message.** In pi 1.0 the instructions are the first message of the transcript (`role: "system"`), not a separate field.
 
-**Old thinking isn't sent back.** A reply's thinking was for that turn. Providers don't need it again, and they'd want the signatures we don't keep. So earlier replies go back as text only.
+**Back to the model, one reply is one message again.** AG-UI splits a reply into several messages; models want one assistant message per reply. So `toPiMessages` joins a reply's text messages back into one, and leaves its thinking out: it was for that turn, and providers don't need it again (they'd want signatures we don't keep).
 
 **Cancellation is a signal.** The `AbortSignal` goes straight into pi and on to the HTTP request to the model. When it's aborted, pi ends the reply with `aborted`; we still hand over what was written (`message.completed`), then `finished: cancelled`. A reply stopped before its first word isn't saved.
 
 **Errors become exceptions.** pi reports a provider error as a message with `stopReason: "error"`. We turn it into a thrown `Error` with the provider's text, so the runner (3.5) has one simple rule: if `run()` throws, the run failed.
 
-**pi upgraded to 1.0.4,** and `@earendil-works/pi-agent-core` added. The Phase 1 code (models, sign-ins) needed no changes.
+**pi upgraded to 1.0.4,** and `@earendil-works/pi-agent-core` and `@ag-ui/core` added. The Phase 1 code (models, sign-ins) needed no changes.
 
 ### Tests
 [`packages/core/test/pi-runtime.test.ts`](../packages/core/test/pi-runtime.test.ts) uses pi's own **faux provider**, a fake model that streams scripted replies in small chunks, so there's no network and nothing for us to fake:
-- streams the reply word by word, then hands over the finished message;
-- uses one message id from the first word to the finished message;
-- says which block each delta belongs to, so the live reply matches the saved one;
-- streams thinking separately from the text;
-- sends the instructions and the whole chat to the model;
-- stops when the signal is aborted, keeping what was written so far;
+- streams the reply as an AG-UI text message, then hands over the finished message;
+- gives each block of the reply its own message, so the live reply matches the saved one (built the way AG-UI's client builds it);
+- ends every message it starts;
+- sends the instructions and the whole chat to the model, without old thinking;
+- stops when the signal is aborted, keeping and closing what was written so far;
 - fails clearly when the model isn't available;
 - turns a model error into a failure.
 
 Also checked by hand against a real provider: one turn through a ChatGPT sign-in streamed three deltas and finished with `end_turn`.
 
 ### How it fits
-Nothing calls `PiRuntime` yet. In 3.5 the runner calls `runtime.run()` and sends each event on: deltas to `events.live`, the finished message to `events.save`. Everything outside this file only knows `AgentRuntime`.
+Nothing calls `PiRuntime` yet. In 3.5 the runner calls `runtime.run()` and sends each event on: AG-UI events to `events.live`, each finished message to `events.save`. Everything outside this file only knows `AgentRuntime`.
 
 ### What's next
 **3.2:** chats. The `chat` table, `ChatService` and its routes, so there's somewhere for messages to belong.
+
+---
+
+## 3.2 — Chats
+
+### What it does
+Each agent can now have chats: start one, list them (most recently used first), rename one, delete one. A chat is where messages will belong; sending them comes in 3.3–3.5.
+
+### How it works
+
+**The table**, [`schema/chats.ts`](../packages/db/src/schema/chats.ts):
+
+| Column | What | Why |
+|---|---|---|
+| `id` | a UUIDv7 | made by core, sorts by creation time |
+| `user_id` | the owner | every query filters by it directly, like `agent` |
+| `agent_id` | which agent | deleting the agent deletes its chats (`onDelete: "cascade"`) |
+| `title` | "New chat" at first | renamed by you |
+| `created_at`, `updated_at` | milliseconds | `updated_at` moves with every change, so recent chats list first |
+
+An index on `agent_id`, because "this agent's chats" is the common question. Migration [`0004_chats.sql`](../packages/db/drizzle/0004_chats.sql), generated by drizzle-kit.
+
+**The service**, [`ChatService`](../packages/core/src/chat/chat-service.ts), as `core.chats`. Same shape as `AgentService`:
+
+```
+create(userId, agentId)        agents.checkOwnership → insert "New chat" → return it
+list(userId, agentId)          agents.checkOwnership → this user's chats of this agent, newest first
+get(userId, chatId)            findOwnChat → the chat, or "Chat not found"
+rename(userId, chatId, title)  findOwnChat → trimmed, 1–100 characters → save, bump updatedAt
+remove(userId, chatId)         findOwnChat → delete
+messages(userId, chatId)       findOwnChat → events.messages(chatId)   (the event log arrives in 3.3)
+checkOwnership(userId, chatId) for RunService, before queueing a message (3.3)
+```
+
+**The routes**, [`routes/chats.ts`](../apps/server/src/routes/chats.ts), written in the skeleton and now live:
+
+```
+GET    /api/agents/:agentId/chats    { chats: [...] }
+POST   /api/agents/:agentId/chats    201 + the new chat
+PATCH  /api/chats/:id                { title } → the renamed chat
+DELETE /api/chats/:id                204
+```
+
+### The ideas in there
+
+**Two levels of ownership, one rule.** A chat belongs to an agent, which belongs to a user. Asking about someone else's agent gives "Agent not found"; asking about someone else's chat gives "Chat not found". Either way the answer is 404 and reveals nothing, the same rule as Phase 2.
+
+**Listing someone else's agent's chats is a 404, not an empty list.** An empty list would quietly confirm "that agent exists, it just has no chats".
+
+**`userId` on the chat too.** The chat could find its owner through its agent, but every query would then need a join. One extra column keeps `WHERE id = ? AND user_id = ?` as simple as it is for agents.
+
+**Messages aren't a column.** `messages()` reads the chat's `message.completed` events from the event log (3.3). Until then it throws "not built yet", but ownership is already checked first, so someone else's chat still gets a 404.
+
+### Tests
+- [`packages/core/test/chats.test.ts`](../packages/core/test/chats.test.ts): starts a chat; lists most recently used first; keeps each agent's chats separate; renames with trimming; checks titles; deletes; deletes with the agent; **Bob can't see or touch Alice's chats**.
+- [`apps/server/test/chats.test.ts`](../apps/server/test/chats.test.ts): the same through the API, including **Bob gets 404 on every chat route**.
+
+The migration was also applied to a copy of a real database: it upgrades cleanly.
+
+### What's next
+**3.3:** runs and the event log. The `run` and `event` tables, sending a message as a queued run, and reading a chat's messages back.
+
