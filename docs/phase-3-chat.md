@@ -10,7 +10,7 @@ After this phase you can talk to any of your agents. The reply streams in word b
 | 3.1 | [Runtime](#31--runtime) | `PiRuntime`: one turn through pi, our events out |
 | 3.2 | [Chats](#32--chats) | `chat` table, `ChatService`, routes |
 | 3.3 | [Runs & events](#33--runs--events) | `run` + `event` tables, queueing, the saved log |
-| 3.4 | Live stream | live deltas, `GET /api/stream` (SSE), reconnects |
+| 3.4 | [Live stream](#34--live-stream) | live deltas, `GET /api/stream` (SSE), reconnects |
 | 3.5 | Runner | runs the queue: context → pi → events → status, Stop. **First real reply.** |
 | 3.6 | Chat UI | chat list, thread, live text and thinking, Stop |
 
@@ -258,13 +258,13 @@ Puts every type and interface of Phase 3 into the file it will live in, with bod
 | [`core/src/runtime/pi-runtime.ts`](../packages/core/src/runtime/pi-runtime.ts) | `PiRuntime`: the only file that knows pi's agent | 3.1 ✅ |
 | [`core/src/chat/chat-service.ts`](../packages/core/src/chat/chat-service.ts) | `ChatService`: create, list, rename, delete, messages | 3.2 ✅ |
 | [`core/src/chat/run-service.ts`](../packages/core/src/chat/run-service.ts) | `RunService`: the run table is the queue | 3.3 ✅ |
-| [`core/src/chat/event-log.ts`](../packages/core/src/chat/event-log.ts) | `EventLog`: save then push; live deltas; reconnects | 3.3 ✅ / 3.4 |
+| [`core/src/chat/event-log.ts`](../packages/core/src/chat/event-log.ts) | `EventLog`: save then push; live deltas; reconnects | 3.3 ✅ / 3.4 ✅ |
 | [`core/src/chat/context.ts`](../packages/core/src/chat/context.ts) | `buildRunInput()`: what the model sees | 3.5 |
 | [`core/src/chat/runner.ts`](../packages/core/src/chat/runner.ts) | `Runner`: send, cancel, run the queue | 3.5 |
 | [`packages/db/src/schema/chats.ts`](../packages/db/src/schema/chats.ts) | the `chat`, `run` and `event` tables | 3.2 ✅ / 3.3 ✅ |
 | [`apps/server/src/routes/chats.ts`](../apps/server/src/routes/chats.ts) | chat and message routes | 3.2 ✅ / 3.5 |
 | [`apps/server/src/routes/runs.ts`](../apps/server/src/routes/runs.ts) | `POST /api/runs/:id/cancel` | 3.5 |
-| [`apps/server/src/routes/stream.ts`](../apps/server/src/routes/stream.ts) | `GET /api/stream` (SSE) | 3.4 |
+| [`apps/server/src/routes/stream.ts`](../apps/server/src/routes/stream.ts) | `GET /api/stream` (SSE) | 3.4 ✅ |
 
 Every file's header comment says what it **uses**, what **uses it**, and in which substep it's **built**.
 
@@ -520,4 +520,85 @@ Saving doesn't push to the apps yet: 3.4 adds the live half of `EventLog` (`subs
 
 ### What's next
 **3.4:** the live stream. `EventLog` pushes each event to the user's open streams as it's saved, keeps a running reply's AG-UI deltas for devices that connect mid-reply, and `GET /api/stream` (SSE) resumes with `Last-Event-ID`. The transport choice (A or B) is made there.
+
+---
+
+## 3.4 — Live stream
+
+### What it does
+Each device opens **one stream**, `GET /api/stream`, and everything happening in your chats arrives on it as it happens: saved events (your message, the run starting and finishing, each finished message) and AG-UI streaming events (a reply being written, word by word). A device that drops and reconnects gets exactly what it missed, plus any reply still being written, from its start.
+
+We chose **one stream per device** (option A) over AG-UI's usual "the POST that starts a run streams that run": the same reply has to reach several windows and your phone, survive reconnects, and (Phase 7) approval cards must reach every device. The events on it are still AG-UI's.
+
+### How it works
+
+**`EventLog`, the live half**, [`event-log.ts`](../packages/core/src/chat/event-log.ts):
+
+```
+save(...)                store in the event table, then push to the user's listeners
+store(...) + publish(...)  the same, in two steps: store inside a transaction,
+                           publish once it's committed (RunService.enqueue does this)
+live(userId, chatId, runId, AG-UI event)
+                         push it, and keep it in that run's in-progress list
+endLive(runId)           the run finished: forget its live events
+liveSoFar(userId)        the live events of the user's runs still going
+subscribe(userId, fn)    call fn for each of the user's events; returns "stop listening"
+follow(userId, lastId, signal)
+                         one device's stream (below)
+```
+
+When a message is saved (`message.completed`), the live events that wrote it are dropped from the in-progress list. So "replies still being written" only ever holds the blocks that aren't finished yet.
+
+**`follow`: one device's stream**, an async generator:
+
+```
+1. subscribe                     start collecting new events in a waiting list
+2. after(lastId)                 the saved events it missed (skipped on a first connect)
+3. liveSoFar()                   blocks still being written, from their START
+   (1–3 run in one synchronous step: no event can fall in between)
+4. yield 2, then 3
+5. loop: yield the next waiting event, or sleep until one arrives or the connection closes
+6. finally: stop listening
+```
+
+**The route**, [`routes/stream.ts`](../apps/server/src/routes/stream.ts):
+
+```
+GET /api/stream                       Authorization: Bearer …   (Last-Event-ID: 41 when reconnecting)
+
+streamSSE(…)
+  for await (event of core.events.follow(userId, lastId, closed))
+    writeSSE({ id: "42", data: {"type":"run.queued",…} })        saved: with its id
+    writeSSE({ data: {"type":"TEXT_MESSAGE_CONTENT",…} })        live: no id
+  every 20 s: ": keep-alive"   so proxies don't cut an idle connection
+  connection closed → follow stops → stop listening. Runs keep going.
+```
+
+### The ideas in there
+
+**Server-Sent Events.** A normal HTTP response that never ends: the server keeps writing `data: …` blocks into it. It's one direction (server → app), which is all a stream needs; sending and Stop are ordinary `POST`s. Each block can carry an `id:`. The app remembers the last one and sends it back as `Last-Event-ID` when it reconnects, so it never misses anything.
+
+**Listen first, then catch up.** If the stream read the missed events first and subscribed second, an event saved in between would be lost. `follow` subscribes first, then reads; and because Node runs one piece of code at a time and those steps don't `await`, nothing can happen in between.
+
+**Save first, then push.** An event reaches the apps only after it's in the database. Inside `enqueue`'s transaction, events are only *stored*; they're *published* once the transaction is committed, so no device ever hears about something that was rolled back.
+
+**Mid-reply reconnects don't double the text.** The AG-UI client appends every `CONTENT` delta to its message. If a reconnecting device got a finished block's saved message *and* its deltas, the text would appear twice. So a block's live events are dropped the moment its message is saved: a reconnect gets finished blocks as saved messages, and unfinished ones from their `START`.
+
+**A first connect starts from now.** Without `Last-Event-ID` the stream sends nothing old: each chat's history comes from `GET /api/chats/:id/messages`. For the app (3.6): open the stream first, then load the history, and skip a message you already have (messages have ids). When reconnecting mid-reply, drop any half-built message first; the stream sends it again from its start.
+
+**One broken device doesn't stop the others.** A listener that throws is skipped; the rest still get the event.
+
+**In memory, for now.** Listeners and in-progress replies live in this server process. When runners move to their own processes (Phase 9), the push goes through Redis; `follow` and the route stay the same.
+
+### Tests
+- [`packages/core/test/events.test.ts`](../packages/core/test/events.test.ts): pushes saved and live events to the user's listeners in order; **never to another user**; stops when you stop listening; keeps going when one listener breaks; remembers blocks still being written and forgets each once it's saved; following sends what you missed, then what's being written, then everything new; stops when the connection closes.
+- [`apps/server/test/stream.test.ts`](../apps/server/test/stream.test.ts): needs a signed-in user; streams your events as they happen, each saved one with its SSE id; catches a reconnecting device up from `Last-Event-ID`; **only ever streams your own events**.
+
+Also checked over a real HTTP connection: `200`, `content-type: text/event-stream`, and a clean disconnect.
+
+### How it fits
+Nothing writes live events yet. In 3.5 the runner calls `events.live` with each AG-UI event from `PiRuntime`, `events.save` with each finished message, and `events.endLive` when the run ends. In 3.6 the app reads this stream and feeds it to the chat thread.
+
+### What's next
+**3.5:** the runner. It takes queued runs, builds what the model sees, runs `PiRuntime`, sends its events to the log, sets the run's status, and handles Stop. **First real reply.**
 

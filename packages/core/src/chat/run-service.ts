@@ -76,17 +76,22 @@ export class RunService {
     const runId = uuidv7()
 
     // All or nothing: never a run without its message, or a message without its run.
-    this.db.transaction(() => {
+    // The events are only stored inside the transaction, and pushed to the
+    // apps after it's committed.
+    const messageEvent = this.db.transaction(() => {
       this.db
         .insert(table)
         .values({ id: runId, userId, chatId, agentId: chat.agentId, status: "queued", clientMessageId })
         .run()
-      this.events.save(userId, chatId, runId, { type: "message.completed", message })
-      this.events.save(userId, chatId, runId, { type: "run.queued", run: toRunInfo(this.findRun(runId)) })
+      const stored = this.events.store(userId, chatId, runId, { type: "message.completed", message })
       this.chats.touch(chatId)
+      return stored
     })
+    this.events.publish(userId, messageEvent)
 
-    return this.findRun(runId)
+    const run = this.findRun(runId)
+    this.events.save(userId, chatId, runId, { type: "run.queued", run: toRunInfo(run) })
+    return run
   }
 
   get(userId: string, runId: string): RunRecord {

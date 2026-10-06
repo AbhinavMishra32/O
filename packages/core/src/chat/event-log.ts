@@ -6,20 +6,23 @@
  *   save(...)   1. write the event to the `event` table (it gets the next id)
  *               2. then push it to that user's open streams
  *
- *   live(...)   push a word-by-word delta without saving it. The deltas of a
- *               running reply are kept in memory, so a device that connects
- *               mid-reply can catch up (liveSoFar). They're dropped when the
- *               run ends (endLive): the saved message.completed replaces them.
+ *   live(...)   push an AG-UI streaming event (a reply being written) without
+ *               saving it. While the run is going, its events are kept in
+ *               memory, so a device that connects mid-reply can catch up.
+ *               Once a message is saved (message.completed), its live events
+ *               are dropped: the saved message replaces them.
  *
- * A reconnecting device asks after(lastId) for the saved events it missed,
- * plus liveSoFar() for replies still being written.
+ * A device follows its user's events with follow(lastId): first the saved
+ * events it missed, then the replies still being written, then everything new.
  *
  * Every listener belongs to one user and only ever hears that user's events.
+ * Listeners and live events live in this process's memory; when runners move
+ * to their own processes (Phase 9), the push goes through Redis instead.
  *
  * Uses:    @app/protocol (SavedEvent, LiveEvent, StreamEvent, Message), db `event` table
  * Used by: chat/chat-service.ts (messages), chat/run-service.ts (run events),
- *          chat/runner.ts (reply events), server routes/stream.ts (subscribe, after, liveSoFar)
- * Built:   save, after, messages in 3.3 · live, subscribe, liveSoFar in 3.4
+ *          chat/runner.ts (reply events), server routes/stream.ts (follow)
+ * Built:   save, after, messages in 3.3 · the live half in 3.4
  */
 import type { DB } from "@app/db"
 import { schema } from "@app/db"
@@ -35,23 +38,55 @@ import { and, asc, eq, gt } from "drizzle-orm"
 
 export type StreamListener = (event: StreamEvent) => void
 
+/** The live events of one run that's still going. */
+interface RunInProgress {
+  userId: string
+  events: LiveEvent[]
+}
+
 const table = schema.event
 
 export class EventLog {
   private db: DB
 
+  /** Who's listening, per user: one listener per open stream (device). */
+  private listeners = new Map<string, Set<StreamListener>>()
+
+  /** The live events of each run still going, by run id. */
+  private runsInProgress = new Map<string, RunInProgress>()
+
   constructor(db: DB) {
     this.db = db
   }
 
-  /** Stores the event, then pushes it to the user's streams (pushing: 3.4). */
+  /** Stores the event, then pushes it to the user's streams. */
   save(userId: string, chatId: string, runId: string, data: SavedEventData): SavedEvent {
+    const event = this.store(userId, chatId, runId, data)
+    this.publish(userId, event)
+    return event
+  }
+
+  /**
+   * Only stores the event. For writes inside a database transaction: the
+   * caller pushes the events with publish() once the transaction is
+   * committed, so nobody hears about something that was then rolled back.
+   */
+  store(userId: string, chatId: string, runId: string, data: SavedEventData): SavedEvent {
     const row = this.db
       .insert(table)
       .values({ userId, chatId, runId, type: data.type, data })
       .returning()
       .get()
     return toSavedEvent(row)
+  }
+
+  /** Pushes a saved event to the user's streams. */
+  publish(userId: string, event: SavedEvent): void {
+    // A saved message replaces the live events that wrote it.
+    if (event.type === "message.completed") {
+      this.forgetLiveEventsOf(event.runId, event.message.id)
+    }
+    this.push(userId, event)
   }
 
   /** The user's saved events with an id above `lastId`, oldest first. */
@@ -88,24 +123,143 @@ export class EventLog {
     return messages
   }
 
-  /** Pushes a delta to the user's streams and keeps it until the run ends. */
-  live(_userId: string, _chatId: string, _runId: string, _data: LiveEventData): void {
-    throw new Error("not built yet: 3.4")
+  /** Pushes an AG-UI streaming event to the user's streams, and keeps it while the run goes on. */
+  live(userId: string, chatId: string, runId: string, data: LiveEventData): void {
+    const event: LiveEvent = { ...data, chatId, runId }
+
+    let run = this.runsInProgress.get(runId)
+    if (!run) {
+      run = { userId, events: [] }
+      this.runsInProgress.set(runId, run)
+    }
+    run.events.push(event)
+
+    this.push(userId, event)
   }
 
-  /** Forgets a finished run's deltas. */
-  endLive(_runId: string): void {
-    throw new Error("not built yet: 3.4")
+  /** Forgets a finished run's live events. */
+  endLive(runId: string): void {
+    this.runsInProgress.delete(runId)
   }
 
-  /** The deltas of the user's replies that are still being written. */
-  liveSoFar(_userId: string): LiveEvent[] {
-    throw new Error("not built yet: 3.4")
+  /** The live events of the user's replies still being written, oldest first. */
+  liveSoFar(userId: string): LiveEvent[] {
+    const events: LiveEvent[] = []
+    for (const run of this.runsInProgress.values()) {
+      if (run.userId === userId) {
+        events.push(...run.events)
+      }
+    }
+    return events
   }
 
   /** Calls `listener` for each of the user's events from now on. Returns "stop listening". */
-  subscribe(_userId: string, _listener: StreamListener): () => void {
-    throw new Error("not built yet: 3.4")
+  subscribe(userId: string, listener: StreamListener): () => void {
+    let userListeners = this.listeners.get(userId)
+    if (!userListeners) {
+      userListeners = new Set()
+      this.listeners.set(userId, userListeners)
+    }
+    userListeners.add(listener)
+
+    return () => {
+      userListeners.delete(listener)
+      if (userListeners.size === 0) {
+        this.listeners.delete(userId)
+      }
+    }
+  }
+
+  /**
+   * One device following the user's events, until `signal` is aborted (the
+   * connection closed):
+   *
+   *   1. the saved events after `lastId` (what it missed). `null` on a first
+   *      connect: the app loads each chat's history itself, so nothing old
+   *   2. the live events of replies still being written (from their START)
+   *   3. every new event, as it happens
+   *
+   * It starts listening *before* reading 1 and 2. All three happen in the
+   * same synchronous step, so no event can fall in between.
+   */
+  async *follow(userId: string, lastId: number | null, signal: AbortSignal): AsyncIterable<StreamEvent> {
+    const waiting: StreamEvent[] = []
+    let wakeUp: (() => void) | null = null
+
+    const stopListening = this.subscribe(userId, (event) => {
+      waiting.push(event)
+      if (wakeUp) {
+        wakeUp()
+      }
+    })
+    const onClose = () => {
+      if (wakeUp) {
+        wakeUp()
+      }
+    }
+    signal.addEventListener("abort", onClose)
+
+    let missed: SavedEvent[] = []
+    if (lastId !== null) {
+      missed = this.after(userId, lastId)
+    }
+    const inProgress = this.liveSoFar(userId)
+
+    try {
+      for (const event of missed) {
+        yield event
+      }
+      for (const event of inProgress) {
+        yield event
+      }
+
+      while (!signal.aborted) {
+        const next = waiting.shift()
+        if (next) {
+          yield next
+          continue
+        }
+        // Nothing to send: sleep until an event arrives or the connection closes.
+        await new Promise<void>((resolve) => {
+          wakeUp = resolve
+        })
+        wakeUp = null
+      }
+    } finally {
+      stopListening()
+      signal.removeEventListener("abort", onClose)
+    }
+  }
+
+  /** Sends an event to each of the user's listeners. One broken listener doesn't stop the rest. */
+  private push(userId: string, event: StreamEvent): void {
+    const userListeners = this.listeners.get(userId)
+    if (!userListeners) {
+      return
+    }
+    for (const listener of userListeners) {
+      try {
+        listener(event)
+      } catch {
+        // That device's stream is broken; it unsubscribes when it closes.
+      }
+    }
+  }
+
+  /** Drops the live events of one message of a run, once the message is saved. */
+  private forgetLiveEventsOf(runId: string, messageId: string): void {
+    const run = this.runsInProgress.get(runId)
+    if (!run) {
+      return
+    }
+
+    const kept: LiveEvent[] = []
+    for (const event of run.events) {
+      if (event.messageId !== messageId) {
+        kept.push(event)
+      }
+    }
+    run.events = kept
   }
 }
 

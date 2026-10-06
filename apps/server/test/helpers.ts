@@ -14,8 +14,16 @@ process.env.BETTER_AUTH_SECRET = "test-auth-secret-that-is-long-enough-123"
 
 export const { app } = await import("../src/app.ts")
 
+/** The same core the app uses, for driving things the API can't reach yet. */
+export const { core } = await import("../src/core.ts")
+
 /** Calls the API as one signed-in user. */
-export type ApiCaller = (method: string, path: string, body?: unknown) => Promise<Response>
+export type ApiCaller = (
+  method: string,
+  path: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+) => Promise<Response>
 
 /** Creates an account, and returns a function that calls the API as that user. */
 export async function signUp(email: string, name = email): Promise<ApiCaller> {
@@ -29,8 +37,8 @@ export async function signUp(email: string, name = email): Promise<ApiCaller> {
   const token = response.headers.get("set-auth-token")
   expect(token).toBeTruthy()
 
-  return async (method, path, body) => {
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+  return async (method, path, body, extraHeaders) => {
+    const headers: Record<string, string> = { ...extraHeaders, Authorization: `Bearer ${token}` }
     let jsonBody: string | undefined
     if (body !== undefined) {
       headers["Content-Type"] = "application/json"
