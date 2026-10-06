@@ -5,6 +5,7 @@
  *   core.agents     each user's agents: name, description, instructions, model
  *   core.memory     each agent's memory documents
  *   core.chats      conversations with an agent
+ *   core.runs       one turn each: the queue, and every run's status
  *   core.events     the record of every chat, and the live push to the apps
  *   core.runner     answers messages: queues runs, runs the agent loop, Stop
  *   core.models     providers, API keys, which models a user can use
@@ -39,6 +40,7 @@ export interface Core {
   agents: AgentService
   memory: MemoryService
   chats: ChatService
+  runs: RunService
   events: EventLog
   runner: Runner
   models: ModelsService
@@ -64,7 +66,7 @@ export function createCore(options: CoreOptions): Core {
   const runtime = new PiRuntime(models)
   const runner = new Runner(runs, events, agents, memory, runtime)
 
-  return { dataDir, db, agents, memory, chats, events, runner, models, logins, settings }
+  return { dataDir, db, agents, memory, chats, runs, events, runner, models, logins, settings }
 }
 
 export type { MemoryDocument, MemorySummary } from "./agents/memory.ts"

@@ -9,7 +9,7 @@ After this phase you can talk to any of your agents. The reply streams in word b
 | 3.0 | [Skeleton](#30--skeleton) | every type and interface in its file, and how they connect |
 | 3.1 | [Runtime](#31--runtime) | `PiRuntime`: one turn through pi, our events out |
 | 3.2 | [Chats](#32--chats) | `chat` table, `ChatService`, routes |
-| 3.3 | Runs & events | `run` + `event` tables, queueing, the saved log |
+| 3.3 | [Runs & events](#33--runs--events) | `run` + `event` tables, queueing, the saved log |
 | 3.4 | Live stream | live deltas, `GET /api/stream` (SSE), reconnects |
 | 3.5 | Runner | runs the queue: context → pi → events → status, Stop. **First real reply.** |
 | 3.6 | Chat UI | chat list, thread, live text and thinking, Stop |
@@ -257,11 +257,11 @@ Puts every type and interface of Phase 3 into the file it will live in, with bod
 | [`core/src/runtime/agent-runtime.ts`](../packages/core/src/runtime/agent-runtime.ts) | `AgentRuntime`, `RunInput`, `RuntimeEvent`: swap point #1 | 3.0 ✅ |
 | [`core/src/runtime/pi-runtime.ts`](../packages/core/src/runtime/pi-runtime.ts) | `PiRuntime`: the only file that knows pi's agent | 3.1 ✅ |
 | [`core/src/chat/chat-service.ts`](../packages/core/src/chat/chat-service.ts) | `ChatService`: create, list, rename, delete, messages | 3.2 ✅ |
-| [`core/src/chat/run-service.ts`](../packages/core/src/chat/run-service.ts) | `RunService`: the run table is the queue | 3.3 |
-| [`core/src/chat/event-log.ts`](../packages/core/src/chat/event-log.ts) | `EventLog`: save then push; live deltas; reconnects | 3.3 / 3.4 |
+| [`core/src/chat/run-service.ts`](../packages/core/src/chat/run-service.ts) | `RunService`: the run table is the queue | 3.3 ✅ |
+| [`core/src/chat/event-log.ts`](../packages/core/src/chat/event-log.ts) | `EventLog`: save then push; live deltas; reconnects | 3.3 ✅ / 3.4 |
 | [`core/src/chat/context.ts`](../packages/core/src/chat/context.ts) | `buildRunInput()`: what the model sees | 3.5 |
 | [`core/src/chat/runner.ts`](../packages/core/src/chat/runner.ts) | `Runner`: send, cancel, run the queue | 3.5 |
-| [`packages/db/src/schema/chats.ts`](../packages/db/src/schema/chats.ts) | the `chat` table (`run` and `event` join it in 3.3) | 3.2 ✅ |
+| [`packages/db/src/schema/chats.ts`](../packages/db/src/schema/chats.ts) | the `chat`, `run` and `event` tables | 3.2 ✅ / 3.3 ✅ |
 | [`apps/server/src/routes/chats.ts`](../apps/server/src/routes/chats.ts) | chat and message routes | 3.2 ✅ / 3.5 |
 | [`apps/server/src/routes/runs.ts`](../apps/server/src/routes/runs.ts) | `POST /api/runs/:id/cancel` | 3.5 |
 | [`apps/server/src/routes/stream.ts`](../apps/server/src/routes/stream.ts) | `GET /api/stream` (SSE) | 3.4 |
@@ -421,4 +421,103 @@ The migration was also applied to a copy of a real database: it upgrades cleanly
 
 ### What's next
 **3.3:** runs and the event log. The `run` and `event` tables, sending a message as a queued run, and reading a chat's messages back.
+
+---
+
+## 3.3 — Runs & events
+
+### What it does
+Sending a message now gets **stored**: your message is saved, and a run is queued to answer it. Every step is written to the event log, in order. A chat's messages can be read back, and a device that reconnects can ask for exactly what it missed. Nothing answers yet; the runner (3.5) will pick up the queued runs.
+
+### How it works
+
+**Two tables**, next to `chat` in [`schema/chats.ts`](../packages/db/src/schema/chats.ts), migration [`0005_runs_and_events.sql`](../packages/db/drizzle/0005_runs_and_events.sql):
+
+| `run` | What |
+|---|---|
+| `id`, `user_id`, `chat_id`, `agent_id` | which turn, whose, where |
+| `status` | `queued → running → completed / failed / cancelled` |
+| `stop_reason`, `error` | why it ended, what went wrong |
+| `client_message_id` | the app's id for the message; **unique per chat** |
+| `created_at`, `started_at`, `finished_at` | its timeline |
+
+| `event` | What |
+|---|---|
+| `id` | an integer that **only goes up** (1, 2, 3… across everyone) |
+| `user_id`, `chat_id`, `run_id` | whose, which chat, which run |
+| `type` | e.g. `message.completed`, copied out of `data` so it can be filtered on |
+| `data` | the whole event, as JSON |
+
+Deleting a chat deletes its runs and events (foreign keys, `onDelete: "cascade"`).
+
+**Sending a message**, [`RunService.enqueue`](../packages/core/src/chat/run-service.ts):
+
+```
+runs.enqueue("alice", chatId, "What's new in AI?", "client-1")
+
+1. chats.checkOwnership           not Alice's chat → "Chat not found"
+2. already a run with "client-1"  in this chat? → return that run (sent twice = answered once)
+3. cleanMessage                   not empty, at most 100 KB
+4. in one transaction:
+     insert run                    status "queued"
+     events.save  #41  message.completed   { role: "user", content: "What's new in AI?" }
+     events.save  #42  run.queued          { run }
+     chats.touch                   the chat moves to the top of the list
+5. return the run
+```
+
+**The queue**, `nextToStart()`: the oldest queued run of every chat that has nothing running. That's the whole rule:
+
+```
+chat A:  "one" (queued)  "two" (queued)        chat B:  "hello" (queued)
+nextToStart() → [ "one", "hello" ]
+markRunning("one")  → nextToStart() → [ "hello" ]          "two" waits: chat A is busy
+finish("one")       → nextToStart() → [ "two", "hello" ]
+```
+
+**A run's life**, each step one saved event:
+
+```
+markRunning(runId)          status running, started_at        → #43 run.started  { run }
+finish(runId, outcome)      completed | failed | cancelled,
+                            stop_reason, error, finished_at   → #44 run.finished { run }
+```
+
+**The event log**, [`EventLog`](../packages/core/src/chat/event-log.ts), the saved half:
+
+```
+save(userId, chatId, runId, data)   insert → the event with its new id
+after(userId, lastId)               this user's events with id > lastId, in order  (reconnects)
+messages(chatId)                    this chat's message.completed events, in order  (history)
+```
+
+`GET /api/chats/:id/messages` now works: it's `chats.messages()`, which is `events.messages()` after the ownership check.
+
+### The ideas in there
+
+**The run table is the queue.** No separate queue to keep in sync: "what's waiting" is `WHERE status = 'queued'`, "what's busy" is `WHERE status = 'running'`. If the server restarts, the queue is still there. When runners move to their own processes (Phase 9), they read the same table.
+
+**Idempotency key.** The app makes an id for every message it sends (`clientMessageId`). If a request is retried (flaky network, double click), the server sees the same id and returns the run it already made. The unique index on `(chat_id, client_message_id)` makes the database refuse a duplicate even if the check were ever bypassed. `enqueue` is fully synchronous (better-sqlite3), so within one process nothing can slip between the check and the insert.
+
+**A transaction: all or nothing.** The run, your message and `run.queued` are written together. If any write failed, none of them would stay: never a run without its message, or a message nobody will answer.
+
+**An id that only goes up.** `event.id` is SQLite's auto-increment. A device remembers the last id it saw; `after(lastId)` is then one indexed query (`event_user_id` on `(user_id, id)`) that returns exactly what it missed, in order. This is what 3.4's stream sends on reconnect.
+
+**History is read from the log.** A chat's messages are its `message.completed` events, in order: your message, then each of the agent's AG-UI messages (thinking, text). There's no second copy of the conversation to drift out of sync.
+
+**The apps never see the owner.** Core works with `RunRecord` (a run plus its `userId`); the events carry `RunInfo`, the same run without it.
+
+**`core.runs`.** RunService is exposed on `core`, like `core.chats`, so tests (and later the runner) use the same instance.
+
+### Tests
+- [`packages/core/test/runs.test.ts`](../packages/core/test/runs.test.ts): saves your message and queues a run; the same message twice is queued once; checks the message; the chat moves to the top; **one run at a time per chat, different chats side by side**; queued → running → finished with an event for each step (and no owner in them); records why a run failed; a reconnecting device gets only what it missed; a chat's messages rebuilt in order; runs and events deleted with the chat; **Bob can't send to, see or hear Alice's chats**.
+- [`apps/server/test/chats.test.ts`](../apps/server/test/chats.test.ts): `GET /api/chats/:id/messages` answers an empty list for a new chat.
+
+The migration was also applied to a copy of a real database: it upgrades cleanly.
+
+### How it fits
+Saving doesn't push to the apps yet: 3.4 adds the live half of `EventLog` (`subscribe`, `live`) and `GET /api/stream`, which sends `after(lastId)` on connect. 3.5's runner calls `nextToStart`, `markRunning` and `finish`, and saves each finished AG-UI message from the runtime with `events.save`.
+
+### What's next
+**3.4:** the live stream. `EventLog` pushes each event to the user's open streams as it's saved, keeps a running reply's AG-UI deltas for devices that connect mid-reply, and `GET /api/stream` (SSE) resumes with `Last-Event-ID`. The transport choice (A or B) is made there.
 

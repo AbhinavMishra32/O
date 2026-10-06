@@ -24,6 +24,10 @@ describe("chats API", () => {
 
     expect((await alice("PATCH", `/api/chats/${chat.id}`, { title: " " })).status).toBe(400)
 
+    const messages = await alice("GET", `/api/chats/${chat.id}/messages`)
+    expect(messages.status).toBe(200)
+    expect((await messages.json()).messages).toEqual([])
+
     expect((await alice("DELETE", `/api/chats/${chat.id}`)).status).toBe(204)
     expect((await (await alice("GET", agentChats)).json()).chats).toEqual([])
   })

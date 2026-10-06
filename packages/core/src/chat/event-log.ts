@@ -22,6 +22,7 @@
  * Built:   save, after, messages in 3.3 · live, subscribe, liveSoFar in 3.4
  */
 import type { DB } from "@app/db"
+import { schema } from "@app/db"
 import type {
   LiveEvent,
   LiveEventData,
@@ -30,8 +31,11 @@ import type {
   SavedEventData,
   StreamEvent,
 } from "@app/protocol"
+import { and, asc, eq, gt } from "drizzle-orm"
 
 export type StreamListener = (event: StreamEvent) => void
+
+const table = schema.event
 
 export class EventLog {
   private db: DB
@@ -40,19 +44,48 @@ export class EventLog {
     this.db = db
   }
 
-  /** Stores the event, then pushes it to the user's streams. */
-  save(_userId: string, _chatId: string, _runId: string, _data: SavedEventData): SavedEvent {
-    throw new Error("not built yet: 3.3")
+  /** Stores the event, then pushes it to the user's streams (pushing: 3.4). */
+  save(userId: string, chatId: string, runId: string, data: SavedEventData): SavedEvent {
+    const row = this.db
+      .insert(table)
+      .values({ userId, chatId, runId, type: data.type, data })
+      .returning()
+      .get()
+    return toSavedEvent(row)
   }
 
   /** The user's saved events with an id above `lastId`, oldest first. */
-  after(_userId: string, _lastId: number): SavedEvent[] {
-    throw new Error("not built yet: 3.3")
+  after(userId: string, lastId: number): SavedEvent[] {
+    const rows = this.db
+      .select()
+      .from(table)
+      .where(and(eq(table.userId, userId), gt(table.id, lastId)))
+      .orderBy(asc(table.id))
+      .all()
+
+    const events: SavedEvent[] = []
+    for (const row of rows) {
+      events.push(toSavedEvent(row))
+    }
+    return events
   }
 
   /** The chat's messages in order, read from its message.completed events. */
-  messages(_chatId: string): Message[] {
-    throw new Error("not built yet: 3.3")
+  messages(chatId: string): Message[] {
+    const rows = this.db
+      .select()
+      .from(table)
+      .where(and(eq(table.chatId, chatId), eq(table.type, "message.completed")))
+      .orderBy(asc(table.id))
+      .all()
+
+    const messages: Message[] = []
+    for (const row of rows) {
+      if (row.data.type === "message.completed") {
+        messages.push(row.data.message)
+      }
+    }
+    return messages
   }
 
   /** Pushes a delta to the user's streams and keeps it until the run ends. */
@@ -73,5 +106,16 @@ export class EventLog {
   /** Calls `listener` for each of the user's events from now on. Returns "stop listening". */
   subscribe(_userId: string, _listener: StreamListener): () => void {
     throw new Error("not built yet: 3.4")
+  }
+}
+
+/** A row as the apps receive it: the event, plus where it belongs and its id. */
+function toSavedEvent(row: typeof table.$inferSelect): SavedEvent {
+  return {
+    ...row.data,
+    id: row.id,
+    chatId: row.chatId,
+    runId: row.runId,
+    createdAt: row.createdAt.getTime(),
   }
 }

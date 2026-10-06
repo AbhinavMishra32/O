@@ -95,6 +95,11 @@ export class ChatService {
     return this.events.messages(chatId)
   }
 
+  /** Marks the chat as just used, so it lists first. RunService calls this when you send a message. */
+  touch(chatId: string): void {
+    this.db.update(table).set({ updatedAt: new Date() }).where(eq(table.id, chatId)).run()
+  }
+
   /**
    * Throws "not found" unless the chat exists and belongs to this user.
    * RunService calls this before queueing a message.

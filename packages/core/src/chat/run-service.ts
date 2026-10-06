@@ -16,7 +16,11 @@
  * Built:   3.3 (failInterrupted in 3.5)
  */
 import type { DB } from "@app/db"
-import type { RunInfo, StopReason } from "@app/protocol"
+import { schema } from "@app/db"
+import type { RunInfo, StopReason, UserMessage } from "@app/protocol"
+import { and, asc, eq } from "drizzle-orm"
+import { v7 as uuidv7 } from "uuid"
+import { InvalidRequestError, NotFoundError } from "../errors.ts"
 import type { ChatService } from "./chat-service.ts"
 import type { EventLog } from "./event-log.ts"
 
@@ -31,6 +35,11 @@ export interface RunOutcome {
   stopReason: StopReason
   error?: string
 }
+
+/** A message is sent to the model on every later turn, so it can't be endless. */
+export const MAX_MESSAGE_BYTES = 100_000
+
+const table = schema.run
 
 export class RunService {
   private db: DB
@@ -47,31 +56,166 @@ export class RunService {
    * Saves your message and queues a run to answer it. The same
    * clientMessageId twice returns the first run instead of making a second.
    */
-  enqueue(_userId: string, _chatId: string, _text: string, _clientMessageId: string): RunRecord {
-    throw new Error("not built yet: 3.3")
+  enqueue(userId: string, chatId: string, text: string, clientMessageId: string): RunRecord {
+    const chat = this.chats.checkOwnership(userId, chatId)
+
+    // Sent twice (a retried request, a double click): answer it once.
+    // Everything here is synchronous, so nothing can slip in between this
+    // check and the insert below; the unique index on (chat, clientMessageId)
+    // is the backstop anyway.
+    const existing = this.db
+      .select()
+      .from(table)
+      .where(and(eq(table.chatId, chatId), eq(table.clientMessageId, clientMessageId)))
+      .get()
+    if (existing) {
+      return toRunRecord(existing)
+    }
+
+    const message: UserMessage = { id: uuidv7(), role: "user", content: cleanMessage(text) }
+    const runId = uuidv7()
+
+    // All or nothing: never a run without its message, or a message without its run.
+    this.db.transaction(() => {
+      this.db
+        .insert(table)
+        .values({ id: runId, userId, chatId, agentId: chat.agentId, status: "queued", clientMessageId })
+        .run()
+      this.events.save(userId, chatId, runId, { type: "message.completed", message })
+      this.events.save(userId, chatId, runId, { type: "run.queued", run: toRunInfo(this.findRun(runId)) })
+      this.chats.touch(chatId)
+    })
+
+    return this.findRun(runId)
   }
 
-  get(_userId: string, _runId: string): RunRecord {
-    throw new Error("not built yet: 3.3")
+  get(userId: string, runId: string): RunRecord {
+    const row = this.db
+      .select()
+      .from(table)
+      .where(and(eq(table.id, runId), eq(table.userId, userId)))
+      .get()
+
+    if (!row) {
+      throw new NotFoundError("Run not found")
+    }
+    return toRunRecord(row)
   }
 
   /** The oldest queued run of every chat that has nothing running. */
   nextToStart(): RunRecord[] {
-    throw new Error("not built yet: 3.3")
+    // Chats with a run going are busy: their queued runs wait.
+    const busyChats = new Set<string>()
+    const runningRows = this.db
+      .select({ chatId: table.chatId })
+      .from(table)
+      .where(eq(table.status, "running"))
+      .all()
+    for (const row of runningRows) {
+      busyChats.add(row.chatId)
+    }
+
+    const queuedRows = this.db
+      .select()
+      .from(table)
+      .where(eq(table.status, "queued"))
+      .orderBy(asc(table.createdAt), asc(table.id))
+      .all()
+
+    const next: RunRecord[] = []
+    for (const row of queuedRows) {
+      if (busyChats.has(row.chatId)) {
+        continue
+      }
+      // Only the oldest of each chat: the rest of that chat waits for it.
+      busyChats.add(row.chatId)
+      next.push(toRunRecord(row))
+    }
+    return next
   }
 
   /** queued → running */
-  markRunning(_runId: string): RunRecord {
-    throw new Error("not built yet: 3.3")
+  markRunning(runId: string): RunRecord {
+    this.db.update(table).set({ status: "running", startedAt: new Date() }).where(eq(table.id, runId)).run()
+
+    const run = this.findRun(runId)
+    this.events.save(run.userId, run.chatId, run.id, { type: "run.started", run: toRunInfo(run) })
+    return run
   }
 
   /** running (or queued) → completed, failed or cancelled */
-  finish(_runId: string, _outcome: RunOutcome): RunRecord {
-    throw new Error("not built yet: 3.3")
+  finish(runId: string, outcome: RunOutcome): RunRecord {
+    this.db
+      .update(table)
+      .set({
+        status: outcome.status,
+        stopReason: outcome.stopReason,
+        error: outcome.error ?? null,
+        finishedAt: new Date(),
+      })
+      .where(eq(table.id, runId))
+      .run()
+
+    const run = this.findRun(runId)
+    this.events.save(run.userId, run.chatId, run.id, { type: "run.finished", run: toRunInfo(run) })
+    return run
   }
 
   /** At startup: runs left "running" by a crash become failed. */
   failInterrupted(): void {
     throw new Error("not built yet: 3.5")
+  }
+
+  /** A run by id, for the runner (which already knows whose it is). */
+  private findRun(runId: string): RunRecord {
+    const row = this.db.select().from(table).where(eq(table.id, runId)).get()
+    if (!row) {
+      throw new NotFoundError("Run not found")
+    }
+    return toRunRecord(row)
+  }
+}
+
+function cleanMessage(text: string): string {
+  const trimmed = text.trim()
+
+  if (trimmed === "") {
+    throw new InvalidRequestError("Write a message first")
+  }
+  const size = Buffer.byteLength(trimmed, "utf8")
+  if (size > MAX_MESSAGE_BYTES) {
+    throw new InvalidRequestError(`Your message is too long (${size} bytes, max ${MAX_MESSAGE_BYTES})`)
+  }
+  return trimmed
+}
+
+/** Dates as milliseconds, the way the apps receive them. */
+function toRunRecord(row: typeof table.$inferSelect): RunRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    chatId: row.chatId,
+    agentId: row.agentId,
+    status: row.status,
+    stopReason: row.stopReason,
+    error: row.error,
+    createdAt: row.createdAt.getTime(),
+    startedAt: row.startedAt ? row.startedAt.getTime() : null,
+    finishedAt: row.finishedAt ? row.finishedAt.getTime() : null,
+  }
+}
+
+/** The run as the apps see it: without its owner. */
+function toRunInfo(run: RunRecord): RunInfo {
+  return {
+    id: run.id,
+    chatId: run.chatId,
+    agentId: run.agentId,
+    status: run.status,
+    stopReason: run.stopReason,
+    error: run.error,
+    createdAt: run.createdAt,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
   }
 }
