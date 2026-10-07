@@ -100,6 +100,23 @@ describe("the queue", () => {
     expect(events.at(-1)).not.toHaveProperty("run.userId")
   })
 
+  it("lists your runs that haven't finished", async () => {
+    const { runs, chatId } = await setup()
+    const done = runs.enqueue("alice", chatId, "one", "client-1")
+    const running = runs.enqueue("alice", chatId, "two", "client-2")
+    const queued = runs.enqueue("alice", chatId, "three", "client-3")
+    runs.markRunning(done.id)
+    runs.finish(done.id, { status: "completed", stopReason: "end_turn" })
+    runs.markRunning(running.id)
+
+    expect(runs.active("alice")).toMatchObject([
+      { id: running.id, status: "running" },
+      { id: queued.id, status: "queued" },
+    ])
+    expect(runs.active("alice")[0]).not.toHaveProperty("userId")
+    expect(runs.active("bob")).toEqual([])
+  })
+
   it("records why a run failed", async () => {
     const { runs, chatId } = await setup()
     const run = runs.enqueue("alice", chatId, "hi", "client-1")
@@ -140,10 +157,11 @@ describe("the event log", () => {
       message: { id: "a1", role: "assistant", content: "Hello!" },
     })
 
+    // Each message says which run it belongs to, so the apps can group a reply.
     expect(core.chats.messages("alice", chatId)).toMatchObject([
-      { role: "user", content: "hi" },
-      { id: "r1", role: "reasoning", content: "They said hi." },
-      { id: "a1", role: "assistant", content: "Hello!" },
+      { role: "user", content: "hi", metadata: { runId: run.id } },
+      { id: "r1", role: "reasoning", content: "They said hi.", metadata: { runId: run.id } },
+      { id: "a1", role: "assistant", content: "Hello!", metadata: { runId: run.id } },
     ])
   })
 

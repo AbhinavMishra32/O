@@ -672,3 +672,56 @@ The whole loop now runs on the server: `POST` a message → it's queued and save
 ### What's next
 **3.6:** the chat UI. The app reads `/api/stream`, builds the thread from AG-UI events with live text and thinking, sends messages, and has a Stop button.
 
+
+---
+
+## 3.6 — Chat UI
+
+### What it does
+You can talk to your agents. Opening an agent shows its chats; the first message starts a new one. Replies stream in live with their thinking, on every device you're signed in on. Stop cuts a reply off. A message sent while the agent is answering waits, dimmed, below that answer. Agent cards and chats say "Working…" while a reply is being written. The agent's old page is now its settings (`#/agents/<id>/settings`).
+
+**How the live part works, line by line: [live-updates.md](live-updates.md).**
+
+### How it works
+
+```
+LiveProvider (lib/live.tsx)           one GET /api/stream per device, while signed in
+  LiveStream.follow                   fetch + SSE parsing, reconnects with Last-Event-ID
+  keep                                replies still being written, per run (for chats opened mid-reply)
+  run.* events                        refetch the chat list and "Working…" (["runs","active"])
+
+useChatThread(chatId)                 screens/chat/use-chat-thread.ts
+  loadChat                            history + active runs → liveSoFar → events that came meanwhile
+  handle(event)
+    message.completed  → applyMessage     your message, or a finished block
+    run.queued         → your message dimmed
+    run.started        → RUN_STARTED      the turn opens
+    run.finished       → RUN_FINISHED | RUN_ERROR
+    AG-UI live events  → apply            word by word, into its block by id
+
+ChatPage                              chat list | <AgentThread> (Opaline)
+```
+
+On the server: [`events.messages`](../packages/core/src/chat/event-log.ts) adds `metadata.runId` to each message (so a reply's blocks group into one turn), and `GET /api/runs/active` lists runs still queued or running. [`PiRuntime`](../packages/core/src/runtime/pi-runtime.ts) now asks models that can think to think (medium effort): pi leaves thinking off unless told.
+
+In Opaline: `thread/ag-ui.ts`, pure functions from AG-UI events and messages to the thread's messages (`applyAGUIEvent`, `applyAGUIMessage`, `messagesFromAGUI`, `useAGUIThread`). The thread components know nothing about where data comes from.
+
+### The ideas in there
+
+**Sending doesn't draw anything.** `send` only POSTs. Your message appears when its `message.completed` comes back down the stream, the same way it appears on your other devices.
+
+**Everything lands by id**, so loading the history and catching up on events can overlap without anything showing twice.
+
+**Lists refresh, threads apply.** Things that change rarely (chat list, "Working…") just refetch on an event. The thread, which changes many times a second, applies each event to its state.
+
+### Tests
+- Opaline `test/ag-ui.test.ts`: a streamed run becomes one turn of thinking + text; mixed deltas find their blocks; the host's run id places events; errors; tool calls from streamed arguments; a new turn goes above waiting messages; saved messages settle streamed ones without duplicates; a saved chat becomes finished turns, grouped by run.
+- [`packages/core/test/runs.test.ts`](../packages/core/test/runs.test.ts): unfinished runs are listed, per user; messages carry their run id.
+- [`apps/server/test/runs.test.ts`](../apps/server/test/runs.test.ts): `GET /api/runs/active` lists only your own.
+- By hand, with a real model: live text and thinking, a second message while answering.
+
+### How it fits
+Phase 3 is complete: an agent has chats, answers in them with the model, streams to every device, and survives Stop, reconnects and restarts.
+
+### What's next
+**Phase 4:** memory and tools. The agent reads and writes its memory documents, and tool calls stream into the thread (the adapter already draws them).

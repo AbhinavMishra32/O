@@ -7,6 +7,7 @@
  * Every request carries the user's bearer token. After signing in, the server
  * sends a new token in the `set-auth-token` header, and we save it.
  */
+import type { ChatInfo, Message, RunInfo } from "@app/protocol"
 import { createAuthClient } from "better-auth/react"
 import type { ClientConfig, TokenStore } from "../config.tsx"
 import type {
@@ -104,6 +105,65 @@ export class ApiClient {
     await this.send("DELETE", memoryPath(agentId, name))
   }
 
+  /* ---- Chats ---- */
+
+  async chats(agentId: string): Promise<ChatInfo[]> {
+    const response = await this.send("GET", `${agentPath(agentId)}/chats`)
+    const body = await response.json()
+    return body.chats
+  }
+
+  async createChat(agentId: string): Promise<ChatInfo> {
+    const response = await this.send("POST", `${agentPath(agentId)}/chats`)
+    return response.json()
+  }
+
+  async chatMessages(chatId: string): Promise<Message[]> {
+    const response = await this.send("GET", `${chatPath(chatId)}/messages`)
+    const body = await response.json()
+    return body.messages
+  }
+
+  /** Queues the message; the reply arrives on the live stream. */
+  async sendMessage(chatId: string, text: string, clientMessageId: string): Promise<RunInfo> {
+    const response = await this.send("POST", `${chatPath(chatId)}/messages`, { text, clientMessageId })
+    return response.json()
+  }
+
+  /** Your runs still queued or running, in every chat. */
+  async activeRuns(): Promise<RunInfo[]> {
+    const response = await this.send("GET", "/api/runs/active")
+    const body = await response.json()
+    return body.runs
+  }
+
+  async cancelRun(runId: string) {
+    await this.send("POST", `/api/runs/${encodeURIComponent(runId)}/cancel`)
+  }
+
+  /**
+   * Opens the live stream (Server-Sent Events). lib/live.ts reads it.
+   * Not EventSource: that can't send the bearer token.
+   */
+  async openStream(lastEventId: string | null, signal: AbortSignal): Promise<Response> {
+    const headers: Record<string, string> = { Accept: "text/event-stream" }
+
+    const token = this.tokens.get()
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    }
+    if (lastEventId !== null) {
+      headers["Last-Event-ID"] = lastEventId
+    }
+
+    const response = await fetch(`${this.serverUrl}/api/stream`, { headers, signal })
+    if (!response.ok) {
+      const message = await readErrorMessage(response)
+      throw new ApiError(message, response.status)
+    }
+    return response
+  }
+
   /* ---- Providers and models ---- */
 
   async providers(): Promise<ProvidersResponse> {
@@ -179,6 +239,10 @@ export class ApiClient {
 
 function agentPath(agentId: string): string {
   return `/api/agents/${encodeURIComponent(agentId)}`
+}
+
+function chatPath(chatId: string): string {
+  return `/api/chats/${encodeURIComponent(chatId)}`
 }
 
 function memoryPath(agentId: string, name: string): string {

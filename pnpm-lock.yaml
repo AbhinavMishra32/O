@@ -133,6 +133,9 @@ importers:
       '@app/brand':
         specifier: workspace:*
         version: link:../brand
+      '@app/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@opaline/ui':
         specifier: link:../../../opaline-ui/packages/ui
         version: link:../../../opaline-ui/packages/ui

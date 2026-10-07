@@ -45,6 +45,19 @@ describe("sending a message", () => {
   })
 })
 
+describe("active runs", () => {
+  it("lists only your own", async () => {
+    const alice = await userWithChat("alice-active@example.com")
+    const bob = await signUp("bob-active@example.com")
+
+    const response = await alice.caller("GET", "/api/runs/active")
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toHaveProperty("runs")
+    expect(await (await bob("GET", "/api/runs/active")).json()).toEqual({ runs: [] })
+  })
+})
+
 describe("stopping a run", () => {
   it("answers 204, and only the owner can stop it", async () => {
     const alice = await userWithChat("alice-stop@example.com")

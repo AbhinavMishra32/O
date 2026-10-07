@@ -1,12 +1,21 @@
-/** One agent on the home page: its name, description and model. Opens its page. */
+/** One agent on the home page: its name, description and model, and "Working…" while it answers. Opens its chats. */
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@opaline/ui"
 import { ProviderIcon } from "@opaline/ui/thread"
 import { Link } from "@tanstack/react-router"
 import { modelName, useModelGroups } from "../../lib/model-groups.tsx"
 import { iconFor } from "../../lib/provider-icon.ts"
 import type { AgentInfo } from "../../lib/types.ts"
+import { useActiveRuns } from "../chat/use-chats.ts"
 
 export function AgentCard({ agent }: { agent: AgentInfo }) {
+  const activeRuns = useActiveRuns()
+  let working = false
+  for (const run of activeRuns.data ?? []) {
+    if (run.agentId === agent.id && run.status === "running") {
+      working = true
+    }
+  }
+
   let descriptionText = agent.description
   if (descriptionText === "") {
     descriptionText = "No description."
@@ -23,8 +32,9 @@ export function AgentCard({ agent }: { agent: AgentInfo }) {
           <CardTitle>{agent.name}</CardTitle>
           <CardDescription className="line-clamp-3">{descriptionText}</CardDescription>
         </CardHeader>
-        <CardFooter>
+        <CardFooter className="justify-between gap-2">
           <ModelLabel provider={agent.provider} model={agent.model} />
+          {working && <span className="shrink-0 text-ui-sm text-muted-foreground">Working…</span>}
         </CardFooter>
       </Card>
     </Link>

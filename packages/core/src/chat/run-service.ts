@@ -13,12 +13,12 @@
  * Uses:    @app/protocol (RunInfo, RunStatus, StopReason), chat/chat-service.ts
  *          (checkOwnership), chat/event-log.ts (message + run events), db `run` table
  * Used by: chat/runner.ts
- * Built:   3.3 (failInterrupted in 3.5)
+ * Built:   3.3 (failInterrupted in 3.5, active in 3.6)
  */
 import type { DB } from "@app/db"
 import { schema } from "@app/db"
 import type { RunInfo, StopReason, UserMessage } from "@app/protocol"
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, eq, inArray } from "drizzle-orm"
 import { v7 as uuidv7 } from "uuid"
 import { InvalidRequestError, NotFoundError } from "../errors.ts"
 import type { ChatService } from "./chat-service.ts"
@@ -105,6 +105,22 @@ export class RunService {
       throw new NotFoundError("Run not found")
     }
     return toRunRecord(row)
+  }
+
+  /** Your runs that haven't finished (queued or running), oldest first. */
+  active(userId: string): RunInfo[] {
+    const rows = this.db
+      .select()
+      .from(table)
+      .where(and(eq(table.userId, userId), inArray(table.status, ["queued", "running"])))
+      .orderBy(asc(table.createdAt), asc(table.id))
+      .all()
+
+    const runs: RunInfo[] = []
+    for (const row of rows) {
+      runs.push(toRunInfo(toRunRecord(row)))
+    }
+    return runs
   }
 
   /** The oldest queued run of every chat that has nothing running. */

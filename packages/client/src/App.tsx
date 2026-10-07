@@ -8,6 +8,7 @@
  *   QueryClientProvider  useQuery(): fetching and caching server data
  *   TooltipProvider      Opaline tooltips
  *   Gate                 signed out → sign-in screen; signed in → the app's pages
+ *   LiveProvider         useLive(): the live stream, while signed in
  */
 import { TooltipProvider } from "@opaline/ui"
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
@@ -22,7 +23,9 @@ import { useState } from "react"
 import { type ClientConfig, ConfigProvider } from "./config.tsx"
 import { ApiClient } from "./lib/client.ts"
 import { ClientProvider, useClient } from "./lib/context.tsx"
+import { LiveProvider } from "./lib/live.tsx"
 import { AgentPage } from "./screens/agent/AgentPage.tsx"
+import { ChatPage } from "./screens/chat/ChatPage.tsx"
 import { HomePage } from "./screens/home/HomePage.tsx"
 import { Layout } from "./screens/Layout.tsx"
 import { Login } from "./screens/Login.tsx"
@@ -34,9 +37,22 @@ const rootRoute = createRootRoute({ component: Layout })
 
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage })
 
+/** An agent opens on its chats; its settings are a page of their own. */
 const agentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/agents/$agentId",
+  component: ChatPage,
+})
+
+const chatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents/$agentId/chats/$chatId",
+  component: ChatPage,
+})
+
+const agentSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents/$agentId/settings",
   component: AgentPage,
 })
 
@@ -46,7 +62,13 @@ const providersRoute = createRoute({
   component: ProvidersPage,
 })
 
-const routeTree = rootRoute.addChildren([homeRoute, agentRoute, providersRoute])
+const routeTree = rootRoute.addChildren([
+  homeRoute,
+  agentRoute,
+  chatRoute,
+  agentSettingsRoute,
+  providersRoute,
+])
 
 /**
  * URLs look like `#/settings/providers`. The part after # never goes to a
@@ -120,7 +142,11 @@ function Gate({ router }: { router: ReturnType<typeof createAppRouter> }) {
   if (session.data === null) {
     return <Login />
   }
-  return <RouterProvider router={router} />
+  return (
+    <LiveProvider>
+      <RouterProvider router={router} />
+    </LiveProvider>
+  )
 }
 
 function ServerUnreachable({ message }: { message: string }) {

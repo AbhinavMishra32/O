@@ -134,7 +134,8 @@ export class EventLog {
     const messages: Message[] = []
     for (const row of rows) {
       if (row.data.type === "message.completed") {
-        messages.push(row.data.message)
+        // Which run it belongs to, so the apps can group a reply's messages into one turn.
+        messages.push({ ...row.data.message, metadata: { runId: row.runId } })
       }
     }
     return messages

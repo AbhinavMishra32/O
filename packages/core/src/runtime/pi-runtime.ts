@@ -47,6 +47,9 @@ import type { AgentRuntime, RunInput, RuntimeEvent } from "./agent-runtime.ts"
 /** All PiRuntime needs from ModelsService. Tests hand in pi's fake models instead. */
 export type ModelsForUser = Pick<ModelsService, "forUser">
 
+/** How hard a model that can think thinks. */
+const DEFAULT_REASONING = "medium"
+
 /** A block of the reply that pi has started and not yet ended. */
 interface OpenBlock {
   messageId: string
@@ -74,6 +77,11 @@ export class PiRuntime implements AgentRuntime {
       model,
       // Our messages are already plain model messages; nothing to filter.
       convertToLlm: (messages) => messages,
+    }
+    // pi doesn't ask the model to think unless told to. Models that can think
+    // do, at a medium effort, until agents get their own effort setting.
+    if (model.reasoning) {
+      config.reasoning = DEFAULT_REASONING
     }
     const streamFn = models.streamSimple.bind(models)
     const piEvents = agentLoopContinue(context, config, signal, streamFn)

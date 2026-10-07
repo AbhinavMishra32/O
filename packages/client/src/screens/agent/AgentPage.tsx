@@ -1,5 +1,5 @@
 /**
- * One agent's page (#/agents/<id>):
+ * One agent's settings (#/agents/<id>/settings):
  *
  *   ProfileCard        name, description and model
  *   InstructionsCard   its system prompt
@@ -15,13 +15,17 @@ import { ProfileCard } from "./ProfileCard.tsx"
 import { useAgent } from "./use-agent.ts"
 
 export function AgentPage() {
-  const { agentId } = useParams({ from: "/agents/$agentId" })
+  const { agentId } = useParams({ from: "/agents/$agentId/settings" })
   const agent = useAgent(agentId)
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-8">
-      <Link to="/" className="text-ui text-muted-foreground hover:text-foreground">
-        ← Agents
+      <Link
+        to="/agents/$agentId"
+        params={{ agentId }}
+        className="text-ui text-muted-foreground hover:text-foreground"
+      >
+        ← Chats
       </Link>
 
       {agent.isPending && <Skeleton className="h-40" />}
