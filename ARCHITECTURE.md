@@ -54,8 +54,8 @@ An agent is a **definition**, stored in the server's database: the same shape as
 | `description` | One line on what it's for. Shown on its card; other agents read it to decide whom to ask. | you |
 | `instructions` | Its system prompt in Markdown: who it is, how it works, its rules. | you |
 | `model` | Provider + model it thinks with. (+ thinking level, Phase 3) | you |
-| Memory | Documents it keeps for itself between conversations (`user.md`, `projects.md`…). Starts empty. | the agent (Phase 4), and you |
-| Skills | Reusable know-how (`SKILL.md` with frontmatter). Its own, plus your shared library. | you (Phase 4) |
+| Memory | Documents it keeps for itself between conversations (`user.md`, `projects.md`…). Starts empty. Phase 4 makes these versioned core documents (shared `USER.md`… plus the agent's own), written with a memory tool; Phase 11 grows them into the full [memory architecture](docs/memory-architecture.md). | the agent (Phase 4), and you |
+| Skills | Reusable know-how (`SKILL.md` with frontmatter). Its own, plus your shared library. | you (Phase 11) |
 | Tools | What it can do: memory, computer, messaging… | you pick (Phase 4+) |
 | Routines | When it wakes by itself (schedule, webhook). | you (Phase 8) |
 | Computer | The machine it works on. | you (Phase 5) |

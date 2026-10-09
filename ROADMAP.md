@@ -8,14 +8,44 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 |---|---|---|---|
 | 1 | [Foundation](#phase-1--foundation) | create an account, connect models (keys or subscriptions) | ✅ done |
 | 2 | [Agents](#phase-2--agents) | create agents: name, description, instructions, model, memory | ✅ done |
-| 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | next |
-| 4 | [Memory & skills](#phase-4--memory--skills) | agents remember you and learn skills | |
+| 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | ✅ done |
+| 4 | [Tools & memory](#phase-4--tools--memory) | agents use tools and remember you in documents they write | next ([design](docs/phase-4-memory.md)) |
 | 5 | [Computers](#phase-5--computers) | give each agent a machine to work on | |
 | 6 | [Messaging](#phase-6--messaging) | your agents talk to each other | |
 | 7 | [Sentinel & vault](#phase-7--sentinel-approvals--vault) | approve risky actions; agents sign in without seeing passwords | |
 | 8 | [Routines](#phase-8--routines) | agents wake up on their own | |
 | 9 | [Hosting](#phase-9--hosting) | the server in the cloud, for many users | |
 | 10 | [Everywhere](#phase-10--everywhere) | phone app, live computer view, connectors | |
+| 11 | [Advanced memory](#phase-11--advanced-memory) | agents remember everything, learn from experience, and it's measured on BEAM | ([design](docs/phase-11-advanced-memory.md)) |
+| 12 | [Proactivity](#phase-12--proactivity) | agents react when something changes, and offer help before you ask | |
+
+**Alongside the phases**, three plans that span many of them:
+
+| Plan | What it is |
+|---|---|
+| [Memory architecture](docs/memory-architecture.md) | the memory O grows into: Markdown documents in Phase 4, the rest in Phase 11, proactivity in Phase 12; pluggable parts, swappable for mem0 / past.dev; released as its own repo |
+| [Evals](docs/evals.md) | the benchmark harness and the benchmarks we run as O improves (BEAM, LongMemEval, π-Bench, Pare-Bench, OSWorld, AgentDojo), and later our own |
+| [Brand & marketing](docs/brand-marketing.md) | the announcements while building, and how the videos get made |
+
+## Aiming for state of the art
+
+Not "a good agent": the best published result on benchmarks people already trust, announced as it happens. Each target is tied to the phase that makes it possible and to the [post](docs/posts.md) that announces it. Details of every benchmark are in [evals.md](docs/evals.md).
+
+| Benchmark | What it shows | Best published (2026-10-09) | Our target | When | Post |
+|---|---|---|---|---|---|
+| **BEAM 10M** | memory over millions of tokens | 85.03%, past.dev (self-reported) | **90%+**, and ahead of past.dev and mem0 under the same harness | 11.10 | P8 |
+| **LongMemEval-V2** | learning from past work | 72.5% accuracy (AgentRunbook-C); no LAFS entries yet | a positive LAFS gain: first on the leaderboard | Phase 11 (needs GPUs) | P10 |
+| **π-Bench** | proactive personalization | proactivity 67.0 / completeness 67.6 (two different models) | **75%+ on both**, one configuration | Phase 12 | P13 |
+| **Pare-Bench** | help nobody asked for | 42.1% success; 18.2% Success^4 | higher success with a low proposal rate | Phase 12 | P13 |
+| **OSWorld 2.1** | real computer use | 20.6% on 2.0 (Opus 4.8, 500 steps) | best comparable result on 2.1, verified by the maintainers | Phase 5 | P11 |
+| **AgentDojo** | prompt-injection security | results page stale; newer numbers only in papers | attack success near zero with utility kept high | Phase 7 | P12 |
+| **Our own benchmark** | a month with one user | new | we set the bar, and publish it | after Phase 12 | P9, P14 |
+
+**What we call state of the art, and what we don't:**
+- Only full runs, on the official version, with the official grader and judge, several trials, published with their manifests so anyone can rerun them.
+- Say exactly what was beaten: "the highest published score on BEAM-10M, answering with model X". A memory score depends on the answering model too, so it's always named.
+- Never from dev-slice numbers, and never against a number we couldn't reproduce without saying so.
+- If we don't beat it, we post the real number and what we learned. That's a post too.
 
 ---
 
@@ -149,28 +179,34 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 
 ---
 
-## Phase 4 — Memory & skills
+## Phase 4 — Tools & memory
 
-**Goal:** agents get better over time. They remember things about their user and their work, and can pick up reusable skills.
+**Goal:** agents can use tools, and remember you in Markdown documents they write themselves. Only this one kind of memory is built now, **on the full memory contract**: the parts that come in [Phase 11](#phase-11--advanced-memory) plug into it without reshaping anything.
 
-**You'll see:** tell an agent "I prefer short answers" and it writes that into its memory (say, `user.md`). You see a "memory" step in the chat, the document appears on its Memory card, and next week it still remembers. Skills you add get used when relevant.
+**You'll see:** tell one agent "I prefer short answers" and you see a "memory" card in the chat as it writes that into `USER.md`. Next week, all your agents still know. The Memory page shows every document, who changed what and when, and lets you edit or roll back.
 
 | Substep | What gets coded |
 |---|---|
-| 4.1 Tools package | `packages/tools` *(new)*: `ToolDef { name, description, params, risk, run(args, ctx) }` + registry. `ctx` carries `userId` and `agentId`, so tools can only reach their own user's things. |
-| 4.2 Tools in pi | `runtime/pi/tools.ts`: our `ToolDef` → pi's tool format. |
-| 4.3 Tool cards | Client: tool steps render as cards in the thread. |
-| 4.4 Memory tools | Anthropic-style memory tool over the agent's memory store: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`. The list of documents goes in the context; contents are read on demand. |
-| 4.5 Skills | `skill_list`, `skill_read`: skill index in the prompt, full body loaded on demand. Per-user skill library. |
-| 4.6 Skills UI | Add / edit skills for an agent or for all your agents. |
+| 4.0 Skeleton | `packages/memory` *(new, swap point #3)*: the whole contract (`MemoryPart`, `MemoryItem`, `RecallQuery`, `Memory`, `assemble`, and the `Journal` / `MemoryModel` interfaces Phase 11 needs), and the core-documents part. It imports only `@app/db`, never core, so it can be replaced, or released as its own repo. In core: `tools/` and `memory/create-memory.ts`. Bodies throw "not built yet". Phase doc with the diagram ([phase-4-memory.md](docs/phase-4-memory.md)). |
+| 4.1 Tools | `core/tools`: `ToolDef { name, description, params, risk, run(args, ctx) }`; `ctx` carries `userId` and `agentId`, so tools only reach their own user's things. `runtime/pi-tools.ts` turns them into pi tools; tool calls stream as AG-UI `TOOL_CALL_*` and are saved as messages. |
+| 4.2 Tool cards | Client: tool steps render as cards in the thread. |
+| 4.3 Core documents | 2.7's `memory` table becomes `memory_document` + `memory_document_version`. Shared by all your agents: `USER.md`, `GOALS.md`, `PROJECTS.md`, `PEOPLE/`; private to one: `agent/AGENT.md` and anything under `agent/`. Facts, preferences, inferences and goals in their own sections. Every write is a version, with who and why. 2.7's documents move into each agent's private folder. |
+| 4.4 Memory in the turn | The memory tool, Anthropic's shape: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`. `Memory.recall` before each turn: the documents pinned in the system prompt within a budget; what doesn't fit (and `PEOPLE/`) listed by name, read on demand. |
+| 4.5 Memory UI | Memory page: every document, shared and per agent; edit (refused if an agent wrote a newer version meanwhile), history, roll back, delete. Replaces the Memory card. |
 
 **Decisions**
-- **Memory as documents the agent edits (rows in the database), not a vector DB.** The same model as Anthropic's memory tool, Managed Agents memory stores and Deep Agents' `/memories/`. Readable, editable by you, and enough for a team of agents. Search can come later if it's ever needed.
-- **Progressive disclosure for skills:** name + description always in the prompt, body only when used.
+- **The full contract now, one part now.** Every interface Phase 11 needs exists from 4.0, so later only parts get added; nothing gets reshaped, and nothing built here gets worse.
+- **One interface, `MemoryPart`.** Our memory is a set of parts; mem0 or past.dev will be a part too. Which parts are on is configuration.
+- **Memory is its own package, importing only `@app/db`.** Its tables still live in `packages/db` like every other table.
+- **Markdown documents the agent edits**, the model of Anthropic's memory tool, Managed Agents memory stores and Letta's memory blocks: readable, editable by you, and a tool shape models already know.
+- **Shared by default.** The user is the boundary; telling one agent is telling all of them. Only `agent/` is private.
+- **Versions, not overwrites.** Every edit is kept with who and why; you can always roll back.
+- **Recall never blocks a reply.** If it fails, the agent answers without memory and the error is logged.
+- **Tools live in core**, since every tool calls a core service; a package once something outside core defines tools (MCP, Phase 10).
 
-**What you'll learn:** tool calling (JSON schemas, how a model picks tools), prompt budgeting, long-term memory design.
+**What you'll learn:** tool calling (JSON schemas, how a model picks tools), prompt budgeting and caching, versioned documents, designing an interface for parts that don't exist yet.
 
-**Done when:** agents keep facts across chats, you can see and edit what they remember, and a skill you drop in gets used.
+**Done when:** an agent writes to its memory with a tool you can watch in the chat, all your agents know what one was told, you can see, edit and roll back every document, and the memory contract is ready for Phase 11.
 
 ---
 
@@ -191,6 +227,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 5.5 Computer tools | `shell` (streamed, with stdin and signals), `read_file`, `write_file`, `edit_file`, `list_dir`, via the hub. A blocked folder or domain tells the agent, which can ask for access (an approval in Phase 7). |
 | 5.6 Daytona provider | `packages/providers` *(new)*: **swap point #2**. `ComputerProvider.create(config) → Computer { start, stop, destroy, getInfo }` (Mastra's shape) and our image with the daemon baked in. Idle → stop (free, disk kept); next tool call → start. |
 | 5.7 Computers UI | Computers page, pairing dialog, policy editor, computer picker on the agent, live terminal output in tool cards. |
+| 5.8 Eval harness + OSWorld | `apps/evals` *(new)*: the benchmark harness ([evals.md](docs/evals.md#3-the-harness)), and its first benchmark, OSWorld 2.1 (Docker or AWS; a Mac has no KVM). First runs; the verified submission once it's competitive. |
 
 **Decisions**
 - **One sandbox layer for every computer.** Your Mac and Daytona run the same daemon and the same `CommandSandbox`; only the **policy** differs. The policy is saved on the computer in the database (it's remembered), and the server sends it to the daemon in the manifest. Only you can change it, in the UI; the agent never can.
@@ -217,7 +254,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 6.2 Direct messages | `send_message(to, text)` → a queued run in a chat with the target agent, tagged with the sender. Replies route back. |
 | 6.3 Loop guard | Hop count per message chain + per-agent rate limit. |
 | 6.4 Group chats | Members, who answers (@mention or coordinator), `post_to_group`. |
-| 6.5 Shared memory | a memory store owned by you that several of your agents can read (and optionally write): hand-offs and shared facts, like Managed Agents memory stores and Letta shared blocks. |
+| 6.5 Shared memory | hand-offs between agents through the shared documents from Phase 4 (`PROJECTS.md`, notes a coordinator leaves for a specialist). Phase 11 adds the shared world graph; each agent's own lessons stay private ([memory architecture §7](docs/memory-architecture.md#7-multi-agent-memory)). |
 | 6.6 Messaging UI | Group chats, "from Researcher" badges, a view of who's talking to whom. |
 
 **Decisions**
@@ -245,6 +282,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 7.5 Vault | **End-to-end encrypted** logins, like Bitwarden: each item has its own key, locked by a key that exists only on your devices. The server stores locked boxes, URL and username included. You add logins only in the vault screen, never in chat. |
 | 7.6 Browser + sign-in | A browser on the agent's computer, and a `Filler` in the daemon the agent can't reach. Sign-in flow: the filler makes a one-time key → approval card → your device finds the login, seals it to that key → the filler checks the **current page** really is that site (browser-use), types username, password and 2FA code, wipes them. The model sees `{ filled: true }`. Passkeys, CAPTCHAs, push-2FA → "Take over" (ChatGPT agent). |
 | 7.7 Audit log | Who asked, what, which device answered. Never values. |
+| 7.8 AgentDojo | AgentDojo in `apps/evals`, run before and after Sentinel: utility, utility under attack, attack success. Results sent to its leaderboard by pull request. |
 
 **Decisions**
 - **Approval is a saved state, not a promise in memory.** Phone approvals can take minutes; servers restart.
@@ -266,7 +304,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | Substep | What gets coded |
 |---|---|
 | 8.1 Routines table | trigger (cron / webhook), prompt, `nextRunAt`, owned by the agent's user. |
-| 8.2 Scheduler | wakes due routines → a queued run for the agent. |
+| 8.2 Scheduler | wakes due routines → a queued run for the agent. In-process like the Runner until Phase 9. |
 | 8.3 Webhooks | a secret URL per routine → a queued run. |
 | 8.4 Routines UI | editor with a readable schedule ("every weekday at 9:00"). |
 
@@ -285,7 +323,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | Substep | What gets coded |
 |---|---|
 | 9.1 Deploy the server | Dockerfile, HTTPS, secrets from env, backups. |
-| 9.2 Postgres | swap SQLite for Postgres when many users share one server. |
+| 9.2 Postgres | swap SQLite for Postgres when many users share one server; memory's tables and full-text search move with it. |
 | 9.3 Workers | runners in separate processes: runs claimed with a lease, dead runners' runs requeued (Aegra / LangGraph workers); Redis for the live push. |
 | 9.4 More providers | E2B, or your own sandbox service, behind the same `ComputerProvider`. |
 | 9.5 Limits | per-user quotas and rate limits. |
@@ -308,3 +346,62 @@ Polish and reach. Independent pieces, in any order; each becomes its own substep
 | **Passkeys** | Sign in without passwords. | WebAuthn. |
 | **Traces** | Every model call, token count and cost (Langfuse). | LLM observability. |
 | **Desktop release** | Signed, auto-updating builds for Mac / Windows / Linux. | Code signing, auto-update. |
+
+---
+
+## Phase 11 — Advanced memory
+
+**Goal:** the rest of the [memory architecture](docs/memory-architecture.md), on the contract Phase 4 built: agents that remember everything you've told them, know what changed and when, learn from what worked and what didn't, and **proof that it works: every part is measured on BEAM as it lands.** This phase is what the biggest announcements are about.
+
+**You'll see:** say "I moved to Berlin" and it knows where you live now *and* where you lived before. Ask "what happened with the job search?" and get the story across a dozen chats. The Memory page shows why it believes anything (the conversation it came from) and deleting a chat removes everything learned from it. And a scoreboard: BEAM after every part.
+
+| Substep | What gets coded | BEAM check |
+|---|---|---|
+| 11.0 Skeleton | The new parts, `MemoryWorker`, and O's side of `Journal` and `MemoryModel` (both declared in Phase 4). Phase doc ([phase-11-advanced-memory.md](docs/phase-11-advanced-memory.md)). | — |
+| 11.1 BEAM in the harness | The BEAM adapter in `apps/evals` (from 5.8): its official scorer at a pinned commit, the pinned judge. `importConversation`: BEAM's conversations become ordinary chats with their real timestamps, so the test goes through the same code you do. The **BEAM slice** (below). | first rows: none, long context, documents only (Phase 4) |
+| 11.2 Conversation recall | **The journal is the `event` table**, no new copy. `event_search`: a full-text index (SQLite FTS5) over message text, kept in step by triggers. The conversation part; `assemble` now fuses parts by rank. What's found goes next to your message for that turn only. `memory_search`, a tool to dig deeper. | **conversation only**: the line every later part must beat |
+| 11.3 Memory worker | `MemoryWorker`: after every run, each part absorbs the events after its cursor (`memory_cursor`, one per user and part). A restart resumes from the cursor; a part switched on later back-fills from 0. `PiMemoryModel` for memory's LLM calls. Core documents now learn by themselves: extract → classify → resolve against what's known → update; corrections replace old facts, and the old version is kept. | knowledge update, contradiction resolution |
+| 11.4 Episodes | `episode` + its search index: what happened across chats, as summaries (goal, actions, outcome, lessons), linked to the events behind them. | multi-session reasoning, event ordering, summarization |
+| 11.5 Temporal graph | Graphiti's REST server + Neo4j (Docker Compose for development). The graph part: episodes in; facts out with `valid_at` / `invalid_at`; recall "as of" a date. Only our server talks to Graphiti, and it always sets the user's scope itself. | temporal reasoning, knowledge update, information extraction |
+| 11.6 Dreaming | The worker's second job, on a timer: each part's `consolidate` merges repeated observations, flags stale or contradicting facts, tightens the core documents. Every change is a version with its evidence. | abstention, contradiction resolution; overall must not drop |
+| 11.7 Lessons & skills | Lessons from successful *and* failed runs (ReasoningBank: judge the run → distil a lesson → store it); a `SKILL.md` library (yours, and per agent) with `skill_list` / `skill_read`; a lesson that keeps proving useful becomes a skill. Skills editor. | regression check only: LongMemEval-V2 and our own benchmark test this |
+| 11.8 Memory UI, deeper | Facts / preferences / inferences / goals across all parts; "why?" shows the evidence; deleting a chat makes every part forget what came from it. | — |
+| 11.9 Other memories | mem0 and past.dev as parts, behind the same `MemoryPart` interface. Same slice, same model, same judge. | the controlled comparison |
+| 11.10 Full BEAM | The full 1M and 10M splits, 3 trials, every configuration: none · conversation only · documents only · full · mem0 · past.dev. Results and manifests published. Then LongMemEval-V2. | **the headline number** |
+
+**The BEAM slice.** A fixed subset, chosen once and committed (`apps/evals/benchmarks/beam/slice.json`): 4 conversations at 128K and 2 at 1M, with all their questions (~120), covering all 10 BEAM abilities. One trial, the same judge as the full runs. Every checkpoint adds a row to the scoreboard in the phase doc: the overall score, the score per ability, cost and latency.
+
+**The rule for every part:** it's switched on by default only if the slice's overall score doesn't drop and the abilities it targets go up. If it doesn't, it gets fixed before the next part starts. Slice numbers are internal progress; only 11.10's full run is ever called a BEAM score.
+
+**Decisions**
+- **The journal is the `event` table.** It already keeps every message with its owner, chat, run and time, in order. Messages from outside chats (connectors, webhooks) widen it with a `source` column, not a second table.
+- **Background work is a cursor over event ids,** in the server's process like the Runner, or in workers since Phase 9: restart-safe, back-fill for free, nothing extra to deploy.
+- **Recall uses no LLM.** Search, documents and graph lookups are fast enough for every turn; deeper digging is a tool the agent chooses.
+- **No separate vector database.** Graphiti embeds what it needs inside the graph; everything else uses full-text search. Embeddings on the event table only if the BEAM slice shows keyword search missing things.
+- **Measured while building.** A part that doesn't move the slice isn't done.
+
+**Launched as a Memory Launch Week** ([posts](docs/posts.md)): sneak peeks (P3) while the phase is built, slice results kept internal, then five launches in five days when 11.10 lands (P4–P8), ending with the BEAM-10M result and the open-source memory repo.
+
+**What you'll learn:** episodic, semantic and procedural memory, temporal knowledge graphs, LLM extraction pipelines, background workers with cursors, retrieval and rank fusion, how benchmarks and LLM judges work, ablation studies.
+
+**Done when:** your agents recall anything from any chat, corrections stick while history is kept, you can see why it knows something and delete it everywhere, a lesson becomes a skill, every part has its slice result, and the full BEAM run is published with the ablation and the mem0 / past.dev comparison.
+
+---
+
+## Phase 12 — Proactivity
+
+**Goal:** agents react when something in your world changes, and now and then offer a useful idea nobody asked for. Built on Phase 11's memory, Phase 8's routines and Phase 10's connectors.
+
+| Substep | What gets coded |
+|---|---|
+| 12.1 Standing intents | "Tell me when a company I applied to makes an offer" becomes a structured intent (event, conditions, entities, allowed action, cooldown, expiry), validated and stored. A fact changing in memory → event router → intent matcher → a queued run. Deterministic matching first, a small LLM check only for what's left ([memory architecture §5](docs/memory-architecture.md#5-event-driven-memory-and-standing-intents)). |
+| 12.2 Opportunity engine | Event-driven and periodic reviews of goals and recent work → candidate suggestions, weighed for relevance, novelty, evidence and interruption cost → delivered at a good moment; accept / dismiss feedback is learned. Never authorises anything by itself ([§6](docs/memory-architecture.md#6-proactive-intelligence-the-opportunity-engine)). |
+| 12.3 Inbox UI | Suggestions and fired intents in one place: accept, dismiss, snooze. |
+| 12.4 π-Bench & Pare-Bench | Both in `apps/evals`: proactivity and completeness; success with a low proposal rate. |
+
+**Decisions:** intents and accepted suggestions are just queued runs (same runner, tools and Sentinel). The agent only wakes when a condition really holds.
+
+**What you'll learn:** event-driven design, matching conditions cheaply, when an assistant should speak up and when it shouldn't.
+
+**Done when:** an intent fires exactly when its condition becomes true, never twice, and suggestions get accepted more often than dismissed.
+
