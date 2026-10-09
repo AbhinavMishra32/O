@@ -1,0 +1,442 @@
+# Phase 4 — Tools & memory
+
+**Status:** 📝 designed, not started · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
+
+After this phase agents can use tools, and they remember you in Markdown documents they write themselves: what you prefer, what you're working on, who matters to you. Tell one agent and all of them know. You can read, edit and roll back every document.
+
+**Only one kind of memory gets built here, but the contract is built for all of them.** `MemoryPart`, `Memory`, `assemble` and the `Journal` / `MemoryModel` interfaces are written in full now, for the parts that come in [Phase 11](phase-11-advanced-memory.md) (conversation search, episodes, the graph, lessons, mem0 / past.dev). Phase 11 adds parts; it doesn't reshape anything built here.
+
+| # | Substep | What |
+|---|---|---|
+| 4.0 | [Skeleton](#40--skeleton) | the whole memory contract, the core-documents part, tools: every type in its file |
+| 4.1 | Tools | `ToolDef`, tools through pi, tool calls as AG-UI events, saved as messages |
+| 4.2 | Tool cards | tool steps as cards in the thread |
+| 4.3 | Core documents | `memory_document` + versions, shared and per-agent; replaces 2.7's `memory` table |
+| 4.4 | Memory in the turn | the memory tool; `Memory.recall`; documents pinned in the system prompt |
+| 4.5 | Memory UI | read, edit, roll back, delete; who changed what |
+
+---
+
+## The model
+
+```text
+ you say something   →   the agent decides it's worth keeping   →   memory tool edits a document   →   every later turn, every agent
+                         (its instructions + the tool's          USER.md, a new version              has it in its system prompt
+                          description tell it when)
+```
+
+- **Core documents** are Markdown, kept in the database, versioned. They're small on purpose: the important things, always in the context.
+- **Shared or private by path:**
+
+  | Path | Whose | What |
+  |---|---|---|
+  | `/memories/USER.md` | shared by all your agents | who you are, how you like things |
+  | `/memories/GOALS.md` | shared | what you're working towards |
+  | `/memories/PROJECTS.md` | shared | what's going on |
+  | `/memories/PEOPLE/<name>.md` | shared | the people who matter, read when needed |
+  | `/memories/agent/AGENT.md` | this agent only | its own conventions and know-how |
+  | `/memories/agent/…` | this agent only | anything else it keeps for itself |
+
+- **Facts and guesses are kept apart** by section, so you (and the agent) can tell them apart at a glance:
+
+  ```md
+  # USER.md
+
+  ## Facts
+  - Lives in Berlin (since October 2026).
+
+  ## Preferences
+  - Short answers. No emoji.
+
+  ## Inferences
+  - Probably looking for a new job (fairly sure: mentioned two interviews).
+
+  ## Goals
+  - Ship O's memory system.
+  ```
+
+- **Every edit is a version:** who made it (you, which agent), when, and why. Nothing is ever lost; you can roll back.
+- **The agent writes its memory through a tool**, Anthropic's memory-tool shape (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), which current models are trained to use well.
+
+---
+
+## How it all connects
+
+### The pieces
+
+Arrows point from the caller to what it calls. Dashed boxes are Phase 11; they plug into the same places.
+
+```mermaid
+flowchart LR
+  subgraph Server["apps/server"]
+    MemoryRoute["routes/memory.ts"]
+  end
+
+  subgraph Core["packages/core"]
+    Runner["chat/runner.ts"]
+    Context["chat/context.ts"]
+    PiRuntime["runtime/pi-runtime.ts"]
+    PiTools["runtime/pi-tools.ts"]
+    subgraph Tools["tools/"]
+      ToolDef["tool.ts"]
+      MemoryTool["memory-tool.ts"]
+    end
+    CreateMemory["memory/create-memory.ts"]
+  end
+
+  subgraph MemoryPkg["packages/memory  (swap point #3)"]
+    Memory["Memory"]
+    Assemble["assemble()"]
+    Format["formatPinned()"]
+    CoreDocs["parts/core-docs.ts"]
+    Later["conversation · episodes · graph · lessons · mem0 · past<br/>(Phase 11)"]:::later
+  end
+
+  subgraph Db["packages/db"]
+    DocTables[("memory_document<br/>memory_document_version")]
+  end
+
+  Runner --> Memory
+  Runner --> Context
+  Runner --> PiRuntime
+  PiRuntime --> PiTools
+  PiTools --> MemoryTool
+  MemoryTool --> CoreDocs
+  MemoryRoute --> CoreDocs
+  Memory --> CoreDocs
+  Memory -.-> Later
+  Memory --> Assemble
+  Context --> Format
+  CoreDocs --> DocTables
+  CreateMemory --> Memory
+
+  classDef later stroke-dasharray: 5 5
+```
+
+**The one rule:** `packages/memory` imports only `@app/db` (its tables and the database type). It never imports core, pi or anything HTTP. What it will need from O in Phase 11 (messages, LLM calls) is already declared as two interfaces, `Journal` and `MemoryModel`, which O implements then. That boundary is what lets the memory system ship as its own repo, and what lets someone else's memory replace ours.
+
+### Who owns what
+
+| | `packages/memory` | `packages/core` |
+|---|---|---|
+| The contract (`MemoryPart`, `Memory`, `Journal`, `MemoryModel`) | ✓ | |
+| The core-documents part | ✓ | |
+| Ranking, de-duplicating, the token budget (`assemble`) | ✓ | |
+| How memory reads in a prompt (`formatPinned`, `formatFound`) | ✓ | |
+| Which parts are on | | `createMemory(config)` |
+| Putting memory into a turn | | `chat/context.ts` |
+| The tools | | `tools/` |
+
+### The types
+
+The skeleton: these files, with bodies that throw "not built yet".
+
+**`packages/memory/src/part.ts`**: the contract, complete. Fields Phase 4 doesn't use yet (`asOf`, `validFrom`, `sourceEventIds`, `absorb`…) are there so Phase 11's parts fit without changing it.
+
+```ts
+/** Whose memory, and which of their agents is asking. */
+export interface Scope {
+  userId: string
+  agentId: string
+}
+
+/** One message from the journal (the event table), as parts that learn from chats see it. Phase 11. */
+export interface JournalEntry {
+  /** The event's id. Only goes up, so "everything after 41" is the next batch. */
+  id: number
+  agentId: string
+  chatId: string
+  runId: string
+  role: "user" | "assistant" | "tool"
+  text: string
+  at: Date
+}
+
+export interface RecallQuery {
+  /** What to recall for: usually your latest message. */
+  text: string
+  /** How much memory may go into the turn, in tokens. */
+  tokenBudget: number
+  /** Leave this chat out: it's already in the agent's context. */
+  excludeChatId?: string
+  /** "What was true then?" Parts that keep time answer for this date. */
+  asOf?: Date
+}
+
+export type MemoryKind =
+  | "document" | "message" | "fact" | "preference" | "inference" | "goal" | "episode" | "lesson"
+
+/** One thing remembered, with where it came from. */
+export interface MemoryItem {
+  /** Unique within its part: a document path, an event id, an episode id. */
+  id: string
+  /** Which part it came from. */
+  part: string
+  kind: MemoryKind
+  text: string
+  /** Always in the context (core documents), before anything found. */
+  pinned?: boolean
+  occurredAt?: Date
+  /** When a fact started and stopped being true. `null` = still true. */
+  validFrom?: Date
+  validTo?: Date | null
+  /** For inferences: how sure. 0..1. */
+  confidence?: number
+  /** The journal events it came from. Empty for what you or the agent wrote directly. */
+  sourceEventIds: number[]
+}
+
+export type ForgetTarget =
+  | { everything: true }
+  | { itemId: string }
+  | { sourceEventIds: number[] }
+
+/** One kind of memory. Ours, or someone else's behind an adapter. */
+export interface MemoryPart {
+  name: string
+  /**
+   * Fold new journal entries in (Phase 11). Called oldest first, at least
+   * once per entry, so parts key what they store by event id.
+   */
+  absorb?(userId: string, entries: JournalEntry[]): Promise<void>
+  /** What this part knows that's relevant, best first. */
+  recall(scope: Scope, query: RecallQuery): Promise<MemoryItem[]>
+  /** Delete, including everything derived from it. */
+  forget(scope: Scope, target: ForgetTarget): Promise<void>
+  /** Tidy up in the background: merge, flag what's stale (Dreaming, Phase 11). */
+  consolidate?(userId: string): Promise<void>
+}
+```
+
+**`packages/memory/src/journal.ts`** and **`model.ts`**: declared now, implemented by O in Phase 11.
+
+```ts
+export interface Journal {
+  /** The user's messages after `lastId`, oldest first, at most `limit`. */
+  after(userId: string, lastId: number, limit: number): JournalEntry[]
+  /** Full-text search over the user's messages, best match first. */
+  search(userId: string, search: { text: string; limit: number; excludeChatId?: string }): JournalEntry[]
+}
+
+export interface MemoryModel {
+  /** One call to the user's memory model. Answers with JSON matching `schema`. */
+  generateJson(userId: string, request: { instructions: string; input: string; schema: object }): Promise<unknown>
+}
+```
+
+**`packages/memory/src/memory.ts`**: the parts that are on, and recall across them.
+
+```ts
+/** Each part is optional: leave one out and it's off. */
+export interface MemoryParts {
+  coreDocs?: CoreDocsPart
+  /** Phase 11: conversation, episodes, graph, lessons, and other memory systems (mem0, past.dev). */
+  more?: MemoryPart[]
+}
+
+export interface Recalled {
+  /** Always in the context: the core documents. */
+  pinned: MemoryItem[]
+  /** Found for this turn, best first, within the budget. Empty until Phase 11. */
+  found: MemoryItem[]
+  usedTokens: number
+}
+
+export class Memory {
+  /** Reached directly by the memory tool and the Memory page. */
+  readonly coreDocs?: CoreDocsPart
+
+  constructor(parts: MemoryParts)
+  /** Every part that's on, in a fixed order. */
+  all(): MemoryPart[]
+  /** Asks every part at once, then assemble() combines them. */
+  recall(scope: Scope, query: RecallQuery): Promise<Recalled>
+  /** Every part forgets. */
+  forget(scope: Scope, target: ForgetTarget): Promise<void>
+}
+```
+
+**`packages/memory/src/assemble.ts`** and **`format.ts`**
+
+```ts
+/** Combines each part's best-first list: pinned first, then fuse by rank, drop duplicates, fit the budget. */
+export function assemble(lists: MemoryItem[][], tokenBudget: number): Recalled
+/** About 4 characters per token. Close enough for a budget. */
+export function estimateTokens(text: string): number
+
+/** The pinned documents, as they read in the system prompt. */
+export function formatPinned(items: MemoryItem[]): string
+/** What was found, as it reads next to your message (Phase 11). Facts and guesses marked apart. */
+export function formatFound(items: MemoryItem[]): string
+```
+
+**`packages/memory/src/parts/core-docs.ts`**: the one part built in this phase.
+
+```ts
+export interface DocumentSummary {
+  path: string          // "/memories/USER.md"
+  shared: boolean
+  version: number
+  bytes: number
+  updatedAt: Date
+}
+
+export interface DocumentVersion {
+  version: number
+  content: string
+  /** "you", or the agent that wrote it. */
+  author: string
+  reason: string
+  createdAt: Date
+}
+
+export class CoreDocsPart implements MemoryPart {
+  name = "coreDocs"
+  constructor(db: DB)
+
+  // MemoryPart: the shared documents and this agent's AGENT.md, pinned.
+  recall(scope: Scope, query: RecallQuery): Promise<MemoryItem[]>
+  forget(scope: Scope, target: ForgetTarget): Promise<void>
+
+  // What the memory tool and the Memory page call. Every write is a new version.
+  list(scope: Scope): DocumentSummary[]
+  view(scope: Scope, path: string): { content: string; version: number }
+  create(scope: Scope, path: string, content: string, author: string): void
+  strReplace(scope: Scope, path: string, oldText: string, newText: string, author: string): void
+  insert(scope: Scope, path: string, line: number, text: string, author: string): void
+  delete(scope: Scope, path: string, author: string): void
+  rename(scope: Scope, from: string, to: string, author: string): void
+  /** You, editing in the app: refused if someone wrote a newer version meanwhile. */
+  replace(scope: Scope, path: string, content: string, expectedVersion: number): void
+  history(scope: Scope, path: string): DocumentVersion[]
+  restore(scope: Scope, path: string, version: number): void
+}
+```
+
+**`packages/core/src/tools/tool.ts`**
+
+```ts
+/** Who's calling: tools only ever reach their own user's things. */
+export interface ToolContext {
+  userId: string
+  agentId: string
+  chatId: string
+  runId: string
+  signal: AbortSignal
+}
+
+export interface ToolResult {
+  text: string
+  isError?: boolean
+}
+
+/** How risky a tool is. Sentinel (Phase 7) decides by it. */
+export type ToolRisk = "read" | "write" | "outbound" | "destructive"
+
+export interface ToolDef<Args> {
+  name: string
+  /** What the model reads to decide when to use it. */
+  description: string
+  /** The arguments, as a TypeBox schema. */
+  params: TSchema
+  risk: ToolRisk
+  run(args: Args, context: ToolContext): Promise<ToolResult>
+}
+```
+
+**`packages/core/src/runtime/agent-runtime.ts`** gains two fields:
+
+```ts
+export interface RunInput {
+  userId: string
+  provider: string
+  model: string
+  /** The agent's instructions, then its pinned memory. */
+  systemPrompt: string
+  /** The chat so far. From Phase 11, your latest message carries what memory found, for this turn only. */
+  history: Message[]
+  /** What the agent can do this turn. */
+  tools: ToolDef<unknown>[]
+  /** Handed to every tool call, plus the run's signal. */
+  toolContext: Omit<ToolContext, "signal">
+}
+```
+
+### One message, start to finish
+
+You tell your Assistant agent: *"from now on, keep answers short"*.
+
+1. **Runner** starts the run, as in 3.5.
+2. **Recall:** `memory.recall({ userId, agentId }, { text, tokenBudget, excludeChatId })`. Today only the core-documents part answers: `USER.md`, `GOALS.md`, `PROJECTS.md` and the agent's `AGENT.md`, pinned. (In Phase 11 more parts answer here, and `found` fills up; nothing else changes.)
+3. **`context.ts`** builds the turn: instructions, then `formatPinned(pinned)` in the system prompt. Documents that don't fit the budget (and `PEOPLE/`) are listed by name, for the agent to `view` when it needs them. Tools: the memory tool.
+4. **pi runs.** The agent calls the memory tool: `str_replace` in `/memories/USER.md`, adding "Short answers" under *Preferences*. The tool call streams to the app as a card (4.1, 4.2) and is saved as messages.
+5. **`CoreDocsPart.strReplace`** writes version 7 of `USER.md` in one transaction: the new content, and the old version kept with author "Assistant" and the reason.
+6. **Next turn, with any of your agents,** `USER.md` v7 is in the system prompt. Your Researcher answers short too.
+7. **On the Memory page** you see the change, who made it, and can roll it back.
+
+### The tables
+
+In `packages/db/src/schema/memory.ts`, the same shape as every other table: owned by a user, every query filtered by `userId`.
+
+| Table | What | Built |
+|---|---|---|
+| `memory_document` *(replaces 2.7's `memory`)* | `userId`, `agentId` (empty = shared by all your agents), `path`, `content`, `version`, `updatedAt` | 4.3 |
+| `memory_document_version` | every earlier version: `version`, `content`, `author`, `reason`, `createdAt` | 4.3 |
+
+2.7's documents move into each agent's private folder (`/memories/agent/…`) in the migration, so nothing anyone wrote is lost.
+
+---
+
+## Why it's shaped like this
+
+- **The full contract now, one part now.** Every interface Phase 11 needs exists from 4.0, so Phase 11 only adds parts. Fields nobody fills yet (`asOf`, `sourceEventIds`, `absorb`) cost nothing and save a reshaping later.
+- **One interface, `MemoryPart`.** Our memory is a set of parts; mem0 or past.dev will be a part too. Which parts are on is configuration (`createCore({ memory: { parts } })`), so "documents only" today and "everything" later is the same code.
+- **Markdown documents first** because they're the memory the agent uses on every turn, you can read and fix them, and they're the same model as Anthropic's memory tool, Managed Agents memory stores and Letta's memory blocks: tools models already know.
+- **Shared by default.** The user is the boundary. Telling one agent is telling all of them; only `/memories/agent/` is private.
+- **Pinned in the system prompt.** It rarely changes, so it caches, and the agent doesn't have to remember to look. A budget keeps it small; what doesn't fit is listed by name.
+- **Versions, not overwrites.** Agents will write wrong things sometimes. Every version is kept, with who and why, and you can roll back. Your edits in the app carry the version you started from, so they never silently overwrite an agent's newer one.
+- **Memory never blocks a reply.** If recall fails, the agent answers without memory and the error is logged.
+- **Its own package, importing only `@app/db`.** Enforced from the first line, so it can be released (and replaced) without untangling anything. Its tables still live in `packages/db` like every other table: one shape, one migrations folder.
+- **Tools live in core (`core/tools/`).** Every tool calls a core service. A package makes sense once something outside core defines tools (MCP connectors, Phase 10).
+
+---
+
+## 4.0 — Skeleton
+
+### What it does
+
+Creates every file below with its header comment, its types, and bodies that throw "not built yet". Nothing changes for the app: `createCore` and 2.7's memory documents stay as they are until 4.3 and 4.4. Typecheck and the existing tests still pass.
+
+### Where everything lives
+
+```text
+packages/memory/                     (new) swap point #3
+  package.json                       depends on @app/db and drizzle-orm only
+  src/
+    index.ts                         exports
+    part.ts                          Scope, JournalEntry, RecallQuery, MemoryItem, ForgetTarget, MemoryPart
+    journal.ts                       Journal: declared now, O implements it in Phase 11
+    model.ts                         MemoryModel: declared now, O implements it in Phase 11
+    memory.ts                        Memory, MemoryParts, Recalled                      built 4.4
+    assemble.ts                      assemble, estimateTokens                           built 4.4
+    format.ts                        formatPinned (4.4), formatFound (Phase 11)
+    parts/
+      core-docs.ts                   CoreDocsPart                                       built 4.3
+
+packages/db/src/schema/memory.ts     memory_document, memory_document_version          built 4.3
+
+packages/core/src/
+  memory/
+    create-memory.ts                 MemoryConfig, createMemory: which parts are on     built 4.4
+  tools/
+    tool.ts                          ToolDef, ToolContext, ToolResult, ToolRisk         built 4.1
+    memory-tool.ts                   memory: view, create, str_replace, insert, delete, rename   built 4.4
+  runtime/
+    pi-tools.ts                      our ToolDef → pi's AgentTool                       built 4.1
+```
+
+Changed, not new: `runtime/agent-runtime.ts` and `pi-runtime.ts` (tools, 4.1), `protocol` (tool messages and `TOOL_CALL_*` events, 4.1), `chat/context.ts` and `chat/runner.ts` (memory in the turn, 4.4), `index.ts` (wiring, 4.4), `agents/memory.ts` (folded into the core-documents part, 4.3), server `routes/memory.ts` and the client's Memory card → Memory page (4.5).
+
+### What's next
+
+**4.1 Tools:** the agent can call tools. The memory tool (4.4) is the first one.
