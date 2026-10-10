@@ -1,16 +1,16 @@
 /**
- * Agents and their memory.
+ * Agents.
  *
  *   agent    the agent's definition, owned by one user: name, description,
  *            instructions (its system prompt) and model
- *   memory   documents the agent keeps for itself, e.g. "user.md". Empty at
- *            first; from Phase 4 the agent writes them with memory tools.
+ *
+ * Their memory is in memory.ts.
  *
  * An agent has no status column. Whether it's busy is a property of its runs
  * (Phase 3), not of the agent.
  */
 import { sql } from "drizzle-orm"
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { user } from "./auth.ts"
 
 const now = sql`(unixepoch() * 1000)`
@@ -46,21 +46,4 @@ export const agent = sqliteTable(
     index("agent_user_id").on(table.userId),
     uniqueIndex("agent_user_name").on(table.userId, table.name),
   ],
-)
-
-export const memory = sqliteTable(
-  "memory",
-  {
-    /** Deleting the agent deletes its memory. */
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agent.id, { onDelete: "cascade" }),
-
-    /** The document's name, e.g. "user.md". Unique per agent. */
-    name: text("name").notNull(),
-
-    content: text("content").notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
-  },
-  (table) => [primaryKey({ columns: [table.agentId, table.name] })],
 )

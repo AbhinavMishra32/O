@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@app/db": "workspace:*"
+    "@app/db": "workspace:*",
+    "diff": "9.0.0",
+    "drizzle-orm": "^0.45.3"
   }
 }

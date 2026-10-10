@@ -57,6 +57,6 @@ describe("agent memory", () => {
 
     core.agents.remove("alice", agentId)
 
-    expect(core.db.select().from(schema.memory).all()).toEqual([])
+    expect(core.db.select().from(schema.memoryDocument).all()).toEqual([])
   })
 })

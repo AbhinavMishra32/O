@@ -1,6 +1,6 @@
 # Phase 4 — Tools & memory
 
-**Status:** 🚧 in progress (4.0, 4.1, 4.2 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
+**Status:** 🚧 in progress (4.0 – 4.3 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
 
 After this phase agents can use tools, and they remember you in Markdown documents they write themselves: what you prefer, what you're working on, who matters to you. Tell one agent and all of them know. You can read, edit and roll back every document.
 
@@ -11,7 +11,7 @@ After this phase agents can use tools, and they remember you in Markdown documen
 | 4.0 | [Skeleton](#40--skeleton) | the whole memory contract, the core-documents part, tools: every type in its file |
 | 4.1 | [Tools](#41--tools) | `ToolDef`, tools through pi, tool calls as AG-UI events, saved as messages |
 | 4.2 | [Tool words](#42--tool-words) | every call shown in words that change once it's done, streamed from the server |
-| 4.3 | Core documents | `memory_document` + versions, shared and per-agent; replaces 2.7's `memory` table |
+| 4.3 | [Core documents](#43--core-documents) | `memory_document` + versions, shared and per-agent; replaces 2.7's `memory` table |
 | 4.4 | Memory in the turn | the memory tool; `Memory.recall`; documents pinned in the system prompt |
 | 4.5 | Memory UI | read, edit, roll back, delete; who changed what |
 
@@ -380,8 +380,8 @@ In `packages/db/src/schema/memory.ts`, the same shape as every other table: owne
 
 | Table | What | Built |
 |---|---|---|
-| `memory_document` *(replaces 2.7's `memory`)* | `userId`, `agentId` (empty = shared by all your agents), `path`, `content`, `version`, `updatedAt` | 4.3 |
-| `memory_document_version` | every earlier version: `version`, `content`, `author`, `reason`, `createdAt` | 4.3 |
+| `memory_document` *(replaces 2.7's `memory`)* | `userId`, `agentId` (null = shared by all your agents), `path`, `content`, `version`, `deletedAt`, `updatedAt` | 4.3 |
+| `memory_document_version` | every change: `version`, `operation`, `path`, `content` (create only) or `patch` (a diff), `agentId` (null = you), `runId`, `reason`, `createdAt` | 4.3 |
 
 2.7's documents move into each agent's private folder (`/memories/agent/…`) in the migration, so nothing anyone wrote is lost.
 
@@ -550,4 +550,63 @@ Builds on 4.1's streaming. The memory tool (4.4) will be the first tool with its
 ### What's next
 
 **4.3 Core documents:** `memory_document` and its versions, shared and per agent; replaces 2.7's `memory` table.
+
+---
+
+## 4.3 — Core documents
+
+### What it does
+
+Your agents' memory is now Markdown documents, kept in the database with their history: shared by all your agents (`/memories/USER.md`, `GOALS.md`, `PROJECTS.md`, `PEOPLE/…`) or one agent's own (`/memories/agent/…`). Every change is a version: what kind, the lines added and removed, which agent made it (or you), in which run, and why. Deleted documents keep their history and can be restored; text that should never have been kept can be redacted from every version. The agent can't write them yet (the memory tool is 4.4), but everything it will call is built and tested.
+
+The agent page's Memory card (2.7) keeps working: it now shows the agent's own documents (`/memories/agent/…`) and saves every edit as a version by you. The Memory page (4.5) will replace it.
+
+### How it works
+
+**The tables** ([db/src/schema/memory.ts](../packages/db/src/schema/memory.ts)). `memory_document` holds each document as it is now; `memory_document_version` holds every change to it. One document per path: per user for shared ones (`agentId` null), per agent for private ones (a unique index on `userId`, `coalesce(agentId, '')`, `path`).
+
+**The part** ([memory/src/parts/core-docs.ts](../packages/memory/src/parts/core-docs.ts)). `CoreDocsPart` does Anthropic's memory-tool commands, plus what the Memory page needs:
+
+```text
+create      USER.md  v1  create   "Lives in Berlin."          by Assistant, run r1
+strReplace  USER.md  v2  edit     + "Short answers."          by Assistant, run r4
+replace     USER.md  v3  edit     - Berlin  + Munich          by you        (refused if not still v2)
+delete      USER.md  v4  delete   every line removed          by you        (marked deleted, history kept)
+restore v3  USER.md  v5  restore  v3's lines back             by you
+```
+
+- **Versions keep changes, not copies** ([memory/src/parts/changes.ts](../packages/memory/src/parts/changes.ts)). A create keeps the document as it was created; every later change keeps only the lines added and removed, as a unified diff (jsdiff). Any version's text is the changes replayed (`viewVersion`). Like Letta's git-backed memory and mem0's ADD / UPDATE / DELETE history.
+- **Who, where and why.** Each version has its `operation`, the `agentId` that made it (null: you), the `runId` it happened in (so the Memory page can link to the chat that taught it), and a reason. No foreign keys there: the history outlives the agent and the chat.
+- **Redact** takes a piece of text out of the document and every version (it becomes `[redacted]`, and the diffs are made again), keeping who changed what and when; the redaction is a version too, without the text. For "forget my address". Anthropic's memory stores do the same.
+- Each write is one transaction: the document's new content and version, and the version row.
+- **Private is by path.** Anything under `/memories/agent/` belongs to the asking agent; everything else is shared. `rename` can move a document between the two.
+- **Errors are messages to act on**, written for the agent as much as for you: "That text appears 2 times in /memories/USER.md. Include more of the lines around it, so it appears once." They're the memory package's own (`DocumentNotFoundError`, `InvalidDocumentError`, `DocumentConflictError`), and the server answers them with 404, 400 and 409.
+- **`forget` deletes for good:** one document with its history, or everything the user has.
+- Paths are checked: under `/memories/`, plain names (`USER.md`, `PEOPLE/Sam.md`), at most four deep; each document at most 100 KB.
+
+**The move** ([db/drizzle/0006_core_documents.sql](../packages/db/drizzle/0006_core_documents.sql)). 2.7's documents become each agent's private ones: `user.md` → `/memories/agent/user.md`, a create by you (version 1), reason "Moved from the agent's memory". Then the old `memory` table is dropped.
+
+**The 2.7 Memory card** ([core/src/agents/memory.ts](../packages/core/src/agents/memory.ts)). `MemoryService` keeps its API (`list`, `read`, `write`, `remove` by name), now on `CoreDocsPart`: names are paths under `/memories/agent/`, so the routes and the app didn't change.
+
+### The ideas in there
+
+- **Versions, not overwrites.** An agent will write something wrong sometimes; every change is kept with who, where and why, and you can go back. Every product we looked at keeps this history (Anthropic's memory stores, ChatGPT, mem0, Letta, Zep).
+- **Changes, not copies.** A version is the lines that changed, which is also what the Memory page will show. Rebuilding an old version means replaying a few small diffs; documents are small, so that's instant.
+- **A deletion is a version too.** So "delete" is undoable, and the history reads as what happened. Only `forget` (privacy: "forget this") removes for good.
+- **Your edits carry the version you started from.** If an agent wrote meanwhile, yours is refused instead of silently replacing theirs.
+- **The memory package still imports only `@app/db`** (and drizzle). Who may ask is O's to check: core checks the agent is yours; every query here is filtered by the user, and private documents by the agent too.
+
+### Tests
+
+- `core-docs.test.ts`: shared and private documents, the same private path for two agents, other users see nothing · every change a version with its kind, agent, run and reason · versions keep diffs, and any version is rebuilt from them · redact takes text out of the document and every stored row · `strReplace` only for text that appears once · `insert` at the top, middle and end · an edit from the app refused when an agent wrote meanwhile · delete keeps the history, restore brings it back, create continues it · rename keeps the history and can cross shared ↔ private · paths and sizes checked · forget one or everything · an agent's own documents go with it, shared ones stay.
+- `memory.test.ts`: the 2.7 card's behaviour, unchanged, on the new tables.
+- The migration was run on a 2.7 database: the documents moved, each with its create version, and the old table was dropped.
+
+### How it fits
+
+4.4 puts it in the turn: the memory tool calls these methods with the agent and run as the change's source, and `recall` pins the shared documents and `AGENT.md` in the system prompt. 4.5's Memory page uses `list`, `view`, `replace`, `history`, `viewVersion`, `restore` and `redact`.
+
+### What's next
+
+**4.4 Memory in the turn:** the memory tool (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), and the documents pinned in the system prompt.
 

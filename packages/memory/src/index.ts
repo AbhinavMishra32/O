@@ -14,10 +14,13 @@
  *   journal.ts           Journal: what the app provides (Phase 11)
  *   model.ts             MemoryModel: what the app provides (Phase 11)
  *   parts/core-docs.ts   core documents: USER.md and friends
+ *   parts/changes.ts     a document's history as changes (diffs), replayed
+ *   errors.ts            what goes wrong with a document because of what was asked
  *
  * The full design: docs/memory-architecture.md, docs/phase-4-memory.md.
  */
 export { assemble, estimateTokens } from "./assemble.ts"
+export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "./errors.ts"
 export { formatFound, formatPinned } from "./format.ts"
 export type { Journal, JournalSearch } from "./journal.ts"
 export { Memory, type MemoryParts, type Recalled } from "./memory.ts"
@@ -32,8 +35,14 @@ export type {
   Scope,
 } from "./part.ts"
 export {
+  BY_YOU,
+  type Change,
   CoreDocsPart,
   type DocumentContent,
   type DocumentSummary,
   type DocumentVersion,
+  MAX_DOCUMENT_BYTES,
+  MEMORY_ROOT,
+  PRIVATE_ROOT,
+  REDACTED,
 } from "./parts/core-docs.ts"

@@ -14,6 +14,7 @@
  */
 import { resolve } from "node:path"
 import { type DB, openDb } from "@app/db"
+import { CoreDocsPart } from "@app/memory"
 import { MemoryService } from "./agents/memory.ts"
 import { AgentService } from "./agents/service.ts"
 import { ChatService } from "./chat/chat-service.ts"
@@ -58,7 +59,9 @@ export function createCore(options: CoreOptions): Core {
   const logins = new LoginService(models, readOrCreateDeviceId(dataDir))
   const settings = new SettingsService(db)
   const agents = new AgentService(db, models)
-  const memory = new MemoryService(db, agents)
+  // Memory (Phase 4): the core documents, and the 2.7 Memory card on top of them.
+  const coreDocs = new CoreDocsPart(db)
+  const memory = new MemoryService(coreDocs, agents)
 
   // Chat (Phase 3): see docs/phase-3-chat.md for how these connect.
   const events = new EventLog(db)
@@ -72,6 +75,7 @@ export function createCore(options: CoreOptions): Core {
   return { dataDir, db, agents, memory, chats, runs, events, runner, models, logins, settings }
 }
 
+export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "@app/memory"
 export type { MemoryDocument, MemorySummary } from "./agents/memory.ts"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export type { RunRecord } from "./chat/run-service.ts"
