@@ -26,7 +26,27 @@ import type {
 
 export type { AssistantMessage, ReasoningMessage, UserMessage }
 
-/** A tool's result. AG-UI also allows a list of parts; ours are always text. */
+/**
+ * What a tool call is doing, in words (4.2): one sentence while it runs, one
+ * once it worked. A saved tool call keeps them in its message's metadata, by
+ * call id:
+ *
+ *   { role: "assistant", toolCalls: [t1…],
+ *     metadata: { toolActivity: { t1: { activity: "Finding your chat model files",
+ *                                       activityDone: "Found your chat model files" } } } }
+ */
+export interface ToolActivityWords {
+  /** While it runs: "Finding your chat model files". */
+  activity: string
+  /** Once it worked: "Found your chat model files". */
+  activityDone?: string
+}
+
+/**
+ * A tool's result. AG-UI also allows a list of parts; ours are always text.
+ * One that came back because you pressed Stop is marked `metadata: { stopped: true }`
+ * and has no `error`: stopped isn't failed.
+ */
 export type ToolMessage = AGUIToolMessage & { content: string }
 
 /** The kinds of AG-UI message a chat holds today. */

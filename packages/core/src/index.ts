@@ -25,6 +25,7 @@ import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
 import { PiRuntime } from "./runtime/pi-runtime.ts"
 import { SettingsService } from "./settings/service.ts"
+import { createCountdownTool } from "./tools/countdown-tool.ts"
 import { Cipher } from "./vault/cipher.ts"
 
 export interface CoreOptions {
@@ -64,7 +65,9 @@ export function createCore(options: CoreOptions): Core {
   const chats = new ChatService(db, agents, events)
   const runs = new RunService(db, chats, events)
   const runtime = new PiRuntime(models)
-  const runner = new Runner(runs, events, agents, runtime)
+  // Every agent gets the same tools for now. The countdown is for trying tools out.
+  const tools = [createCountdownTool()]
+  const runner = new Runner(runs, events, agents, runtime, tools)
 
   return { dataDir, db, agents, memory, chats, runs, events, runner, models, logins, settings }
 }

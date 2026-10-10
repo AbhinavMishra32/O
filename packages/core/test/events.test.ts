@@ -170,6 +170,78 @@ describe("replies still being written", () => {
     })
     expect(core.events.liveSoFar("alice")).toEqual([])
   })
+
+  it("forgets a tool call's live words once the call is saved", async () => {
+    const { core, chatId, runId } = await setup()
+
+    core.events.live("alice", chatId, runId, {
+      type: EventType.CUSTOM,
+      name: "tool.activity",
+      value: { toolCallId: "t1", activity: "Finding your files" },
+    })
+    core.events.live("alice", chatId, runId, {
+      type: EventType.CUSTOM,
+      name: "tool.activity",
+      value: { toolCallId: "t2", activity: "Reading notes" },
+    })
+
+    core.events.save("alice", chatId, runId, {
+      type: "message.completed",
+      message: {
+        id: "a1",
+        role: "assistant",
+        toolCalls: [{ id: "t1", type: "function", function: { name: "shell", arguments: "{}" } }],
+        metadata: { toolActivity: { t1: { activity: "Finding your files" } } },
+      },
+    })
+
+    // t1 is saved with its words; t2 is still being written.
+    const soFar = core.events.liveSoFar("alice")
+    expect(soFar).toHaveLength(1)
+    expect(soFar[0]).toMatchObject({ value: { toolCallId: "t2" } })
+  })
+
+  it("forgets a tool's live output once its result is saved", async () => {
+    const { core, chatId, runId } = await setup()
+
+    core.events.live("alice", chatId, runId, {
+      type: EventType.CUSTOM,
+      name: "tool.output",
+      value: { toolCallId: "t1", output: "3\n2" },
+    })
+    core.events.live("alice", chatId, runId, {
+      type: EventType.CUSTOM,
+      name: "tool.output",
+      value: { toolCallId: "t2", output: "Working" },
+    })
+
+    core.events.save("alice", chatId, runId, {
+      type: "message.completed",
+      message: { id: "m1", role: "tool", toolCallId: "t1", content: "3\n2\n1\nDone." },
+    })
+
+    // t1 has its result; t2 is still running.
+    const soFar = core.events.liveSoFar("alice")
+    expect(soFar).toHaveLength(1)
+    expect(soFar[0]).toMatchObject({ value: { toolCallId: "t2" } })
+  })
+
+  it("keeps a message's own metadata when reading a chat back", async () => {
+    const { core, chatId, runId } = await setup()
+
+    core.events.save("alice", chatId, runId, {
+      type: "message.completed",
+      message: {
+        id: "a1",
+        role: "assistant",
+        toolCalls: [{ id: "t1", type: "function", function: { name: "shell", arguments: "{}" } }],
+        metadata: { toolActivity: { t1: { activity: "Finding your files" } } },
+      },
+    })
+
+    const saved = core.events.messages(chatId).find((message) => message.id === "a1")
+    expect(saved?.metadata).toEqual({ toolActivity: { t1: { activity: "Finding your files" } }, runId })
+  })
 })
 
 describe("following the stream", () => {

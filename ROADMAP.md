@@ -183,13 +183,13 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 
 **Goal:** agents can use tools, and remember you in Markdown documents they write themselves. Only this one kind of memory is built now, **on the full memory contract**: the parts that come in [Phase 11](#phase-11--advanced-memory) plug into it without reshaping anything.
 
-**You'll see:** tell one agent "I prefer short answers" and you see a "memory" card in the chat as it writes that into `USER.md`. Next week, all your agents still know. The Memory page shows every document, who changed what and when, and lets you edit or roll back.
+**You'll see:** tell one agent "I prefer short answers" and you see "Updating USER.md" in the chat as it writes that into `USER.md`. Next week, all your agents still know. The Memory page shows every document, who changed what and when, and lets you edit or roll back.
 
 | Substep | What gets coded |
 |---|---|
 | 4.0 Skeleton | `packages/memory` *(new, swap point #3)*: the whole contract (`MemoryPart`, `MemoryItem`, `RecallQuery`, `Memory`, `assemble`, and the `Journal` / `MemoryModel` interfaces Phase 11 needs), and the core-documents part. It imports only `@app/db`, never core, so it can be replaced, or released as its own repo. In core: `tools/` and `memory/create-memory.ts`. Bodies throw "not built yet". Phase doc with the diagram ([phase-4-memory.md](docs/phase-4-memory.md)). |
 | 4.1 Tools | `core/tools`: `ToolDef { name, description, params, risk, run(args, ctx) }`; `ctx` carries `userId` and `agentId`, so tools only reach their own user's things. `runtime/pi-tools.ts` turns them into pi tools; tool calls stream as AG-UI `TOOL_CALL_*` and are saved as messages. |
-| 4.2 Tool cards | Client: tool steps render as cards in the thread. |
+| 4.2 Tool words | Every call shown in words that change tense ("Finding…" → "Found…"), made on the server: from the tool's own `activity(args)`, or from `activity` / `activity_done` arguments the model writes first. Streamed as AG-UI `CUSTOM tool.activity` from the first letters; saved in the message's metadata. |
 | 4.3 Core documents | 2.7's `memory` table becomes `memory_document` + `memory_document_version`. Shared by all your agents: `USER.md`, `GOALS.md`, `PROJECTS.md`, `PEOPLE/`; private to one: `agent/AGENT.md` and anything under `agent/`. Facts, preferences, inferences and goals in their own sections. Every write is a version, with who and why. 2.7's documents move into each agent's private folder. |
 | 4.4 Memory in the turn | The memory tool, Anthropic's shape: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`. `Memory.recall` before each turn: the documents pinned in the system prompt within a budget; what doesn't fit (and `PEOPLE/`) listed by name, read on demand. |
 | 4.5 Memory UI | Memory page: every document, shared and per agent; edit (refused if an agent wrote a newer version meanwhile), history, roll back, delete. Replaces the Memory card. |

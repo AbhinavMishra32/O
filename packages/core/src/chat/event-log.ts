@@ -26,6 +26,7 @@
  *          chat/runner.ts (reply events), server routes/stream.ts (follow)
  * Built:   save, after, messages in 3.3 · the live half in 3.4
  */
+import { EventType } from "@ag-ui/core"
 import type { DB } from "@app/db"
 import { schema } from "@app/db"
 import type {
@@ -136,8 +137,12 @@ export class EventLog {
     const messages: Message[] = []
     for (const row of rows) {
       if (row.data.type === "message.completed") {
-        // Which run it belongs to, so the apps can group a reply's messages into one turn.
-        messages.push({ ...row.data.message, metadata: { runId: row.runId } })
+        // Which run it belongs to, so the apps can group a reply's messages
+        // into one turn. Added to what the message already carries (a tool
+        // call's words), not instead of it.
+        const message = row.data.message
+        const metadata = { ...message.metadata, runId: row.runId }
+        messages.push({ ...message, metadata })
       }
     }
     return messages
@@ -273,12 +278,17 @@ export class EventLog {
       return
     }
 
-    // A saved tool call replaces the TOOL_CALL_* events that streamed it.
+    // A saved tool call replaces the TOOL_CALL_* events that streamed it,
+    // and its words (CUSTOM tool.activity), which it now carries itself.
+    // A saved result replaces the output its tool streamed (CUSTOM tool.output).
     const toolCallIds = new Set<string>()
     if (message.role === "assistant") {
       for (const toolCall of message.toolCalls ?? []) {
         toolCallIds.add(toolCall.id)
       }
+    }
+    if (message.role === "tool") {
+      toolCallIds.add(message.toolCallId)
     }
 
     const kept: LiveEvent[] = []
@@ -287,6 +297,9 @@ export class EventLog {
         continue
       }
       if ("toolCallId" in event && toolCallIds.has(event.toolCallId)) {
+        continue
+      }
+      if (event.type === EventType.CUSTOM && toolCallIds.has(event.value.toolCallId)) {
         continue
       }
       kept.push(event)

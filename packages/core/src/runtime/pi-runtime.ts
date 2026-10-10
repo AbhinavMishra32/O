@@ -21,8 +21,9 @@
  *   pi thinking_delta  (index 0) → REASONING_MESSAGE_CONTENT …
  *   pi thinking_end    (index 0) → REASONING_MESSAGE_END   + message.completed
  *   pi toolcall_start  (index 2) → TOOL_CALL_START         { toolCallId: t1, parentMessageId: a2 }
- *   pi toolcall_delta  (index 2) → TOOL_CALL_ARGS          { toolCallId: t1, delta }
- *   pi toolcall_end    (index 2) → TOOL_CALL_END           + message.completed (a2, with toolCalls)
+ *   pi toolcall_delta  (index 2) → TOOL_CALL_ARGS          { toolCallId: t1, delta }  + the call's words, live
+ *   pi toolcall_end    (index 2) → TOOL_CALL_END           + message.completed (a2, with toolCalls and words)
+ *   the tool shows progress      → CUSTOM tool.output       { toolCallId: t1, output: "10\n9" }
  *   pi runs the tool             → message.completed       { role: "tool", toolCallId: t1, content }
  *   loop ends                    → finished
  *
@@ -30,10 +31,12 @@
  * history lives in our database, so each turn we hand pi the whole
  * conversation and pi keeps nothing between turns.
  *
- * Uses:    runtime/agent-runtime.ts, runtime/pi-tools.ts, models/service.ts (forUser),
+ * How a tool call streams, words included, is in pi-tool-calls.ts.
+ *
+ * Uses:    runtime/agent-runtime.ts, runtime/pi-tools.ts, runtime/pi-tool-calls.ts, models/service.ts (forUser),
  *          pi-agent-core, pi-ai, @ag-ui/core
  * Used by: index.ts (created once), chat/runner.ts (through AgentRuntime)
- * Built:   3.1 · tools 4.1
+ * Built:   3.1 · tools 4.1 · a call's words, live tool output 4.2
  */
 import { EventType } from "@ag-ui/core"
 import type { StopReason, ToolMessage, UserMessage } from "@app/protocol"
@@ -52,6 +55,7 @@ import type {
 import { v7 as uuidv7 } from "uuid"
 import type { ModelsService } from "../models/service.ts"
 import type { AgentRuntime, RunInput, RuntimeEvent } from "./agent-runtime.ts"
+import { continueToolCall, finishToolCall, startToolCall, type ToolsByName } from "./pi-tool-calls.ts"
 import { toPiTool } from "./pi-tools.ts"
 
 /** All PiRuntime needs from ModelsService. Tests hand in pi's fake models instead. */
@@ -64,12 +68,18 @@ const DEFAULT_REASONING = "medium"
 const UNFINISHED_TOOL_CALL = "This tool call was stopped before it finished."
 
 /** A block of the reply that pi has started and not yet ended. */
-interface OpenBlock {
+export interface OpenBlock {
   /** The AG-UI message the block becomes. For a tool call, the assistant message that holds it. */
   messageId: string
   kind: "text" | "thinking" | "toolCall"
   /** Tool calls only: TOOL_CALL_START has gone out, under this id. */
   toolCallId?: string
+  /** Tool calls only: which tool. */
+  toolName?: string
+  /** Tool calls only: the arguments' JSON text so far. */
+  argumentsSoFar?: string
+  /** Tool calls only: the words last sent to the app. */
+  activity?: string
 }
 
 export class PiRuntime implements AgentRuntime {
@@ -89,8 +99,10 @@ export class PiRuntime implements AgentRuntime {
 
     // 2 + 3. Our chat and tools as pi's, into pi's loop.
     const tools: AgentTool[] = []
+    const toolsByName: ToolsByName = new Map()
     for (const tool of input.tools) {
       tools.push(toPiTool(tool, input.toolContext))
+      toolsByName.set(tool.name, tool)
     }
     const context = { messages: toPiMessages(input, model), tools }
     const config: AgentLoopConfig = {
@@ -112,18 +124,29 @@ export class PiRuntime implements AgentRuntime {
 
     for await (const event of piEvents) {
       if (event.type === "message_update") {
-        const translated = translateUpdate(event.assistantMessageEvent, openBlocks)
+        const translated = translateUpdate(event.assistantMessageEvent, openBlocks, toolsByName)
         for (const ourEvent of translated) {
           yield ourEvent
         }
         continue
       }
 
-      // pi ran a tool: its result is a message of its own.
+      // A tool showed what it has so far, while it runs.
+      if (event.type === "tool_execution_update") {
+        yield {
+          type: EventType.CUSTOM,
+          name: "tool.output",
+          value: { toolCallId: event.toolCallId, output: resultTextOf(event.partialResult) },
+        }
+        continue
+      }
+
+      // pi ran a tool: its result is a message of its own. One that came
+      // back after Stop was stopped, not failed.
       if (event.type === "tool_execution_end") {
         yield {
           type: "message.completed",
-          message: toolResultMessage(event.toolCallId, event.result, event.isError),
+          message: toolResultMessage(event.toolCallId, event.result, event.isError, signal.aborted),
         }
         continue
       }
@@ -151,7 +174,11 @@ export class PiRuntime implements AgentRuntime {
 }
 
 /** One pi stream event → the AG-UI events it means (often one, sometimes none). */
-function translateUpdate(update: AssistantMessageEvent, openBlocks: Map<number, OpenBlock>): RuntimeEvent[] {
+function translateUpdate(
+  update: AssistantMessageEvent,
+  openBlocks: Map<number, OpenBlock>,
+  tools: ToolsByName,
+): RuntimeEvent[] {
   switch (update.type) {
     case "text_start": {
       const block: OpenBlock = { messageId: uuidv7(), kind: "text" }
@@ -168,14 +195,7 @@ function translateUpdate(update: AssistantMessageEvent, openBlocks: Map<number, 
     case "toolcall_start": {
       const block: OpenBlock = { messageId: uuidv7(), kind: "toolCall" }
       openBlocks.set(update.contentIndex, block)
-      // Most providers name the call right away. If this one doesn't, the
-      // call goes out whole at toolcall_end instead of streaming.
-      const toolCall = update.partial.content[update.contentIndex]
-      if (toolCall?.type !== "toolCall" || toolCall.id === "" || toolCall.name === "") {
-        return []
-      }
-      block.toolCallId = toolCall.id
-      return [toolCallStart(toolCall, block)]
+      return startToolCall(update, block, tools)
     }
 
     case "text_delta": {
@@ -197,10 +217,10 @@ function translateUpdate(update: AssistantMessageEvent, openBlocks: Map<number, 
 
     case "toolcall_delta": {
       const block = openBlocks.get(update.contentIndex)
-      if (!block || block.toolCallId === undefined || update.delta === "") {
+      if (!block) {
         return []
       }
-      return [{ type: EventType.TOOL_CALL_ARGS, toolCallId: block.toolCallId, delta: update.delta }]
+      return continueToolCall(update, block, tools)
     }
 
     case "text_end":
@@ -219,49 +239,12 @@ function translateUpdate(update: AssistantMessageEvent, openBlocks: Map<number, 
         return []
       }
       openBlocks.delete(update.contentIndex)
-      return finishToolCall(block, update.toolCall)
+      return finishToolCall(block, update.toolCall, tools)
     }
 
     default:
       return []
   }
-}
-
-function toolCallStart(toolCall: ToolCall, block: OpenBlock): RuntimeEvent {
-  return {
-    type: EventType.TOOL_CALL_START,
-    toolCallId: toolCall.id,
-    toolCallName: toolCall.name,
-    parentMessageId: block.messageId,
-  }
-}
-
-/**
- * The model finished writing a tool call: end its live events, and hand it
- * over as an assistant message of its own. pi runs it next.
- */
-function finishToolCall(block: OpenBlock, toolCall: ToolCall): RuntimeEvent[] {
-  const events: RuntimeEvent[] = []
-  const argumentsJson = JSON.stringify(toolCall.arguments)
-
-  // It didn't stream (no id at the start): send it whole now.
-  if (block.toolCallId === undefined) {
-    events.push(toolCallStart(toolCall, block))
-    events.push({ type: EventType.TOOL_CALL_ARGS, toolCallId: toolCall.id, delta: argumentsJson })
-  }
-
-  events.push({ type: EventType.TOOL_CALL_END, toolCallId: toolCall.id })
-  events.push({
-    type: "message.completed",
-    message: {
-      id: block.messageId,
-      role: "assistant",
-      toolCalls: [
-        { id: toolCall.id, type: "function", function: { name: toolCall.name, arguments: argumentsJson } },
-      ],
-    },
-  })
-  return events
 }
 
 /**
@@ -295,24 +278,34 @@ function closeBlock(block: OpenBlock, content: string): RuntimeEvent[] {
   return events
 }
 
-/** What a tool returned, as an AG-UI tool message. An error keeps its text as `error` too. */
+/** What a tool returned, as an AG-UI tool message. An error keeps its text as `error` too; a stopped call says it was stopped instead. */
 function toolResultMessage(
   toolCallId: string,
   result: { content?: (TextContent | ImageContent)[] },
   isError: boolean,
+  stopped: boolean,
 ): ToolMessage {
+  const text = resultTextOf(result)
+  const message: ToolMessage = { id: uuidv7(), role: "tool", toolCallId, content: text }
+  if (stopped) {
+    message.metadata = { stopped: true }
+    return message
+  }
+  if (isError) {
+    message.error = text
+  }
+  return message
+}
+
+/** A tool result's text: its text parts, joined. */
+function resultTextOf(result: { content?: (TextContent | ImageContent)[] }): string {
   let text = ""
   for (const part of result.content ?? []) {
     if (part.type === "text") {
       text += part.text
     }
   }
-
-  const message: ToolMessage = { id: uuidv7(), role: "tool", toolCallId, content: text }
-  if (isError) {
-    message.error = text
-  }
-  return message
+  return text
 }
 
 /** The text of block `index` in pi's (possibly cut-off) reply. */

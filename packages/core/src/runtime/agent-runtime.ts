@@ -35,8 +35,8 @@ export interface RunInput {
   history: Message[]
   /** What the agent can do this turn. May be empty. */
   tools: ToolDef<unknown>[]
-  /** Handed to every tool call, together with the run's signal. */
-  toolContext: Omit<ToolContext, "signal">
+  /** Handed to every tool call, together with the run's signal and a way to show progress. */
+  toolContext: Omit<ToolContext, "signal" | "progress">
 }
 
 /**

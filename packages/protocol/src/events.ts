@@ -30,12 +30,30 @@
  *                then message.completed saves the call (assistant "a2" with
  *                toolCalls), and once it has run, its result (role "tool").
  *
+ *                What the call is doing, in words, streams alongside it as
+ *                AG-UI's CUSTOM event (AG-UI has no field for it), growing as
+ *                the model writes it (4.2):
+ *
+ *                  CUSTOM { name: "tool.activity", value: { toolCallId: "t1", activity: "Finding your ch" } }
+ *                  CUSTOM { name: "tool.activity", value: { toolCallId: "t1", activity: "Finding your chat model files" } }
+ *
+ *                The saved call keeps the finished words in its metadata
+ *                (`toolActivity`, see messages.ts).
+ *
+ *                While a tool runs, what it has so far streams the same way,
+ *                the whole text each time (4.2):
+ *
+ *                  CUSTOM { name: "tool.output", value: { toolCallId: "t1", output: "10\n9\n8" } }
+ *
+ *                Its saved result (role "tool") replaces it.
+ *
  * How saved events go on the wire (AG-UI's RUN_STARTED / RUN_FINISHED /
  * MESSAGES_SNAPSHOT) is decided with the stream itself, in 3.4.
  *
  * Used by: core (EventLog, Runner), the server's stream route, the client.
  */
 import type {
+  CustomEvent,
   ReasoningMessageContentEvent,
   ReasoningMessageEndEvent,
   ReasoningMessageStartEvent,
@@ -47,7 +65,7 @@ import type {
   ToolCallStartEvent,
 } from "@ag-ui/core"
 import type { RunInfo } from "./chats.ts"
-import type { Message } from "./messages.ts"
+import type { Message, ToolActivityWords } from "./messages.ts"
 
 export type SavedEventData =
   | { type: "message.completed"; message: Message }
@@ -56,7 +74,26 @@ export type SavedEventData =
   /** completed, failed or cancelled: see run.status and run.stopReason. */
   | { type: "run.finished"; run: RunInfo }
 
-/** AG-UI's streaming events: text, thinking, and tool calls. */
+/** What a tool call is doing, in words, as it streams. */
+export interface ToolActivity extends ToolActivityWords {
+  toolCallId: string
+  /** Arguments that only exist to write these words; the app hides them from the call's input. */
+  labelKeys?: string[]
+}
+
+/** A tool call's words, live. AG-UI's CUSTOM event, named "tool.activity". */
+export type ToolActivityEvent = CustomEvent & { name: "tool.activity"; value: ToolActivity }
+
+/** What a running tool has so far: the whole text each time, not a piece. */
+export interface ToolOutput {
+  toolCallId: string
+  output: string
+}
+
+/** A running tool's output, live. AG-UI's CUSTOM event, named "tool.output". */
+export type ToolOutputEvent = CustomEvent & { name: "tool.output"; value: ToolOutput }
+
+/** AG-UI's streaming events: text, thinking, tool calls, what a call is doing, and what it has so far. */
 export type LiveEventData =
   | TextMessageStartEvent
   | TextMessageContentEvent
@@ -67,6 +104,8 @@ export type LiveEventData =
   | ToolCallStartEvent
   | ToolCallArgsEvent
   | ToolCallEndEvent
+  | ToolActivityEvent
+  | ToolOutputEvent
 
 /** Which chat and run an event belongs to. Every event has these. */
 interface EventPlace {

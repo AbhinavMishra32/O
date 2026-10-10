@@ -19,6 +19,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest"
 import type { RunInput, RuntimeEvent } from "../src/runtime/agent-runtime.ts"
 import { PiRuntime } from "../src/runtime/pi-runtime.ts"
+import { createCountdownTool } from "../src/tools/countdown-tool.ts"
 import type { ToolContext, ToolDef } from "../src/tools/tool.ts"
 
 let models: MutableModels
@@ -402,5 +403,206 @@ describe("PiRuntime with tools", () => {
       { role: "toolResult", toolCallId: "t1", toolName: "echo", isError: true },
       { role: "user", content: "Never mind" },
     ])
+  })
+})
+
+describe("a tool call's words", () => {
+  /** A tool that leaves its words to the model, and remembers the arguments it got. */
+  function echoTool(received: unknown[]): ToolDef<unknown> {
+    return {
+      name: "echo",
+      description: "Says the text back.",
+      params: Type.Object({ text: Type.String() }),
+      risk: "read",
+      async run(args) {
+        received.push(args)
+        return { text: "done" }
+      },
+    }
+  }
+
+  function activityEvents(events: RuntimeEvent[]) {
+    const found = []
+    for (const event of events) {
+      if (event.type === EventType.CUSTOM) {
+        found.push(event.value)
+      }
+    }
+    return found
+  }
+
+  beforeEach(() => {
+    // Small pieces (4 characters), so the words arrive over several of them.
+    faux = fauxProvider({ provider: "faux", models: [{ id: "faux-1" }], tokenSize: { min: 1, max: 1 } })
+    models.setProvider(faux.provider)
+  })
+
+  it("streams the words the model writes, from their first letters, and saves them with the call", async () => {
+    const received: unknown[] = []
+    faux.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall(
+          "echo",
+          { activity: "Echoing your words", activity_done: "Echoed your words", text: "hi" },
+          { id: "t1" },
+        ),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Done."),
+    ])
+
+    const events = await collect(
+      runtime.run(input([userMessage("echo hi")], [echoTool(received)]), new AbortController().signal),
+    )
+
+    // First: which arguments are only words (before any arrive), then the words, growing.
+    const live = activityEvents(events)
+    expect(live[0]).toEqual({ toolCallId: "t1", activity: "", labelKeys: ["activity", "activity_done"] })
+    const written = live.slice(1).map((value) => value.activity)
+    expect(written.length).toBeGreaterThan(1)
+    expect(written.at(-1)).toBe("Echoing your words")
+    for (let index = 1; index < written.length; index++) {
+      expect(written[index]?.startsWith(written[index - 1] ?? "")).toBe(true)
+    }
+
+    // The first words go out before the call's arguments are finished.
+    const firstWords = events.findIndex(
+      (event) => event.type === EventType.CUSTOM && event.value.activity !== "",
+    )
+    const callEnd = events.findIndex((event) => event.type === EventType.TOOL_CALL_END)
+    expect(firstWords).toBeLessThan(callEnd)
+
+    // The tool only gets its own arguments.
+    expect(received).toEqual([{ text: "hi" }])
+
+    // Saved: the call without the words-arguments, the words on the message.
+    expect(completedMessages(events)[0]).toMatchObject({
+      role: "assistant",
+      toolCalls: [{ id: "t1", function: { name: "echo", arguments: '{"text":"hi"}' } }],
+      metadata: {
+        toolActivity: { t1: { activity: "Echoing your words", activityDone: "Echoed your words" } },
+      },
+    })
+  })
+
+  it("uses a tool's own words when it has them", async () => {
+    const reader: ToolDef<{ path: string }> = {
+      name: "read",
+      description: "Reads a document.",
+      params: Type.Object({ path: Type.String() }),
+      risk: "read",
+      activity(args) {
+        return { activity: `Reading ${args.path}`, activityDone: `Read ${args.path}` }
+      },
+      async run() {
+        return { text: "# USER.md" }
+      },
+    }
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("read", { path: "USER.md" }, { id: "t1" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Done."),
+    ])
+
+    const events = await collect(
+      runtime.run(
+        input([userMessage("read it")], [reader as ToolDef<unknown>]),
+        new AbortController().signal,
+      ),
+    )
+
+    expect(activityEvents(events)).toEqual([])
+    expect(completedMessages(events)[0]).toMatchObject({
+      toolCalls: [{ function: { arguments: '{"path":"USER.md"}' } }],
+      metadata: { toolActivity: { t1: { activity: "Reading USER.md", activityDone: "Read USER.md" } } },
+    })
+  })
+
+  it("still runs a call whose words the model skipped, just without them", async () => {
+    const received: unknown[] = []
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("echo", { text: "hi" }, { id: "t1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Done."),
+    ])
+
+    const events = await collect(
+      runtime.run(input([userMessage("echo hi")], [echoTool(received)]), new AbortController().signal),
+    )
+
+    expect(received).toEqual([{ text: "hi" }])
+    const call = completedMessages(events)[0]
+    expect(call).toMatchObject({ role: "assistant", toolCalls: [{ id: "t1" }] })
+    expect(call?.role === "assistant" ? call.metadata : "missing").toBeUndefined()
+  })
+})
+
+describe("a tool's live output, and Stop", () => {
+  function outputsOf(events: RuntimeEvent[]): string[] {
+    const outputs: string[] = []
+    for (const event of events) {
+      if (event.type === EventType.CUSTOM && event.name === "tool.output") {
+        outputs.push(event.value.output)
+      }
+    }
+    return outputs
+  }
+
+  it("streams what a running tool has so far, then saves its result", async () => {
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("countdown", { seconds: 3 }, { id: "t1" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Done."),
+    ])
+    const countdown = createCountdownTool({ tickMs: 1 }) as ToolDef<unknown>
+
+    const events = await collect(
+      runtime.run(input([userMessage("count down from 3")], [countdown]), new AbortController().signal),
+    )
+
+    // The whole text so far, each time.
+    expect(outputsOf(events)).toEqual(["3", "3\n2", "3\n2\n1"])
+    expect(events).toContainEqual({
+      type: EventType.CUSTOM,
+      name: "tool.output",
+      value: { toolCallId: "t1", output: "3" },
+    })
+
+    // Then the result, which is all the model reads.
+    const result = completedMessages(events).find((message) => message.role === "tool")
+    expect(result).toMatchObject({ toolCallId: "t1", content: "3\n2\n1\nDone: counted down from 3." })
+  })
+
+  it("saves a tool stopped by Stop as stopped, not failed", async () => {
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("countdown", { seconds: 30 }, { id: "t1" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Never reached."),
+    ])
+    const countdown = createCountdownTool({ tickMs: 1000 }) as ToolDef<unknown>
+    const stop = new AbortController()
+
+    // Press Stop as soon as the countdown shows its first number.
+    const events: RuntimeEvent[] = []
+    try {
+      for await (const event of runtime.run(
+        input([userMessage("count down from 30")], [countdown]),
+        stop.signal,
+      )) {
+        events.push(event)
+        if (event.type === EventType.CUSTOM && event.name === "tool.output") {
+          stop.abort()
+        }
+      }
+    } catch {
+      // After Stop, the run can end with the model's "aborted" error; the
+      // Runner counts that as cancelled. Only what was saved matters here.
+    }
+
+    const result = completedMessages(events).find((message) => message.role === "tool")
+    expect(result).toMatchObject({ toolCallId: "t1", content: "Stopped at 30.", metadata: { stopped: true } })
+    expect(result).not.toHaveProperty("error")
   })
 })

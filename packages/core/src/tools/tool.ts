@@ -11,11 +11,29 @@
  * its own user's things. Tools are ours; runtime/pi-tools.ts turns them into
  * pi's tools, so pi stays behind PiRuntime.
  *
- * Uses:    pi-ai (TSchema, TypeBox)
- * Used by: tools/memory-tool.ts, runtime/pi-tools.ts, chat/context.ts (from 4.1)
- * Built:   4.1
+ * Every call is shown in words that change once it's done (4.2):
+ *
+ *   while it runs   "Finding your chat model files"
+ *   once it worked  "Found your chat model files"
+ *
+ * A tool that always does the same kind of thing writes them itself, from its
+ * arguments (`activity`). Any other tool (a shell, a browser, a REPL) leaves
+ * them to the model: it gets two extra arguments to write them in, first, so
+ * they stream before anything else (runtime/pi-tools.ts).
+ *
+ * A tool that takes a while can show what it has so far while it runs, with
+ * `context.progress(text)`: the whole text each time. Only the final result
+ * goes back to the model.
+ *
+ *   context.progress("10")
+ *   context.progress("10\n9")
+ *   return { text: "10\n9\n…\n1\nDone." }
+ *
+ * Uses:    typebox (TObject)
+ * Used by: tools/memory-tool.ts, runtime/pi-tools.ts, runtime/pi-runtime.ts, chat/context.ts
+ * Built:   4.1 · activity, progress 4.2
  */
-import type { TSchema } from "@earendil-works/pi-ai"
+import type { TObject } from "typebox"
 
 /** Who's calling: tools only ever reach their own user's things. */
 export interface ToolContext {
@@ -25,6 +43,8 @@ export interface ToolContext {
   runId: string
   /** Stop: a long tool should give up when this aborts. */
   signal: AbortSignal
+  /** Show what the tool has so far, live, while it runs: the whole text each time. The model never sees it. */
+  progress(text: string): void
 }
 
 export interface ToolResult {
@@ -45,13 +65,27 @@ export interface ToolResult {
  */
 export type ToolRisk = "read" | "write" | "outbound" | "destructive"
 
+/** A call in words: while it runs, and once it worked. */
+export interface ToolActivityText {
+  /** "Updating USER.md" */
+  activity: string
+  /** "Updated USER.md" */
+  activityDone: string
+}
+
 export interface ToolDef<Args> {
   /** e.g. "memory". What the model calls it by. */
   name: string
   /** What the model reads to decide when to use it. */
   description: string
-  /** The arguments, as a TypeBox schema. */
-  params: TSchema
+  /** The arguments, as a TypeBox object schema. */
+  params: TObject
   risk: ToolRisk
+  /**
+   * The call in words, from its arguments, for a tool that always does the
+   * same kind of thing: ({ path }) → "Reading USER.md" / "Read USER.md".
+   * Leave it out and the model writes them instead.
+   */
+  activity?(args: Args): ToolActivityText
   run(args: Args, context: ToolContext): Promise<ToolResult>
 }

@@ -1,6 +1,6 @@
 # Phase 4 — Tools & memory
 
-**Status:** 🚧 in progress (4.0, 4.1 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
+**Status:** 🚧 in progress (4.0, 4.1, 4.2 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
 
 After this phase agents can use tools, and they remember you in Markdown documents they write themselves: what you prefer, what you're working on, who matters to you. Tell one agent and all of them know. You can read, edit and roll back every document.
 
@@ -10,7 +10,7 @@ After this phase agents can use tools, and they remember you in Markdown documen
 |---|---|---|
 | 4.0 | [Skeleton](#40--skeleton) | the whole memory contract, the core-documents part, tools: every type in its file |
 | 4.1 | [Tools](#41--tools) | `ToolDef`, tools through pi, tool calls as AG-UI events, saved as messages |
-| 4.2 | Tool cards | tool steps as cards in the thread |
+| 4.2 | [Tool words](#42--tool-words) | every call shown in words that change once it's done, streamed from the server |
 | 4.3 | Core documents | `memory_document` + versions, shared and per-agent; replaces 2.7's `memory` table |
 | 4.4 | Memory in the turn | the memory tool; `Memory.recall`; documents pinned in the system prompt |
 | 4.5 | Memory UI | read, edit, roll back, delete; who changed what |
@@ -369,7 +369,7 @@ You tell your Assistant agent: *"from now on, keep answers short"*.
 1. **Runner** starts the run, as in 3.5.
 2. **Recall:** `memory.recall({ userId, agentId }, { text, tokenBudget, excludeChatId })`. Today only the core-documents part answers: `USER.md`, `GOALS.md`, `PROJECTS.md` and the agent's `AGENT.md`, pinned. (In Phase 11 more parts answer here, and `found` fills up; nothing else changes.)
 3. **`context.ts`** builds the turn: instructions, then `formatPinned(pinned)` in the system prompt. Documents that don't fit the budget (and `PEOPLE/`) are listed by name, for the agent to `view` when it needs them. Tools: the memory tool.
-4. **pi runs.** The agent calls the memory tool: `str_replace` in `/memories/USER.md`, adding "Short answers" under *Preferences*. The tool call streams to the app as a card (4.1, 4.2) and is saved as messages.
+4. **pi runs.** The agent calls the memory tool: `str_replace` in `/memories/USER.md`, adding "Short answers" under *Preferences*. The tool call streams to the app as words, "Updating USER.md" then "Updated USER.md" (4.1, 4.2), and is saved as messages.
 5. **`CoreDocsPart.strReplace`** writes version 7 of `USER.md` in one transaction: the new content, and the old version kept with author "Assistant" and the reason.
 6. **Next turn, with any of your agents,** `USER.md` v7 is in the system prompt. Your Researcher answers short too.
 7. **On the Memory page** you see the change, who made it, and can roll it back.
@@ -494,5 +494,60 @@ Uses the Runner, event log and PiRuntime from Phase 3 unchanged in shape. The me
 
 ### What's next
 
-**4.2 Tool cards:** the thread draws a call as a card while it runs and once it's done. Opaline's AG-UI adapter already understands `TOOL_CALL_*` and tool messages, so it's mostly the card itself.
+**4.2 Tool words:** every call shown in words that change once it's done.
+
+---
+
+## 4.2 — Tool words
+
+### What it does
+
+(The deep version: [tools.md §7a](tools.md#7a-a-calls-words).)
+
+Every tool call is shown in words that change tense, like Codex and Claude Code: "Finding your chat model files" while it runs, "Found your chat model files" once it worked. The words appear as the model writes them, letter by letter, before the rest of the call. They're made on the server; the app only shows them.
+
+### How it works
+
+**Who writes the words.** A tool that always does the same kind of thing writes them itself from its arguments: `ToolDef.activity(args)` → `{ activity, activityDone }` ([tools/tool.ts](../packages/core/src/tools/tool.ts)). Any other tool (a shell, a browser, a REPL) leaves them to the model: [runtime/pi-tools.ts](../packages/core/src/runtime/pi-tools.ts) puts two optional arguments, `activity` and `activity_done`, first in its schema, and takes them out again before `run`.
+
+**Streaming them.** [runtime/pi-tool-calls.ts](../packages/core/src/runtime/pi-tool-calls.ts) keeps the call's arguments as they arrive and reads them with pi's parser for unfinished JSON. Each time `activity` grows, it sends AG-UI `CUSTOM` `tool.activity` `{ toolCallId, activity }` (AG-UI has no title field for a call):
+
+```text
+TOOL_CALL_START t1
+CUSTOM tool.activity  { activity: "",     labelKeys: ["activity", "activity_done"] }
+TOOL_CALL_ARGS  '{"activity":"Find'
+CUSTOM tool.activity  { activity: "Find" }
+TOOL_CALL_ARGS  'ing your chat model files", …'
+CUSTOM tool.activity  { activity: "Finding your chat model files" }
+TOOL_CALL_END   t1
+saved           { toolCalls: [t1 shell { command }], metadata: { toolActivity: { t1: { activity, activityDone } } } }
+```
+
+**Saving them.** The saved call's arguments don't hold the words; they're in the message's `metadata.toolActivity`, by call id. The event log drops the call's live words with its other live events, and keeps the saved metadata when it adds `runId` on read.
+
+**Showing them** (Opaline, `thread/ag-ui.ts` and `thread/tools.tsx`). `tool.activity` sets the row's `activity`; saved messages set both from the metadata. The row's title is `activityDone` once done, `activity` before, and the tool's name without words. The input shown leaves out the `labelKeys`, and reads half-written JSON as it streams. A row still running when the run ends (Stop mid-call) is marked stopped.
+
+**Live output and Stop.** A tool can show what it has so far while it runs (`context.progress(text)` → `CUSTOM tool.output`); the row shows its last line. A result that came back after Stop is saved as stopped (`metadata.stopped`), shown as "Stopped", not "Failed". Every agent has a `countdown` tool for trying this out.
+
+### The ideas in there
+
+- **One model call, both tenses.** Asking the model for both costs a few tokens. A small model writing them afterwards costs about the same, adds a request per call, and makes the words late instead of first.
+- **Schema order is streaming order.** Putting the words first is what makes the title appear before the arguments (Windsurf does the same with its `toolSummary`).
+- **The words are for people, not the tool.** They never reach `run`, and they're not saved as arguments, so replaying the history doesn't teach the model anything odd.
+- **Optional, never required.** A model that skips them gets its call run; the row shows the tool's name.
+
+### Tests
+
+- `pi-tools.test.ts`: the words-arguments go first and stay optional · a tool with its own words keeps its schema · `run` never sees the words.
+- `pi-runtime.test.ts` ("a tool call's words"): the words stream as they grow, before `TOOL_CALL_END` · the saved call has its words in metadata and not in its arguments · a tool's own words · a call without words.
+- `events.test.ts`: a saved call drops its live words · saved metadata survives with `runId`.
+- Opaline `ag-ui.test.ts` and `tools.test.ts`: live and saved words on the row, the title by status, label keys hidden, half-written arguments read.
+
+### How it fits
+
+Builds on 4.1's streaming. The memory tool (4.4) will be the first tool with its own `activity`: "Updating USER.md" / "Updated USER.md".
+
+### What's next
+
+**4.3 Core documents:** `memory_document` and its versions, shared and per agent; replaces 2.7's `memory` table.
 
