@@ -35,6 +35,7 @@ export type {
   Scope,
 } from "./part.ts"
 export {
+  AGENT_DOCUMENT,
   BY_YOU,
   type Change,
   CoreDocsPart,

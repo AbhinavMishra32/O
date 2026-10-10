@@ -31,13 +31,14 @@
  * query here is filtered by the scope's user, and private documents by its
  * agent too.
  *
- * As a memory part, recall() hands over the shared documents and this
- * agent's AGENT.md, pinned (PEOPLE/ is listed, not pinned): 4.4.
+ * As a memory part, recall() hands over the shared documents directly under
+ * /memories/ and this agent's AGENT.md, pinned (folders like PEOPLE/ are
+ * listed, not pinned).
  *
  * Uses:    part.ts, errors.ts, parts/changes.ts, @app/db (memory_document, memory_document_version), drizzle-orm
  * Used by: memory.ts, O's MemoryService (the 2.7 Memory card, until 4.5),
  *          O's memory tool (4.4), the Memory page (4.5)
- * Built:   4.3 (documents and versions) · 4.4 (recall)
+ * Built:   4.3 (documents and versions) · recall 4.4
  */
 import type { DB, DocumentOperation } from "@app/db"
 import { schema } from "@app/db"
@@ -132,9 +133,32 @@ export class CoreDocsPart implements MemoryPart {
 
   // --- As a memory part -----------------------------------------------------
 
-  /** The shared documents and this agent's AGENT.md, pinned. */
-  async recall(_scope: Scope, _query: RecallQuery): Promise<MemoryItem[]> {
-    throw new Error("not built yet: 4.4")
+  /**
+   * What's always in the agent's context, most important first: its own
+   * AGENT.md, then USER.md, GOALS.md, PROJECTS.md, then any other shared
+   * document directly under /memories/. Folders (PEOPLE/, agent/notes/…)
+   * aren't pinned: they're listed, and read when they matter.
+   */
+  async recall(scope: Scope, _query: RecallQuery): Promise<MemoryItem[]> {
+    const items: MemoryItem[] = []
+    for (const row of this.visibleRows(scope)) {
+      if (!isPinned(row.path) || row.content.trim() === "") {
+        continue
+      }
+      items.push({
+        id: row.path,
+        part: this.name,
+        kind: "document",
+        text: row.content,
+        pinned: true,
+        occurredAt: row.updatedAt,
+        sourceEventIds: [],
+      })
+    }
+
+    // Rows come by path; the sort keeps that order among the rest.
+    items.sort((a, b) => pinOrder(a.id) - pinOrder(b.id))
+    return items
   }
 
   /**
@@ -159,21 +183,8 @@ export class CoreDocsPart implements MemoryPart {
 
   /** The documents this agent can see: the shared ones and its own, by path. */
   list(scope: Scope): DocumentSummary[] {
-    const rows = this.db
-      .select()
-      .from(documents)
-      .where(
-        and(
-          eq(documents.userId, scope.userId),
-          or(isNull(documents.agentId), eq(documents.agentId, scope.agentId)),
-          isNull(documents.deletedAt),
-        ),
-      )
-      .orderBy(asc(documents.path))
-      .all()
-
     const summaries: DocumentSummary[] = []
-    for (const row of rows) {
+    for (const row of this.visibleRows(scope)) {
       summaries.push({
         path: row.path,
         shared: row.agentId === null,
@@ -422,6 +433,22 @@ export class CoreDocsPart implements MemoryPart {
 
   // --- Rows -------------------------------------------------------------------
 
+  /** The documents this agent can see, not deleted, by path. */
+  private visibleRows(scope: Scope): DocumentRow[] {
+    return this.db
+      .select()
+      .from(documents)
+      .where(
+        and(
+          eq(documents.userId, scope.userId),
+          or(isNull(documents.agentId), eq(documents.agentId, scope.agentId)),
+          isNull(documents.deletedAt),
+        ),
+      )
+      .orderBy(asc(documents.path))
+      .all()
+  }
+
   /** The document at `path` for this scope, deleted or not. */
   private findRow(scope: Scope, path: string): DocumentRow | undefined {
     const agentId = agentIdFor(scope, path)
@@ -529,6 +556,29 @@ function cleanedChange(version: VersionRow, before: string, after: string): Part
     return { patch: diffOf(before, after) }
   }
   return {}
+}
+
+/** The agent's own notes on how it works. Pinned, like the shared documents. */
+export const AGENT_DOCUMENT = "/memories/agent/AGENT.md"
+
+/** The pinned documents that come first, in this order. Any other comes after them, by path. */
+const PIN_ORDER = [AGENT_DOCUMENT, "/memories/USER.md", "/memories/GOALS.md", "/memories/PROJECTS.md"]
+
+/** AGENT.md, and shared documents directly under /memories/ (not in a folder). */
+function isPinned(path: string): boolean {
+  if (path === AGENT_DOCUMENT) {
+    return true
+  }
+  const name = path.slice(MEMORY_ROOT.length)
+  return !path.startsWith(PRIVATE_ROOT) && !name.includes("/")
+}
+
+function pinOrder(path: string): number {
+  const position = PIN_ORDER.indexOf(path)
+  if (position === -1) {
+    return PIN_ORDER.length
+  }
+  return position
 }
 
 /** Whose a path is: null for shared, the asking agent's id for /memories/agent/…. */

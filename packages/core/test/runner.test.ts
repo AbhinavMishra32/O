@@ -6,18 +6,31 @@
  */
 import { EventType } from "@ag-ui/core"
 import { schema } from "@app/db"
+import { BY_YOU, type CoreDocsPart, type Memory } from "@app/memory"
 import type { RunInfo, StreamEvent } from "@app/protocol"
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type } from "@earendil-works/pi-ai"
 import { eq } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
 import { Runner } from "../src/chat/runner.ts"
+import { createMemory, DEFAULT_MEMORY_CONFIG } from "../src/memory/create-memory.ts"
 import { PiRuntime } from "../src/runtime/pi-runtime.ts"
+import { createMemoryTool } from "../src/tools/memory-tool.ts"
 import type { ToolDef } from "../src/tools/tool.ts"
 import { createTestCore } from "./helpers.ts"
 
 /** A core whose runner talks to a fake model, and an agent set up to use it. */
-async function setup(options: { tokensPerSecond?: number; tools?: ToolDef<unknown>[] } = {}) {
+async function setup(
+  options: { tokensPerSecond?: number; tools?: ToolDef<unknown>[]; memory?: boolean } = {},
+) {
   const core = createTestCore()
+
+  // Memory, as createCore sets it up: the parts, and the memory tool.
+  let memory: Memory | undefined
+  const tools = options.tools ?? []
+  if (options.memory) {
+    memory = createMemory(core.db, DEFAULT_MEMORY_CONFIG)
+    tools.push(createMemoryTool(memory.coreDocs as CoreDocsPart))
+  }
 
   const models = createModels()
   const faux = fauxProvider({
@@ -27,7 +40,7 @@ async function setup(options: { tokensPerSecond?: number; tools?: ToolDef<unknow
   })
   models.setProvider(faux.provider)
   const runtime = new PiRuntime({ forUser: () => models })
-  const runner = new Runner(core.runs, core.events, core.agents, runtime, options.tools)
+  const runner = new Runner(core.runs, core.events, core.agents, runtime, tools, memory)
 
   const agent = await core.agents.create("alice", { name: "Researcher", instructions: "Be brief." })
   // The fake model isn't one of Alice's connected providers, so it's set directly.
@@ -38,7 +51,7 @@ async function setup(options: { tokensPerSecond?: number; tools?: ToolDef<unknow
     .run()
   const chat = core.chats.create("alice", agent.id)
 
-  return { core, runner, faux, agentId: agent.id, chatId: chat.id }
+  return { core, runner, faux, memory, agentId: agent.id, chatId: chat.id }
 }
 
 /** Resolves when the run finishes, with how it ended. Call before sending. */
@@ -297,3 +310,145 @@ async function whenRunFinished(core: ReturnType<typeof createTestCore>, runId: s
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
+
+describe("memory", () => {
+  /** The system prompt in what the model was sent. */
+  function systemPromptOf(messages: unknown[]): string {
+    const first = messages[0] as { role: string; content: string }
+    if (first.role !== "system") {
+      return ""
+    }
+    return first.content
+  }
+
+  it("puts the agent's memory in its system prompt, after its instructions", async () => {
+    const { core, runner, faux, memory, agentId, chatId } = await setup({ memory: true })
+    const coreDocs = memory?.coreDocs as CoreDocsPart
+    coreDocs.create(
+      { userId: "alice", agentId },
+      "/memories/USER.md",
+      "## Preferences\n- Short answers.",
+      BY_YOU,
+    )
+    coreDocs.create({ userId: "alice", agentId }, "/memories/PEOPLE/Sam.md", "Alice's brother.", BY_YOU)
+
+    let seen: unknown[] = []
+    faux.setResponses([
+      (context) => {
+        seen = [...context.messages]
+        return fauxAssistantMessage("Short, as you like.")
+      },
+    ])
+    const finished = whenFinished(core, "alice")
+    runner.send("alice", chatId, "hi", "client-1")
+    await finished
+
+    const prompt = systemPromptOf(seen)
+    expect(prompt.startsWith("Be brief.\n\n## Your memory")).toBe(true)
+    expect(prompt).toContain(
+      '<document path="/memories/USER.md">\n## Preferences\n- Short answers.\n</document>',
+    )
+    // PEOPLE/ is listed, not pinned.
+    expect(prompt).toContain("- /memories/PEOPLE/Sam.md")
+    expect(prompt).not.toContain("Alice's brother.")
+  })
+
+  it("tells the agent its memory is empty, so it knows it can remember", async () => {
+    const { core, runner, faux, chatId } = await setup({ memory: true })
+    let seen: unknown[] = []
+    faux.setResponses([
+      (context) => {
+        seen = [...context.messages]
+        return fauxAssistantMessage("Hi.")
+      },
+    ])
+    const finished = whenFinished(core, "alice")
+
+    runner.send("alice", chatId, "hi", "client-1")
+    await finished
+
+    expect(systemPromptOf(seen)).toContain("## Your memory\n\nNothing yet.")
+  })
+
+  it("leaves memory out of the prompt when it's off", async () => {
+    const { core, runner, faux, chatId } = await setup()
+    let seen: unknown[] = []
+    faux.setResponses([
+      (context) => {
+        seen = [...context.messages]
+        return fauxAssistantMessage("Hi.")
+      },
+    ])
+    const finished = whenFinished(core, "alice")
+
+    runner.send("alice", chatId, "hi", "client-1")
+    await finished
+
+    expect(systemPromptOf(seen)).toBe("Be brief.")
+  })
+
+  it("saves what one agent learns, with the agent and run, and another agent knows it next time", async () => {
+    const { core, runner, faux, memory, agentId, chatId } = await setup({ memory: true })
+    faux.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall(
+          "memory",
+          { command: "create", path: "/memories/USER.md", file_text: "## Preferences\n- Short answers." },
+          { id: "t1" },
+        ),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Noted."),
+    ])
+    let finished = whenFinished(core, "alice")
+    runner.send("alice", chatId, "I prefer short answers", "client-1")
+    const firstRun = await finished
+
+    // The tool call carries its words, and the document its source.
+    const call = core.chats.messages("alice", chatId)[1]
+    expect(call).toMatchObject({ metadata: { toolActivity: { t1: { activity: "Saving USER.md" } } } })
+    const coreDocs = memory?.coreDocs as CoreDocsPart
+    expect(coreDocs.history({ userId: "alice", agentId }, "/memories/USER.md")[0]).toMatchObject({
+      operation: "create",
+      agentId,
+      runId: firstRun.id,
+    })
+
+    // Another agent, another chat: it's in that agent's system prompt.
+    const other = await core.agents.create("alice", { name: "Writer" })
+    core.db
+      .update(schema.agent)
+      .set({ provider: "faux", model: "faux-1" })
+      .where(eq(schema.agent.id, other.id))
+      .run()
+    const otherChat = core.chats.create("alice", other.id)
+    let seen: unknown[] = []
+    faux.setResponses([
+      (context) => {
+        seen = [...context.messages]
+        return fauxAssistantMessage("Sure.")
+      },
+    ])
+    finished = whenFinished(core, "alice")
+    runner.send("alice", otherChat.id, "write me a poem", "client-2")
+    await finished
+
+    expect(systemPromptOf(seen)).toContain("- Short answers.")
+  })
+
+  it("answers without memory when recall fails", async () => {
+    const { core, runner, faux, memory, chatId } = await setup({ memory: true })
+    const coreDocs = memory?.coreDocs as CoreDocsPart
+    coreDocs.recall = async () => {
+      throw new Error("the disk is gone")
+    }
+    faux.setResponses([fauxAssistantMessage("Hello anyway.")])
+    const finished = whenFinished(core, "alice")
+
+    runner.send("alice", chatId, "hi", "client-1")
+    const run = await finished
+
+    expect(run).toMatchObject({ status: "completed" })
+    expect(core.chats.messages("alice", chatId).at(-1)).toMatchObject({ content: "Hello anyway." })
+  })
+})

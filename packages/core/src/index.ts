@@ -22,11 +22,14 @@ import { EventLog } from "./chat/event-log.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
+import { createMemory, DEFAULT_MEMORY_CONFIG, type MemoryConfig } from "./memory/create-memory.ts"
 import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
 import { PiRuntime } from "./runtime/pi-runtime.ts"
 import { SettingsService } from "./settings/service.ts"
 import { createCountdownTool } from "./tools/countdown-tool.ts"
+import { createMemoryTool } from "./tools/memory-tool.ts"
+import type { ToolDef } from "./tools/tool.ts"
 import { Cipher } from "./vault/cipher.ts"
 
 export interface CoreOptions {
@@ -34,6 +37,8 @@ export interface CoreOptions {
   dataDir: string
   /** Encrypts saved credentials. Must be at least 32 characters. */
   secretKey: string
+  /** Which memory parts are on. Every built one, unless told otherwise (the evals compare configurations). */
+  memory?: MemoryConfig
 }
 
 export interface Core {
@@ -59,18 +64,24 @@ export function createCore(options: CoreOptions): Core {
   const logins = new LoginService(models, readOrCreateDeviceId(dataDir))
   const settings = new SettingsService(db)
   const agents = new AgentService(db, models)
-  // Memory (Phase 4): the core documents, and the 2.7 Memory card on top of them.
-  const coreDocs = new CoreDocsPart(db)
-  const memory = new MemoryService(coreDocs, agents)
+  // Memory (Phase 4): what agents remember, and the 2.7 Memory card on the
+  // core documents (it's always there; the Memory page replaces it in 4.5).
+  const agentMemory = createMemory(db, options.memory ?? DEFAULT_MEMORY_CONFIG)
+  const memory = new MemoryService(agentMemory.coreDocs ?? new CoreDocsPart(db), agents)
 
   // Chat (Phase 3): see docs/phase-3-chat.md for how these connect.
   const events = new EventLog(db)
   const chats = new ChatService(db, agents, events)
   const runs = new RunService(db, chats, events)
   const runtime = new PiRuntime(models)
-  // Every agent gets the same tools for now. The countdown is for trying tools out.
-  const tools = [createCountdownTool()]
-  const runner = new Runner(runs, events, agents, runtime, tools)
+  // Every agent gets the same tools for now: memory, when it's on, and the
+  // countdown, for trying tools out.
+  const tools: ToolDef<unknown>[] = []
+  if (agentMemory.coreDocs) {
+    tools.push(createMemoryTool(agentMemory.coreDocs))
+  }
+  tools.push(createCountdownTool())
+  const runner = new Runner(runs, events, agents, runtime, tools, agentMemory)
 
   return { dataDir, db, agents, memory, chats, runs, events, runner, models, logins, settings }
 }

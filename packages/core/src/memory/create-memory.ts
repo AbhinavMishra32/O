@@ -15,7 +15,7 @@
  * Built:   4.4
  */
 import type { DB } from "@app/db"
-import type { Memory } from "@app/memory"
+import { CoreDocsPart, Memory, type MemoryParts } from "@app/memory"
 
 /** The parts O knows how to make. Phase 11 adds more names here. */
 export type MemoryPartName = "coreDocs"
@@ -28,6 +28,10 @@ export interface MemoryConfig {
 /** What O runs with unless told otherwise: every part that's built. */
 export const DEFAULT_MEMORY_CONFIG: MemoryConfig = { parts: ["coreDocs"] }
 
-export function createMemory(_db: DB, _config: MemoryConfig): Memory {
-  throw new Error("not built yet: 4.4")
+export function createMemory(db: DB, config: MemoryConfig): Memory {
+  const parts: MemoryParts = {}
+  if (config.parts.includes("coreDocs")) {
+    parts.coreDocs = new CoreDocsPart(db)
+  }
+  return new Memory(parts)
 }

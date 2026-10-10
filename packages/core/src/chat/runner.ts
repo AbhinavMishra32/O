@@ -6,7 +6,7 @@
  * many chats at once). For each run:
  *
  *   1. markRunning                         run.started → the apps
- *   2. buildRunInput                       instructions + the chat so far + tools
+ *   2. recall + buildRunInput              instructions + memory + the chat so far + tools
  *   3. runtime.run(input, signal)          the agent loop (pi), tools included
  *        AG-UI streaming events          → events.live   (pushed, not saved)
  *        message.completed               → events.save   (saved, then pushed):
@@ -21,12 +21,16 @@
  * their models at once. In Phase 9 runners move to their own processes.
  *
  * Uses:    chat/run-service.ts, chat/event-log.ts, chat/context.ts,
- *          agents/service.ts, runtime/agent-runtime.ts, tools/tool.ts
+ *          agents/service.ts, runtime/agent-runtime.ts, tools/tool.ts, @app/memory (Memory)
  * Used by: index.ts, server routes/chats.ts (send), routes/runs.ts (cancel),
  *          server index.ts (start)
- * Built:   3.5 · tools 4.1
+ * Memory never blocks a reply: if recall fails, the agent answers without
+ * it and the error is logged.
+ *
+ * Built:   3.5 · tools 4.1 · memory 4.4
  */
-import type { RunInfo, StopReason } from "@app/protocol"
+import { Memory, type Recalled } from "@app/memory"
+import type { Message, RunInfo, StopReason } from "@app/protocol"
 import type { AgentService } from "../agents/service.ts"
 import type { AgentRuntime } from "../runtime/agent-runtime.ts"
 import type { ToolDef } from "../tools/tool.ts"
@@ -39,8 +43,10 @@ export class Runner {
   private events: EventLog
   private agents: AgentService
   private runtime: AgentRuntime
-  /** What every agent can do. Empty until the memory tool (4.4). */
+  /** What every agent can do. */
   private tools: ToolDef<unknown>[]
+  /** What every agent remembers. No parts: no memory. */
+  private memory: Memory
 
   /** The runs going right now, by run id, so Stop can abort them. */
   private running = new Map<string, AbortController>()
@@ -51,12 +57,14 @@ export class Runner {
     agents: AgentService,
     runtime: AgentRuntime,
     tools: ToolDef<unknown>[] = [],
+    memory: Memory = new Memory({}),
   ) {
     this.runs = runs
     this.events = events
     this.agents = agents
     this.runtime = runtime
     this.tools = tools
+    this.memory = memory
   }
 
   /** Called once when the server starts: clean up after a crash, then start queued runs. */
@@ -110,7 +118,8 @@ export class Runner {
       const agent = this.agents.get(run.userId, run.agentId)
       // This run's message and everything before it; not messages still queued after it.
       const history = this.events.messages(run.chatId, run.id)
-      const input = buildRunInput(run, agent, history, this.tools)
+      const memory = await this.recall(run, history)
+      const input = buildRunInput(run, agent, history, this.tools, memory)
 
       let stopReason: StopReason = "end_turn"
       for await (const event of this.runtime.run(input, controller.signal)) {
@@ -148,6 +157,42 @@ export class Runner {
       this.wake()
     }
   }
+
+  /** What the agent remembers for this run. Undefined when memory is off or recall failed. */
+  private async recall(run: RunRecord, history: Message[]): Promise<Recalled | undefined> {
+    if (this.memory.all().length === 0) {
+      return undefined
+    }
+
+    try {
+      return await this.memory.recall(
+        { userId: run.userId, agentId: run.agentId },
+        { text: lastUserText(history), tokenBudget: MEMORY_TOKEN_BUDGET, excludeChatId: run.chatId },
+      )
+    } catch (error) {
+      console.error(`Runner: memory recall failed for run ${run.id}; answering without it`, error)
+      return undefined
+    }
+  }
+}
+
+/**
+ * How much memory may go into a turn, in tokens: about 64 KB of documents.
+ * For scale: Claude Code loads the first 25 KB of its MEMORY.md, Codex 32 KiB
+ * of AGENTS.md by default (64 KiB in its docs' example of raising it). It's in
+ * the system prompt, which providers cache, so a big one stays cheap.
+ */
+const MEMORY_TOKEN_BUDGET = 16_000
+
+/** The text of the latest user message: what memory is recalled for. */
+function lastUserText(history: Message[]): string {
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index]
+    if (message?.role === "user" && typeof message.content === "string") {
+      return message.content
+    }
+  }
+  return ""
 }
 
 function messageOf(error: unknown): string {
