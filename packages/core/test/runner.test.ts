@@ -7,21 +7,27 @@
 import { EventType } from "@ag-ui/core"
 import { schema } from "@app/db"
 import type { RunInfo, StreamEvent } from "@app/protocol"
-import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai"
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type } from "@earendil-works/pi-ai"
 import { eq } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
 import { Runner } from "../src/chat/runner.ts"
 import { PiRuntime } from "../src/runtime/pi-runtime.ts"
+import type { ToolDef } from "../src/tools/tool.ts"
 import { createTestCore } from "./helpers.ts"
 
 /** A core whose runner talks to a fake model, and an agent set up to use it. */
-async function setup(options: { tokensPerSecond?: number } = {}) {
+async function setup(options: { tokensPerSecond?: number; tools?: ToolDef<unknown>[] } = {}) {
   const core = createTestCore()
 
   const models = createModels()
-  const faux = fauxProvider({ provider: "faux", models: [{ id: "faux-1" }], ...options })
+  const faux = fauxProvider({
+    provider: "faux",
+    models: [{ id: "faux-1" }],
+    tokensPerSecond: options.tokensPerSecond,
+  })
   models.setProvider(faux.provider)
-  const runner = new Runner(core.runs, core.events, core.agents, new PiRuntime({ forUser: () => models }))
+  const runtime = new PiRuntime({ forUser: () => models })
+  const runner = new Runner(core.runs, core.events, core.agents, runtime, options.tools)
 
   const agent = await core.agents.create("alice", { name: "Researcher", instructions: "Be brief." })
   // The fake model isn't one of Alice's connected providers, so it's set directly.
@@ -55,6 +61,35 @@ function recordEvents(core: ReturnType<typeof createTestCore>, userId: string): 
 }
 
 describe("answering a message", () => {
+  it("runs the tools the agent calls, and saves each call and its result in the chat", async () => {
+    const clock: ToolDef<unknown> = {
+      name: "clock",
+      description: "The time.",
+      params: Type.Object({}),
+      risk: "read",
+      async run() {
+        return { text: "It's 9:00." }
+      },
+    }
+    const { core, runner, faux, chatId } = await setup({ tools: [clock] })
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("clock", {}, { id: "t1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("It's nine."),
+    ])
+    const finished = whenFinished(core, "alice")
+
+    runner.send("alice", chatId, "what time is it?", "client-1")
+    const run = await finished
+
+    expect(run).toMatchObject({ status: "completed", stopReason: "end_turn" })
+    expect(core.chats.messages("alice", chatId)).toMatchObject([
+      { role: "user", content: "what time is it?" },
+      { role: "assistant", toolCalls: [{ id: "t1", function: { name: "clock" } }] },
+      { role: "tool", toolCallId: "t1", content: "It's 9:00." },
+      { role: "assistant", content: "It's nine." },
+    ])
+  })
+
   it("streams the reply live, saves it, and completes the run", async () => {
     const { core, runner, faux, chatId } = await setup()
     faux.setResponses([fauxAssistantMessage("Hello!")])

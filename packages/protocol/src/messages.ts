@@ -8,15 +8,26 @@
  *   agent:  { role: "reasoning", content: "They said hi." }    ← its thinking
  *           { role: "assistant", content: "Hello!" }           ← its text
  *
- * Tool calls (Phase 4) attach to an assistant message as `toolCalls`, and
- * their results are `role: "tool"` messages.
+ * A tool call is an assistant message of its own, with `toolCalls` and no
+ * text; its result is a `role: "tool"` message naming the call (4.1):
+ *
+ *   agent:  { role: "assistant", toolCalls: [{ id: "t1", function: { name: "memory", arguments: "{…}" } }] }
+ *   tool:   { role: "tool", toolCallId: "t1", content: "Saved." }
  *
  * Used by: events.ts (message.completed), core (EventLog, Runner, PiRuntime),
  * and the client's chat thread.
  */
-import type { AssistantMessage, ReasoningMessage, UserMessage } from "@ag-ui/core"
+import type {
+  ToolMessage as AGUIToolMessage,
+  AssistantMessage,
+  ReasoningMessage,
+  UserMessage,
+} from "@ag-ui/core"
 
 export type { AssistantMessage, ReasoningMessage, UserMessage }
 
+/** A tool's result. AG-UI also allows a list of parts; ours are always text. */
+export type ToolMessage = AGUIToolMessage & { content: string }
+
 /** The kinds of AG-UI message a chat holds today. */
-export type Message = UserMessage | AssistantMessage | ReasoningMessage
+export type Message = UserMessage | AssistantMessage | ReasoningMessage | ToolMessage

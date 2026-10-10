@@ -142,6 +142,34 @@ describe("replies still being written", () => {
     core.events.endLive(runId)
     expect(core.events.liveSoFar("alice")).toEqual([])
   })
+
+  it("forgets a tool call's live events once the call is saved", async () => {
+    const { core, chatId, runId } = await setup()
+
+    core.events.live("alice", chatId, runId, {
+      type: EventType.TOOL_CALL_START,
+      toolCallId: "t1",
+      toolCallName: "memory",
+      parentMessageId: "a1",
+    })
+    core.events.live("alice", chatId, runId, {
+      type: EventType.TOOL_CALL_ARGS,
+      toolCallId: "t1",
+      delta: "{}",
+    })
+    core.events.live("alice", chatId, runId, { type: EventType.TOOL_CALL_END, toolCallId: "t1" })
+    expect(core.events.liveSoFar("alice")).toHaveLength(3)
+
+    core.events.save("alice", chatId, runId, {
+      type: "message.completed",
+      message: {
+        id: "a1",
+        role: "assistant",
+        toolCalls: [{ id: "t1", type: "function", function: { name: "memory", arguments: "{}" } }],
+      },
+    })
+    expect(core.events.liveSoFar("alice")).toEqual([])
+  })
 })
 
 describe("following the stream", () => {

@@ -1,6 +1,6 @@
 # Phase 4 — Tools & memory
 
-**Status:** 📝 designed, not started · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
+**Status:** 🚧 in progress (4.0, 4.1 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
 
 After this phase agents can use tools, and they remember you in Markdown documents they write themselves: what you prefer, what you're working on, who matters to you. Tell one agent and all of them know. You can read, edit and roll back every document.
 
@@ -9,7 +9,7 @@ After this phase agents can use tools, and they remember you in Markdown documen
 | # | Substep | What |
 |---|---|---|
 | 4.0 | [Skeleton](#40--skeleton) | the whole memory contract, the core-documents part, tools: every type in its file |
-| 4.1 | Tools | `ToolDef`, tools through pi, tool calls as AG-UI events, saved as messages |
+| 4.1 | [Tools](#41--tools) | `ToolDef`, tools through pi, tool calls as AG-UI events, saved as messages |
 | 4.2 | Tool cards | tool steps as cards in the thread |
 | 4.3 | Core documents | `memory_document` + versions, shared and per-agent; replaces 2.7's `memory` table |
 | 4.4 | Memory in the turn | the memory tool; `Memory.recall`; documents pinned in the system prompt |
@@ -440,3 +440,59 @@ Changed, not new: `runtime/agent-runtime.ts` and `pi-runtime.ts` (tools, 4.1), `
 ### What's next
 
 **4.1 Tools:** the agent can call tools. The memory tool (4.4) is the first one.
+
+---
+
+## 4.1 — Tools
+
+### What it does
+
+(The deep version, every step and every file: [tools.md](tools.md).)
+
+Agents can call tools. The model asks for one, pi runs it, the result goes back to the model, and the model carries on, as many times as it needs within one turn. Every call streams to the app as it's written and is saved in the chat like any other message. No agent has a tool yet: the first one, the memory tool, arrives in 4.4. So nothing changes in the app today; the tests prove the whole path.
+
+### How it works
+
+The runner hands each turn its tools ([chat/context.ts](../packages/core/src/chat/context.ts)): the list from the Runner's constructor (empty for now) and the run's place, `{ userId, agentId, chatId, runId }`.
+
+[runtime/pi-tools.ts](../packages/core/src/runtime/pi-tools.ts) turns each of our `ToolDef`s into pi's `AgentTool`: `run(args, context)` becomes `execute(toolCallId, args, signal)`, and `{ text, isError }` becomes pi's result. pi validates the model's arguments against the TypeBox schema before calling it.
+
+[runtime/pi-runtime.ts](../packages/core/src/runtime/pi-runtime.ts) translates. Say the model calls `clock`, then answers:
+
+```text
+pi toolcall_start  (index 0)  → TOOL_CALL_START  { toolCallId: t1, toolCallName: "clock", parentMessageId: a1 }
+pi toolcall_delta  (index 0)  → TOOL_CALL_ARGS   { toolCallId: t1, delta: "{}" }
+pi toolcall_end    (index 0)  → TOOL_CALL_END    { toolCallId: t1 }
+                                message.completed  { id: a1, role: "assistant", toolCalls: [t1: clock {}] }
+pi runs clock                 → message.completed  { role: "tool", toolCallId: t1, content: "It's 9:00." }
+pi text_start …    (next reply) TEXT_MESSAGE_START … message.completed { role: "assistant", content: "It's nine." }
+```
+
+The Runner needed no new code for this: it already saves every `message.completed` and pushes every live event.
+
+**Saved replaces live, for tool calls too** ([chat/event-log.ts](../packages/core/src/chat/event-log.ts)). Text deltas name their message; a tool call's events name the call. So when an assistant message with `toolCalls` is saved, the event log drops the live `TOOL_CALL_*` events of those calls, and a device that reconnects gets the saved call, not a replay of its pieces.
+
+**History goes back to pi in pi's shape.** AG-UI keeps a tool call as an assistant message of its own; pi wants one assistant message per model reply, with the call inside, then a `toolResult` naming the tool. `toPiMessages` joins them back, and looks up each result's tool name from its call.
+
+### The ideas in there
+
+- **A tool call is a message of its own.** It's what AG-UI does with every block, and it's what lets the thread draw a call as soon as it starts, then settle it when it's saved.
+- **A tool that throws is just an error the model reads.** pi catches it and tells the model (`isError`); the turn goes on, and the model can try something else. Only the model failing fails a run.
+- **Every call needs an answer.** Providers refuse a history with a tool call that has no result. Stop (or a crash) can leave one, so `answerUnfinishedToolCalls` adds a result saying it was stopped. A call cut off while its arguments were still streaming is never saved at all: half the arguments aren't a call.
+- **Our tool results are text.** AG-UI allows a list of parts; `@app/protocol` narrows `ToolMessage.content` to a string, which is what we produce and what Opaline's thread draws.
+- **Tools can't reach other users' things,** because every call carries the run's `userId` and `agentId` from the server, never from the model.
+
+### Tests
+
+- `pi-runtime.test.ts`: a tool runs with the model's arguments and the run's place; the call streams by its id and is saved, then its result, then the answer · a failing tool becomes an error the model sees, and the turn goes on · earlier calls and results go back to the model in one reply, with the tool's name · a call stopped before it ran gets an answer.
+- `events.test.ts`: a saved tool call replaces its live events.
+- `runner.test.ts`: through the real runner, the call and its result end up in the chat's messages.
+
+### How it fits
+
+Uses the Runner, event log and PiRuntime from Phase 3 unchanged in shape. The memory tool (4.4) is the first `ToolDef`; Sentinel (Phase 7) will check every call by its `risk` before `run`.
+
+### What's next
+
+**4.2 Tool cards:** the thread draws a call as a card while it runs and once it's done. Opaline's AG-UI adapter already understands `TOOL_CALL_*` and tool messages, so it's mostly the card itself.
+

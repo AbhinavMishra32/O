@@ -6,10 +6,11 @@
  * many chats at once). For each run:
  *
  *   1. markRunning                         run.started → the apps
- *   2. buildRunInput                       instructions + the chat so far
- *   3. runtime.run(input, signal)          the agent loop (pi)
+ *   2. buildRunInput                       instructions + the chat so far + tools
+ *   3. runtime.run(input, signal)          the agent loop (pi), tools included
  *        AG-UI streaming events          → events.live   (pushed, not saved)
- *        message.completed               → events.save   (saved, then pushed)
+ *        message.completed               → events.save   (saved, then pushed):
+ *                                          text, thinking, tool calls, tool results
  *   4. finish                              run.finished → the apps
  *   5. wake                                start whatever was waiting
  *
@@ -20,14 +21,15 @@
  * their models at once. In Phase 9 runners move to their own processes.
  *
  * Uses:    chat/run-service.ts, chat/event-log.ts, chat/context.ts,
- *          agents/service.ts, runtime/agent-runtime.ts
+ *          agents/service.ts, runtime/agent-runtime.ts, tools/tool.ts
  * Used by: index.ts, server routes/chats.ts (send), routes/runs.ts (cancel),
  *          server index.ts (start)
- * Built:   3.5
+ * Built:   3.5 · tools 4.1
  */
 import type { RunInfo, StopReason } from "@app/protocol"
 import type { AgentService } from "../agents/service.ts"
 import type { AgentRuntime } from "../runtime/agent-runtime.ts"
+import type { ToolDef } from "../tools/tool.ts"
 import { buildRunInput } from "./context.ts"
 import type { EventLog } from "./event-log.ts"
 import { type RunRecord, type RunService, toRunInfo } from "./run-service.ts"
@@ -37,15 +39,24 @@ export class Runner {
   private events: EventLog
   private agents: AgentService
   private runtime: AgentRuntime
+  /** What every agent can do. Empty until the memory tool (4.4). */
+  private tools: ToolDef<unknown>[]
 
   /** The runs going right now, by run id, so Stop can abort them. */
   private running = new Map<string, AbortController>()
 
-  constructor(runs: RunService, events: EventLog, agents: AgentService, runtime: AgentRuntime) {
+  constructor(
+    runs: RunService,
+    events: EventLog,
+    agents: AgentService,
+    runtime: AgentRuntime,
+    tools: ToolDef<unknown>[] = [],
+  ) {
     this.runs = runs
     this.events = events
     this.agents = agents
     this.runtime = runtime
+    this.tools = tools
   }
 
   /** Called once when the server starts: clean up after a crash, then start queued runs. */
@@ -99,7 +110,7 @@ export class Runner {
       const agent = this.agents.get(run.userId, run.agentId)
       // This run's message and everything before it; not messages still queued after it.
       const history = this.events.messages(run.chatId, run.id)
-      const input = buildRunInput(run.userId, agent, history)
+      const input = buildRunInput(run, agent, history, this.tools)
 
       let stopReason: StopReason = "end_turn"
       for await (const event of this.runtime.run(input, controller.signal)) {

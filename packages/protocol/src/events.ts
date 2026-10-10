@@ -21,6 +21,15 @@
  *                When a message ends, a saved message.completed with the
  *                same id holds its full content.
  *
+ *                A tool call streams by its toolCallId instead (4.1):
+ *
+ *                  TOOL_CALL_START { toolCallId: "t1", toolCallName: "memory", parentMessageId: "a2" }
+ *                  TOOL_CALL_ARGS  { toolCallId: "t1", delta: "{\"command\":" }
+ *                  TOOL_CALL_END   { toolCallId: "t1" }
+ *
+ *                then message.completed saves the call (assistant "a2" with
+ *                toolCalls), and once it has run, its result (role "tool").
+ *
  * How saved events go on the wire (AG-UI's RUN_STARTED / RUN_FINISHED /
  * MESSAGES_SNAPSHOT) is decided with the stream itself, in 3.4.
  *
@@ -33,6 +42,9 @@ import type {
   TextMessageContentEvent,
   TextMessageEndEvent,
   TextMessageStartEvent,
+  ToolCallArgsEvent,
+  ToolCallEndEvent,
+  ToolCallStartEvent,
 } from "@ag-ui/core"
 import type { RunInfo } from "./chats.ts"
 import type { Message } from "./messages.ts"
@@ -44,7 +56,7 @@ export type SavedEventData =
   /** completed, failed or cancelled: see run.status and run.stopReason. */
   | { type: "run.finished"; run: RunInfo }
 
-/** AG-UI's streaming events for text and thinking. Tool calls join in Phase 4. */
+/** AG-UI's streaming events: text, thinking, and tool calls. */
 export type LiveEventData =
   | TextMessageStartEvent
   | TextMessageContentEvent
@@ -52,6 +64,9 @@ export type LiveEventData =
   | ReasoningMessageStartEvent
   | ReasoningMessageContentEvent
   | ReasoningMessageEndEvent
+  | ToolCallStartEvent
+  | ToolCallArgsEvent
+  | ToolCallEndEvent
 
 /** Which chat and run an event belongs to. Every event has these. */
 interface EventPlace {

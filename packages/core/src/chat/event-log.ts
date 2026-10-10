@@ -10,7 +10,9 @@
  *               saving it. While the run is going, its events are kept in
  *               memory, so a device that connects mid-reply can catch up.
  *               Once a message is saved (message.completed), its live events
- *               are dropped: the saved message replaces them.
+ *               are dropped: the saved message replaces them. Text and
+ *               thinking deltas name their message; a tool call's events
+ *               name the call, which the saved message lists in toolCalls.
  *
  * A device follows its user's events with follow(lastId): first the saved
  * events it missed, then the replies still being written, then everything new.
@@ -84,7 +86,7 @@ export class EventLog {
   publish(userId: string, event: SavedEvent): void {
     // A saved message replaces the live events that wrote it.
     if (event.type === "message.completed") {
-      this.forgetLiveEventsOf(event.runId, event.message.id)
+      this.forgetLiveEventsOf(event.runId, event.message)
     }
     this.push(userId, event)
   }
@@ -265,17 +267,29 @@ export class EventLog {
   }
 
   /** Drops the live events of one message of a run, once the message is saved. */
-  private forgetLiveEventsOf(runId: string, messageId: string): void {
+  private forgetLiveEventsOf(runId: string, message: Message): void {
     const run = this.runsInProgress.get(runId)
     if (!run) {
       return
     }
 
+    // A saved tool call replaces the TOOL_CALL_* events that streamed it.
+    const toolCallIds = new Set<string>()
+    if (message.role === "assistant") {
+      for (const toolCall of message.toolCalls ?? []) {
+        toolCallIds.add(toolCall.id)
+      }
+    }
+
     const kept: LiveEvent[] = []
     for (const event of run.events) {
-      if (event.messageId !== messageId) {
-        kept.push(event)
+      if ("messageId" in event && event.messageId === message.id) {
+        continue
       }
+      if ("toolCallId" in event && toolCallIds.has(event.toolCallId)) {
+        continue
+      }
+      kept.push(event)
     }
     run.events = kept
   }
