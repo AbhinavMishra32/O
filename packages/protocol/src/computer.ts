@@ -15,6 +15,11 @@
  *   computer → server   reply     { id: 7, result: { exitCode: 0 } }  (exactly one, last)
  *   server → computer   cancel    { id: 7 }                          (Stop: kill it, then reply)
  *
+ * The computer proves who it is when it connects, with a bearer token in the
+ * WebSocket request: a cloud computer's own token, or your session in the
+ * desktop app. A wrong one closes the line with COMPUTER_CLOSE_UNAUTHORIZED,
+ * and the computer stops trying.
+ *
  * Every request names a method, and ComputerMethods says what each takes and
  * answers, so both sides are checked against the same table.
  *
@@ -25,6 +30,9 @@
 
 /** Bump when a change would break older computers. They say theirs in hello. */
 export const COMPUTER_PROTOCOL_VERSION = 1
+
+/** The server closes with this when the token is wrong: trying again won't help. */
+export const COMPUTER_CLOSE_UNAUTHORIZED = 4401
 
 /** What a computer can do. The tools offer only what the computer says it can. */
 export type ComputerCapability = "shell" | "files" | "screen"
@@ -76,7 +84,7 @@ export interface ComputerError {
   /** What went wrong, in words the model can act on: "No such file: notes.md". */
   message: string
   /** For code that needs to tell errors apart. */
-  code?: "not_found" | "denied" | "cancelled" | "failed"
+  code?: "not_found" | "denied" | "cancelled" | "unsupported" | "failed"
 }
 
 /** Everything the server sends to a computer. */

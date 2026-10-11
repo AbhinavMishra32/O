@@ -1,6 +1,6 @@
 # Phase 5 — Computers
 
-**Status:** in progress (5.1 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
+**Status:** in progress (5.2 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
 
 After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser on a screen of their own. You can watch live and take over.
 
@@ -8,7 +8,7 @@ After this phase your agents have a real computer to work on. Each user gets a *
 |---|---|---|
 | 5.0 | [Skeleton](#50--skeleton) | the computer protocol, `MachineProvider`, the computer program: every type in its file |
 | 5.1 | [Computer table](#51--computer-table) | `computer` rows: one cloud computer per user, desktops, tokens |
-| 5.2 | Computer program | dial out, hello, answer requests, reconnect |
+| 5.2 | [Computer program](#52--computer-program) | dial out, hello, answer requests, reconnect |
 | 5.3 | Hub | the computers online now; request, stream, cancel |
 | 5.4 | Cloud provider | Docker first, then E2B or Daytona; persistent disk; stop when idle, start on demand |
 | 5.5 | Shell and files | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` |
@@ -249,3 +249,80 @@ Every method takes the userId and filters by it, so someone else's computer is "
 ### What's next
 
 **5.2 Computer program:** `packages/computer` comes alive. It dials the server, says hello, answers requests and reconnects when the line drops. That's the other end of the wire the hub (5.3) will hold.
+
+---
+
+## 5.2 — Computer program
+
+### What it does
+
+`packages/computer` now works. Given a server address, a token and some handlers, it dials in, says hello, answers requests (streaming output, Stop, refusals) and reconnects when the line drops. The handlers themselves (shell, files, screen) are still stubs: they come in 5.5–5.6. There's no server end yet either (5.3), so the tests use a small fake one.
+
+### How it works
+
+**[connection.ts](../packages/computer/src/connection.ts)** holds the line:
+
+```text
+new WebSocket(url, { headers: { Authorization: "Bearer <token>" } })
+  open      → send hello { os, arch, hostname, home, capabilities }
+  welcome   → connected; the wait between tries goes back to the start
+  request / cancel → handed to serve.ts
+  close     → tell serve.ts (it stops what was running)
+              code 4401 (token refused) → stop for good
+              anything else → wait, then connect again
+```
+
+The wait doubles after each failure (1 s, 2 s, 4 s … up to 30 s) and is a random point in the upper half of that.
+
+**[serve.ts](../packages/computer/src/serve.ts)** answers:
+
+```text
+request { id: 7, method: "shell.run", params }
+  no handler for that method   → reply { id: 7, error: { code: "unsupported" } }
+  approve(request) says no     → reply { id: 7, error: { code: "denied" } }     (your Mac, 5.8)
+  handler(params, { signal, chunk })
+    chunk("…")                 → chunk { id: 7, data: "…" }   any number of times
+    returns                    → reply { id: 7, result }
+    throws HandlerError        → reply { id: 7, error: { message, code } }       as the handler said
+    throws after Stop          → reply { id: 7, error: { code: "cancelled" } }
+cancel { id: 7 }               → aborts that handler's signal
+line drops                     → aborts every handler still running
+```
+
+**Capabilities come from the handlers.** `hello.capabilities` lists `shell` if there's a `shell.run` handler, `files` if there's `files.read`, and `screen` if there's `screen.open`. [handlers/index.ts](../packages/computer/src/handlers/index.ts) picks them: `computerHandlers({ home, screen: true })` on a cloud computer, `screen: false` on a Mac.
+
+**[apps/computer/src/main.ts](../apps/computer/src/main.ts)** is the cloud computer's entry. It reads `O_SERVER_URL` and `O_COMPUTER_TOKEN`, serves, logs when the line comes and goes, and exits if the token is refused.
+
+### The ideas in there
+
+- **Dial out, always.** The computer opens the connection, so a VM with no public address or a laptop behind a router works without any port opened.
+- **Exponential backoff with jitter.** Doubling stops a dead server being hammered. The random part spreads out a thousand computers that all lost the server at once, so they don't all come back in the same second (the "thundering herd").
+- **Request ids.** Many requests can run at once on one socket; the id ties every chunk and the reply to its request.
+- **An `AbortSignal` per request.** Stop, a dropped line and (later) timeouts all become the same thing for a handler: its signal aborts.
+- **A refused token is final.** Retrying with the same wrong token can't work. The server closes with code 4401 (WebSocket codes 4000–4999 are free for apps), and the program stops.
+- **The `ws` library** for the connection. Node's built-in WebSocket can send headers too, but its types don't say so, and the server side (5.3) will use `ws` anyway.
+
+### Tests
+
+[serve.test.ts](../packages/computer/test/serve.test.ts), against a fake server:
+- it dials in with its token and says what it can do;
+- it streams a request's output, then replies once;
+- a missing handler is `unsupported`, and a handler's own error passes through as it is;
+- Stop cancels a request;
+- `approve` is asked, and a no is `denied`;
+- a dropped line reconnects, says hello again, and stops what was running;
+- a refused token stops the retries;
+- the waits double, stay in the upper half, and never pass the maximum.
+
+### Reading order
+
+1. [packages/protocol/src/computer.ts](../packages/protocol/src/computer.ts): the messages again, plus `COMPUTER_CLOSE_UNAUTHORIZED` and the `unsupported` code.
+2. [packages/computer/src/connection.ts](../packages/computer/src/connection.ts): `connect`, `receive`, `dropped`, then `retryDelay`.
+3. [packages/computer/src/serve.ts](../packages/computer/src/serve.ts): `serveComputer`, then `answer` → `run` → `errorOf`, then `helloFor`.
+4. [packages/computer/src/handlers/index.ts](../packages/computer/src/handlers/index.ts): which handlers a computer gets.
+5. [apps/computer/src/main.ts](../apps/computer/src/main.ts): the cloud computer's entry.
+6. [packages/computer/test/serve.test.ts](../packages/computer/test/serve.test.ts): the fake server, then each test.
+
+### What's next
+
+**5.3 Hub:** the server's end of the line. It accepts computers on `/api/computers/connect`, checks their token (5.1), keeps track of who's online, sends requests, collects chunks and replies, and cancels on Stop. After 5.3 the server can run something on a real connected computer.

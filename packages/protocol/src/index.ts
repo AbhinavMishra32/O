@@ -1,7 +1,7 @@
 /**
  * Every shape that crosses a wire between the server and the apps.
  *
- * Only types live here, no code (one version number aside). The server, core and the client all import
+ * Only types live here, no code (a few constants aside). The server, core and the client all import
  * from this one place, so the two sides can't drift apart. Messages and live
  * events are AG-UI's (@ag-ui/core), the open standard for agent ↔ UI streams.
  *

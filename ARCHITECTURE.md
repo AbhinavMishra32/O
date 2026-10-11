@@ -260,7 +260,8 @@ src/index.ts        exports; the cloud provider (E2B or Daytona) joins in 5.4
 src/serve.ts        serveComputer: connect, answer requests (approve first, on your Mac)
 src/connection.ts   the WebSocket to the server: hello, reconnect with backoff
 src/handler.ts      Handler, HandlerError
-src/handlers/       shell.ts, files.ts, screen.ts (one display per agent, VNC for watching)
+src/handlers/       shell.ts, files.ts, screen.ts (one display per agent, VNC for watching);
+                    index.ts picks them (computerHandlers)
 ```
 
 ### `packages/core` — the brain
