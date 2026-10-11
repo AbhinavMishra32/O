@@ -5,6 +5,7 @@
  *   computers.cloud("alice")                        her cloud computer, made the first time it's asked for
  *   computers.issueCloudToken("alice")              a new token for it (the old one stops working)
  *   computers.authenticate(token)                   which computer is dialling in with this token
+ *   computers.connected(identity, "linux")          it's in: its OS and last-seen time, and its name
  *   computers.registerDesktop("alice", { deviceId, name, os })   her Mac, from the desktop app
  *   computers.setPolicy("alice", macId, "always")   what her Mac may do without asking
  *
@@ -17,8 +18,8 @@
  * (SHA-256 is enough here: the token is random, not a password someone chose.)
  *
  * Uses:    @app/db (computer table)
- * Used by: index.ts (core.computers); later the hub (5.3), the provider (5.4), the tools (5.5)
- * Built:   5.1
+ * Used by: index.ts (core.computers), apps/server (computer-socket.ts); later the provider (5.4), the tools (5.5)
+ * Built:   5.1 · connected 5.3
  */
 import { createHash, randomBytes } from "node:crypto"
 import type { DB, DesktopPolicy } from "@app/db"
@@ -115,6 +116,13 @@ export class ComputerService {
       .where(eq(table.id, cloud.id))
       .run()
     return token
+  }
+
+  /** A computer just connected: remember its OS and when. Returns its name, for the welcome. */
+  connected(identity: ComputerIdentity, os: string): string {
+    const row = this.row(identity.userId, identity.computerId)
+    this.db.update(table).set({ os, lastSeenAt: new Date() }).where(eq(table.id, row.id)).run()
+    return row.name
   }
 
   /** The computer this token belongs to, or null if none does. */

@@ -18,9 +18,12 @@
     "better-auth": "^1.7.7",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.12",
+    "ws": "^8.22.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@app/computer": "workspace:*",
+    "@types/ws": "^8.18.1",
     "vitest": "^5.0.3"
   }
 }

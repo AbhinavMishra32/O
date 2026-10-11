@@ -319,6 +319,7 @@ src/http/errors.ts         thrown errors → JSON (400 / 404 / 409 / 500)
 src/routes/agents.ts       GET/POST /api/agents · GET/PATCH/DELETE /api/agents/:id
 src/routes/memory.ts       GET /api/agents/:id/memory · GET/PUT/DELETE /api/agents/:id/memory/:name
 src/routes/providers.ts    GET /api/providers · PUT/DELETE /api/providers/:id/key
+src/computer-socket.ts     /api/computers/connect: computers dial in (WebSocket): token, hello, hub
 src/routes/models.ts       GET /api/models
 src/routes/settings.ts     GET /api/settings · PUT /api/settings/default-model
 src/routes/logins.ts       POST /api/logins · GET /api/logins/:id · POST …/answer · DELETE

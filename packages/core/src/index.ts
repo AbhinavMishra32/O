@@ -9,6 +9,7 @@
  *   core.events     the record of every chat, and the live push to the apps
  *   core.runner     answers messages: queues runs, runs the agent loop, Stop
  *   core.computers  each user's computers: their cloud computer and desktops
+ *   core.hub        the computers connected now, and requests to them
  *   core.models     providers, API keys, which models a user can use
  *   core.logins     subscription sign-in (ChatGPT, Claude, Copilot)
  *   core.settings   per-user preferences
@@ -21,6 +22,7 @@ import { ChatService } from "./chat/chat-service.ts"
 import { EventLog } from "./chat/event-log.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
+import { ComputerHub } from "./computers/hub.ts"
 import { ComputerService } from "./computers/service.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
 import { createMemory, DEFAULT_MEMORY_CONFIG, type MemoryConfig } from "./memory/create-memory.ts"
@@ -53,6 +55,7 @@ export interface Core {
   events: EventLog
   runner: Runner
   computers: ComputerService
+  hub: ComputerHub
   models: ModelsService
   logins: LoginService
   settings: SettingsService
@@ -88,13 +91,36 @@ export function createCore(options: CoreOptions): Core {
 
   // Computers (Phase 5): where agents work. See docs/phase-5-computers.md.
   const computers = new ComputerService(db)
+  const hub = new ComputerHub()
 
-  return { dataDir, db, agents, memory, chats, runs, events, runner, computers, models, logins, settings }
+  return {
+    dataDir,
+    db,
+    agents,
+    memory,
+    chats,
+    runs,
+    events,
+    runner,
+    computers,
+    hub,
+    models,
+    logins,
+    settings,
+  }
 }
 
 export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "@app/memory"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export type { RunRecord } from "./chat/run-service.ts"
+export {
+  type AttachedComputer,
+  CLOSE_REPLACED,
+  type ComputerLink,
+  ComputerRequestError,
+  type OnlineComputer,
+  type RequestOptions,
+} from "./computers/hub.ts"
 export type { ComputerIdentity, ComputerInfo, DesktopHello } from "./computers/service.ts"
 export { ConflictError, InvalidRequestError, NotFoundError } from "./errors.ts"
 export type {

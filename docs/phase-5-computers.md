@@ -1,6 +1,6 @@
 # Phase 5 — Computers
 
-**Status:** in progress (5.2 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
+**Status:** in progress (5.3 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
 
 After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser on a screen of their own. You can watch live and take over.
 
@@ -9,7 +9,7 @@ After this phase your agents have a real computer to work on. Each user gets a *
 | 5.0 | [Skeleton](#50--skeleton) | the computer protocol, `MachineProvider`, the computer program: every type in its file |
 | 5.1 | [Computer table](#51--computer-table) | `computer` rows: one cloud computer per user, desktops, tokens |
 | 5.2 | [Computer program](#52--computer-program) | dial out, hello, answer requests, reconnect |
-| 5.3 | Hub | the computers online now; request, stream, cancel |
+| 5.3 | [Hub](#53--hub) | the computers online now; request, stream, cancel |
 | 5.4 | Cloud provider | Docker first, then E2B or Daytona; persistent disk; stop when idle, start on demand |
 | 5.5 | Shell and files | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` |
 | 5.6 | Screen | one screen per agent; the `screen` tool for computer use |
@@ -326,3 +326,85 @@ line drops                     → aborts every handler still running
 ### What's next
 
 **5.3 Hub:** the server's end of the line. It accepts computers on `/api/computers/connect`, checks their token (5.1), keeps track of who's online, sends requests, collects chunks and replies, and cancels on Stop. After 5.3 the server can run something on a real connected computer.
+
+---
+
+## 5.3 — Hub
+
+### What it does
+
+The server's end of the line. A cloud computer with a valid token can now dial in to `/api/computers/connect`, and core can send it requests and get answers back, with output streaming as it comes. No agent uses it yet: the tools arrive in 5.5. Desktops will dial in here too in 5.8.
+
+### How it works
+
+**[computer-socket.ts](../apps/server/src/computer-socket.ts)** (server) takes the connection:
+
+```text
+HTTP upgrade on /api/computers/connect, "Authorization: Bearer <token>"
+  core.computers.authenticate(token)
+    null   → accept, then close 4401        (the program stops trying, 5.2)
+  first message within 10 s
+    not a hello, or another protocol version → close 4400
+  hello  → core.computers.connected(…)      OS and last-seen saved, name returned
+         → core.hub.attach(identity, hello, link)
+         → welcome { computerId, name }
+  later messages → attached.receive(message)
+  close          → attached.detach()
+every 30 s: ping; no pong since the last ping → cut it (a lid shut, a VM gone)
+```
+
+It's plain `ws` on the HTTP server's upgrade event, outside Hono. Computers aren't signed-in users, so none of the API's middleware applies to them. [index.ts](../apps/server/src/index.ts) turns it on next to the HTTP API, on the same port.
+
+**[hub.ts](../packages/core/src/computers/hub.ts)** (core) keeps one connection per computer:
+
+```text
+hub.request("dana", cloudId, "shell.run", { command: "ls" }, { signal, onChunk, timeoutMs })
+  not connected, or not Dana's   → rejects "offline"
+  request { id: 12 } sent; waits in `pending` under id 12
+  chunk { id: 12 }   → onChunk(data)
+  reply { id: 12 }   → resolves with result, or rejects with the computer's error (ComputerRequestError)
+  signal aborts      → cancel { id: 12 } sent, rejects "cancelled" at once
+  timeoutMs passes   → the same, "timeout"
+  computer goes away → every pending request rejects "offline"
+```
+
+If the same computer connects again while its old line is still open (it lost the line before the server noticed), the new connection wins: the old one is closed with 4000 and its requests fail.
+
+### The ideas in there
+
+- **The hub doesn't know about WebSockets.** It gets a `link` (`send`, `close`) and is handed what arrives. So it's tested with plain objects, and the transport could change without touching it.
+- **Stop doesn't wait for the computer.** The agent should stop at once. The cancel still goes to the computer, which kills the process. If its reply comes later, it's for an id nobody's waiting on, and it's dropped.
+- **Request ids only go up, across every computer**, so a late reply can never be mistaken for a newer request.
+- **Heartbeats.** TCP can stay "open" for a long time after the other side is gone. A ping every 30 s, and cutting what didn't answer, keeps "online" honest.
+- **Refuse after accepting.** A browser-style client can't see an HTTP 401 on a WebSocket upgrade: it only sees a failed connection, and would retry. Accepting and then closing with 4401 tells it why.
+- **Someone else's computer looks offline**, the same rule as "not found" in the API: ids reveal nothing.
+
+### Tests
+
+- [hub.test.ts](../packages/core/test/hub.test.ts), the hub on its own:
+  - who's online, and whose;
+  - request → chunks → reply;
+  - the computer's own errors pass through;
+  - Stop sends a cancel and doesn't wait;
+  - timeouts;
+  - a late reply is ignored;
+  - a computer going away fails what was waiting;
+  - someone else's computer is offline;
+  - a newer connection replaces an older one.
+- [apps/server/test/computers.test.ts](../apps/server/test/computers.test.ts), the real program from 5.2 against the real server:
+  - it connects with a token from 5.1 and runs a request through the hub, output and all;
+  - another user can't reach it;
+  - a wrong token is refused and it stops trying;
+  - it goes offline when it disconnects.
+
+### Reading order
+
+1. [apps/server/src/computer-socket.ts](../apps/server/src/computer-socket.ts): `acceptComputers` (token, upgrade, heartbeat), then `greet` (hello → attach → welcome).
+2. [packages/core/src/computers/hub.ts](../packages/core/src/computers/hub.ts): `attach`, then `request` (and its `finish` / `giveUp`), then `receive` → `settle`, then `drop`.
+3. [packages/core/src/computers/service.ts](../packages/core/src/computers/service.ts): the new `connected`.
+4. [apps/server/src/index.ts](../apps/server/src/index.ts): where it's switched on.
+5. [packages/core/test/hub.test.ts](../packages/core/test/hub.test.ts), then [apps/server/test/computers.test.ts](../apps/server/test/computers.test.ts).
+
+### What's next
+
+**5.4 Cloud provider:** booting the cloud computer for real. `DockerProvider` first: our image with the computer program in it, started with a fresh token, stopped when idle with its disk kept, and started again on the next request. Then the cloud provider (E2B or Daytona), checked and chosen at that point.
