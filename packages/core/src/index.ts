@@ -10,6 +10,7 @@
  *   core.runner     answers messages: queues runs, runs the agent loop, Stop
  *   core.computers  each user's computers: their cloud computer and desktops
  *   core.hub        the computers connected now, and requests to them
+ *   core.machines   cloud computers started when needed, stopped when idle
  *   core.models     providers, API keys, which models a user can use
  *   core.logins     subscription sign-in (ChatGPT, Claude, Copilot)
  *   core.settings   per-user preferences
@@ -22,6 +23,7 @@ import { ChatService } from "./chat/chat-service.ts"
 import { EventLog } from "./chat/event-log.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
+import { CloudMachines, type CloudSetup } from "./computers/cloud-machines.ts"
 import { ComputerHub } from "./computers/hub.ts"
 import { ComputerService } from "./computers/service.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
@@ -43,6 +45,8 @@ export interface CoreOptions {
   secretKey: string
   /** Which memory parts are on. Every built one, unless told otherwise (the evals compare configurations). */
   memory?: MemoryConfig
+  /** How cloud computers are booted. Leave it out and there are none (agents can't use a cloud computer). */
+  computers?: CloudSetup
 }
 
 export interface Core {
@@ -56,6 +60,7 @@ export interface Core {
   runner: Runner
   computers: ComputerService
   hub: ComputerHub
+  machines: CloudMachines
   models: ModelsService
   logins: LoginService
   settings: SettingsService
@@ -92,6 +97,7 @@ export function createCore(options: CoreOptions): Core {
   // Computers (Phase 5): where agents work. See docs/phase-5-computers.md.
   const computers = new ComputerService(db)
   const hub = new ComputerHub()
+  const machines = new CloudMachines(computers, hub, options.computers ?? null)
 
   return {
     dataDir,
@@ -104,6 +110,7 @@ export function createCore(options: CoreOptions): Core {
     runner,
     computers,
     hub,
+    machines,
     models,
     logins,
     settings,
@@ -113,6 +120,7 @@ export function createCore(options: CoreOptions): Core {
 export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "@app/memory"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export type { RunRecord } from "./chat/run-service.ts"
+export { BOOT_TIMEOUT_MS, type CloudSetup, IDLE_STOP_MS } from "./computers/cloud-machines.ts"
 export {
   type AttachedComputer,
   CLOSE_REPLACED,

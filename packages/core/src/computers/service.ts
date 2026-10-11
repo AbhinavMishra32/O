@@ -8,6 +8,7 @@
  *   computers.connected(identity, "linux")          it's in: its OS and last-seen time, and its name
  *   computers.registerDesktop("alice", { deviceId, name, os })   her Mac, from the desktop app
  *   computers.setPolicy("alice", macId, "always")   what her Mac may do without asking
+ *   computers.machine / saveMachine                 which provider machine a cloud computer runs on (5.4)
  *
  * Computers belong to the user. Every method takes the userId of whoever is
  * asking and only touches that user's computers; someone else's computer is
@@ -18,8 +19,8 @@
  * (SHA-256 is enough here: the token is random, not a password someone chose.)
  *
  * Uses:    @app/db (computer table)
- * Used by: index.ts (core.computers), apps/server (computer-socket.ts); later the provider (5.4), the tools (5.5)
- * Built:   5.1 · connected 5.3
+ * Used by: index.ts (core.computers), apps/server (computer-socket.ts), computers/cloud-machines.ts
+ * Built:   5.1 · connected 5.3 · machine, saveMachine 5.4
  */
 import { createHash, randomBytes } from "node:crypto"
 import type { DB, DesktopPolicy } from "@app/db"
@@ -54,6 +55,12 @@ export interface DesktopHello {
   /** "Abhinav's MacBook Pro" */
   name: string
   os: string
+}
+
+/** The provider machine a cloud computer runs on. Both null until it's first booted. */
+export interface MachineRecord {
+  provider: string | null
+  machineId: string | null
 }
 
 /** Who a token belongs to. */
@@ -116,6 +123,21 @@ export class ComputerService {
       .where(eq(table.id, cloud.id))
       .run()
     return token
+  }
+
+  /** Which provider machine this cloud computer runs on. */
+  machine(userId: string, computerId: string): MachineRecord {
+    const row = this.row(userId, computerId)
+    return { provider: row.provider, machineId: row.machineId }
+  }
+
+  saveMachine(userId: string, computerId: string, machine: MachineRecord): void {
+    const row = this.row(userId, computerId)
+    this.db
+      .update(table)
+      .set({ provider: machine.provider, machineId: machine.machineId })
+      .where(eq(table.id, row.id))
+      .run()
   }
 
   /** A computer just connected: remember its OS and when. Returns its name, for the welcome. */

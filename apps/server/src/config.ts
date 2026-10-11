@@ -38,6 +38,16 @@ export const config = {
 
   /** Apps allowed to call the API from a browser engine: web (dev), desktop (dev), desktop (packaged). */
   clientOrigins: readClientOrigins(),
+
+  /** How cloud computers are booted: "docker" (development, self-hosting) or "none". */
+  computerProvider: process.env.COMPUTER_PROVIDER ?? "docker",
+
+  /** The computer image a new cloud computer boots (apps/computer: pnpm --filter @app/computer-program image). */
+  computerImage: process.env.COMPUTER_IMAGE ?? brand.dockerImage,
+
+  /** Where a cloud computer dials in, as it sees the server. A container reaches this machine as host.docker.internal. */
+  computerServerUrl:
+    process.env.COMPUTER_SERVER_URL ?? `ws://host.docker.internal:${port}/api/computers/connect`,
 }
 
 /** A comma-separated list, e.g. "http://localhost:5173, app://desktop". */

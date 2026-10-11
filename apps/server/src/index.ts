@@ -17,3 +17,6 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 // Computers dial in over WebSocket on the same port (Phase 5). The server is
 // plain HTTP/1.1 (we don't ask Hono for HTTP/2), so it's a node:http Server.
 acceptComputers(server as Server)
+
+// Stop cloud computers nobody has used in a while (their disks stay).
+core.machines.startIdleStops()

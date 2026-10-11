@@ -16,7 +16,7 @@
  * talks to) once its program says hello.
  *
  * Uses:    nothing
- * Used by: docker.ts (and the cloud provider, 5.4), O's core: computers/service.ts
+ * Used by: docker.ts (and the cloud provider), O's core: computers/service.ts
  * Built:   5.4
  */
 
@@ -27,8 +27,12 @@ export interface MachineSpec {
   env: Record<string, string>
 }
 
-/** Where a machine is in its life, as the provider sees it. */
-export type MachineState = "starting" | "running" | "stopping" | "stopped" | "error"
+/**
+ * Where a machine is in its life, as the provider sees it. "gone": the
+ * provider has no such machine (someone deleted it outside O); a new one is
+ * made in its place.
+ */
+export type MachineState = "starting" | "running" | "stopping" | "stopped" | "error" | "gone"
 
 export interface MachineInfo {
   /** The provider's id for it. */

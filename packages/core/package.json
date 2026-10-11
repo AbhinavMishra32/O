@@ -13,6 +13,7 @@
     "@ag-ui/core": "^1.0.2",
     "@app/brand": "workspace:*",
     "@app/db": "workspace:*",
+    "@app/machines": "workspace:*",
     "@app/memory": "workspace:*",
     "@app/protocol": "workspace:*",
     "@earendil-works/pi-agent-core": "^1.0.4",

@@ -4,9 +4,14 @@
   "type": "module",
   "scripts": {
     "start": "node src/main.ts",
+    "build": "tsdown",
+    "image": "tsdown && docker build --tag o-computer --file image/Dockerfile .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@app/computer": "workspace:*"
+  },
+  "devDependencies": {
+    "tsdown": "^0.23.0"
   }
 }

@@ -6,7 +6,7 @@
  *   1. CORS          only our own apps may call the API from a browser engine
  *   2. Public        health check, and Better Auth (sign up, sign in, sign out)
  *   3. requireUser   from here on, a signed-in user is required
- *   4. User routes   agents, memory, chats, runs, the live stream,
+ *   4. User routes   agents, memory, chats, computers, runs, the live stream,
  *                    providers, models, settings, subscription sign-in
  *
  * If a route throws, `handleError` turns it into a JSON error response.
@@ -20,6 +20,7 @@ import { requireUser } from "./http/require-user.ts"
 import type { AppEnv } from "./http/types.ts"
 import { agentRoutes } from "./routes/agents.ts"
 import { agentChatRoutes, chatRoutes } from "./routes/chats.ts"
+import { computerRoutes } from "./routes/computers.ts"
 import { loginRoutes } from "./routes/logins.ts"
 import { memoryRoutes } from "./routes/memory.ts"
 import { modelRoutes } from "./routes/models.ts"
@@ -55,6 +56,7 @@ app.route("/api/agents/:agentId/chats", agentChatRoutes)
 app.route("/api/agents", agentRoutes)
 app.route("/api/memory", memoryRoutes)
 app.route("/api/chats", chatRoutes)
+app.route("/api/computers", computerRoutes)
 app.route("/api/runs", runRoutes)
 app.route("/api/stream", streamRoutes)
 app.route("/api/providers", providerRoutes)

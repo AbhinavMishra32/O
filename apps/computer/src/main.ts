@@ -32,7 +32,7 @@ serveComputer({
     if (status === "connected") {
       console.log(`Connected as ${welcome?.name ?? "this computer"}.`)
     } else if (status === "disconnected") {
-      console.log("Lost the server. Reconnecting…")
+      console.log("Disconnected from the server.")
     } else {
       console.error("The server refused this computer's token.")
       process.exit(1)

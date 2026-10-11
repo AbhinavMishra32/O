@@ -26,6 +26,10 @@ importers:
       '@app/computer':
         specifier: workspace:*
         version: link:../../packages/computer
+    devDependencies:
+      tsdown:
+        specifier: ^0.23.0
+        version: 0.23.0(tsx@4.23.15)(typescript@7.0.2)
 
   apps/desktop:
     dependencies:
@@ -75,6 +79,9 @@ importers:
       '@app/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@app/machines':
+        specifier: workspace:*
+        version: link:../../packages/machines
       '@app/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -204,6 +211,9 @@ importers:
       '@app/db':
         specifier: workspace:*
         version: link:../db
+      '@app/machines':
+        specifier: workspace:*
+        version: link:../machines
       '@app/memory':
         specifier: workspace:*
         version: link:../memory
@@ -252,7 +262,11 @@ importers:
         specifier: ^0.31.11
         version: 0.31.11
 
-  packages/machines: {}
+  packages/machines:
+    devDependencies:
+      vitest:
+        specifier: ^5.0.3
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.2(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
   packages/memory:
     dependencies:

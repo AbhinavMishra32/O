@@ -166,4 +166,39 @@ describe("the hub", () => {
     })
     await expect(answer).resolves.toMatchObject({ exitCode: 0 })
   })
+
+  it("waits for a computer to come online, but only its own user's", async () => {
+    const hub = new ComputerHub()
+    let online = false
+    const waiting = hub.waitUntilOnline("alice", "c1", 1000).then(() => {
+      online = true
+    })
+
+    hub.attach({ computerId: "c1", userId: "bob" }, HELLO, fakeLink().link)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(online).toBe(false)
+
+    hub.attach(ALICE_CLOUD, HELLO, fakeLink().link)
+    await waiting
+    expect(online).toBe(true)
+  })
+
+  it("stops waiting after the time it was given", async () => {
+    const hub = new ComputerHub()
+    await expect(hub.waitUntilOnline("alice", "c1", 10)).rejects.toMatchObject({ code: "offline" })
+  })
+
+  it("calls a computer idle once nothing has run on it for a while", async () => {
+    const { hub, line, computer } = attachAlice()
+    const now = Date.now()
+    expect(hub.idle(60_000, now)).toEqual([])
+    expect(hub.idle(60_000, now + 60_000).map((online) => online.computerId)).toEqual(["c1"])
+
+    // While a request is running it's never idle.
+    const answer = hub.request("alice", "c1", "shell.run", { command: "sleep 100" })
+    expect(hub.idle(60_000, now + 600_000)).toEqual([])
+    computer.receive({ type: "reply", id: lastRequestId(line.sent), result: { exitCode: 0, killed: false } })
+    await answer
+    expect(hub.idle(60_000, Date.now() + 1000)).toEqual([])
+  })
 })

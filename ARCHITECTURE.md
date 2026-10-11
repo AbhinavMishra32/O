@@ -281,8 +281,8 @@ src/messaging/direct.ts     agent → agent DM: deliver to target inbox, tag sen
 src/messaging/groups.ts     group chats: members, who responds (@mention / coordinator), hop limit
 
 src/computers/hub.ts        the computers online now: request/response by id, streamed chunks, cancel
-src/computers/service.ts    a user's computers: the cloud one made on first use, started on demand,
-                            stopped when idle; desktops and their policy
+src/computers/service.ts    a user's computers: the cloud one made on first use; desktops and their policy
+src/computers/cloud-machines.ts  the cloud computer's machine: booted on demand, stopped when idle
 
 src/sentinel/policy.ts      rules: allow / deny / needs you (by tool risk + args)
 src/sentinel/approvals.ts   pause the turn, emit approval.requested, resume on answer
@@ -365,7 +365,8 @@ vite.config.ts              dev proxy /api → server
 ### `apps/computer` — on a cloud computer
 ```
 src/main.ts         reads O_SERVER_URL and O_COMPUTER_TOKEN, runs serveComputer
-image/              our computer image: Linux, a desktop, a browser, this program (5.4)
+image/Dockerfile    our computer image: Node, git, a user "agent", the bundled program
+tsdown.config.ts    bundles the program into dist/main.mjs
 ```
 
 ---

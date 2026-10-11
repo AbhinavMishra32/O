@@ -1,6 +1,6 @@
 # Phase 5 — Computers
 
-**Status:** in progress (5.3 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
+**Status:** in progress (5.4: Docker done; cloud provider next) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
 
 After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser on a screen of their own. You can watch live and take over.
 
@@ -10,7 +10,7 @@ After this phase your agents have a real computer to work on. Each user gets a *
 | 5.1 | [Computer table](#51--computer-table) | `computer` rows: one cloud computer per user, desktops, tokens |
 | 5.2 | [Computer program](#52--computer-program) | dial out, hello, answer requests, reconnect |
 | 5.3 | [Hub](#53--hub) | the computers online now; request, stream, cancel |
-| 5.4 | Cloud provider | Docker first, then E2B or Daytona; persistent disk; stop when idle, start on demand |
+| 5.4 | [Cloud provider](#54--cloud-provider) | Docker first, then E2B or Daytona; persistent disk; stop when idle, start on demand |
 | 5.5 | Shell and files | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` |
 | 5.6 | Screen | one screen per agent; the `screen` tool for computer use |
 | 5.7 | Watch and take over | the live screen in the app; take over, hand back |
@@ -408,3 +408,255 @@ If the same computer connects again while its old line is still open (it lost th
 ### What's next
 
 **5.4 Cloud provider:** booting the cloud computer for real. `DockerProvider` first: our image with the computer program in it, started with a fresh token, stopped when idle with its disk kept, and started again on the next request. Then the cloud provider (E2B or Daytona), checked and chosen at that point.
+
+---
+
+## 5.4 — Cloud provider
+
+### What it does
+
+Your cloud computer now really boots. The first time something needs it, O makes a machine for it: for now a Docker container on the server's computer, from our image. The machine starts the computer program, which dials in (5.2–5.3). When nothing has been asked of it for 15 minutes it's stopped, keeping its disk, and the next request starts it again. The cloud provider (E2B or Daytona) plugs into the same `MachineProvider` next.
+
+### The architecture, in plain words
+
+There are three layers, and each only talks to the one below it.
+
+1. **`CloudMachines` decides.** It's the only part that knows the rules: the cloud computer must be running when someone needs it, and stopped after 15 quiet minutes. It never runs a Docker command and never touches a socket. It asks the others.
+2. **Three helpers do one thing each:**
+   - `ComputerService` remembers: which machine the computer runs on, and its token (the database row).
+   - `ComputerHub` knows what's happening right now: whether the computer is connected, whether it's busy, and when it last did anything. It can also wait until a computer connects.
+   - `MachineProvider` boots machines: create, start, stop, destroy, info.
+3. **`DockerProvider` is one `MachineProvider`.** It turns those five verbs into `docker` commands. A cloud provider will be another class with the same five verbs. Nothing above it changes.
+
+**What lasts where:**
+- The database row says which machine is Dana's.
+- The Docker volumes hold her files.
+- The hub's memory holds who's connected now, and forgets it on restart.
+
+The machine itself is disposable. It can be stopped, started, or even deleted and made again, and nothing is lost.
+
+**Who starts what:**
+- **Startup:** the server builds the provider from its config (`COMPUTER_PROVIDER`) and starts the once-a-minute idle check.
+- **On demand:** a route (later, an agent's tool) calls `ensureRunning` when it needs the computer.
+- **Connecting:** the computer program inside the machine dials in on its own (5.2–5.3). That hello is what finishes `ensureRunning`.
+
+### Classes
+
+```mermaid
+classDiagram
+  direction LR
+
+  class CloudMachines {
+    -computers: ComputerService
+    -hub: ComputerHub
+    -setup: CloudSetup or null
+    -starting: Map~computerId, Promise~
+    +ensureRunning(userId) ComputerInfo
+    +stop(userId)
+    +stopIdle(now)
+    +startIdleStops() stop function
+    -boot(userId, computerId)
+    -create(userId, computerId, setup)
+  }
+
+  class CloudSetup {
+    +provider: MachineProvider
+    +serverUrl: string
+  }
+
+  class MachineProvider {
+    <<interface>>
+    +kind: string
+    +create(spec) MachineInfo
+    +start(id)
+    +stop(id)
+    +destroy(id)
+    +info(id) MachineInfo
+  }
+
+  class DockerProvider {
+    +kind = "docker"
+    -image: string
+    -run: DockerRunner
+  }
+
+  class MachineSpec {
+    +name: string
+    +env: O_SERVER_URL, O_COMPUTER_TOKEN
+  }
+
+  class MachineInfo {
+    +id: string
+    +state: starting, running, stopping, stopped, error or gone
+  }
+
+  class ComputerService {
+    +cloud(userId) ComputerInfo
+    +issueCloudToken(userId) token
+    +machine(userId, id) MachineRecord
+    +saveMachine(userId, id, MachineRecord)
+    +authenticate(token) ComputerIdentity
+    +connected(identity, os) name
+  }
+
+  class ComputerHub {
+    -connections: Map~computerId, Connection~
+    -waiters: Map~computerId, Set~
+    +attach(identity, hello, link)
+    +isOnline(userId, id) boolean
+    +request(userId, id, method, params)
+    +idle(idleMs, now) OnlineComputer[]
+    +waitUntilOnline(userId, id, timeoutMs)
+    -wakeWaiters(identity)
+  }
+
+  class Connection {
+    +computer: OnlineComputer
+    +pending: Map~id, PendingRequest~
+    +lastActiveAt: ms
+  }
+
+  CloudMachines --> ComputerService : reads and saves the machine
+  CloudMachines --> ComputerHub : online? idle? wait for hello
+  CloudMachines --> CloudSetup
+  CloudSetup --> MachineProvider
+  DockerProvider ..|> MachineProvider : implements
+  MachineProvider ..> MachineSpec : create takes
+  MachineProvider ..> MachineInfo : returns
+  ComputerHub *-- Connection : one per computer
+```
+
+`apps/server` creates the `DockerProvider` (in `core.ts`, from `COMPUTER_PROVIDER`). Its routes call `CloudMachines`, and its WebSocket hands connections to `ComputerHub`.
+
+### First use, in order
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Route as POST /cloud/start
+  participant CM as CloudMachines
+  participant CS as ComputerService
+  participant Docker as DockerProvider
+  participant Hub as ComputerHub
+  participant Box as container: computer program
+
+  Route->>CM: ensureRunning("dana")
+  CM->>CS: cloud("dana")
+  CM->>Hub: isOnline? (no)
+  Note over CM: nothing in `starting`: this call boots,<br/>its promise goes into `starting`
+  CM->>CS: machine() → none yet
+  CM->>CS: issueCloudToken() → token (only its hash is stored)
+  CM->>Docker: create({ name, env: server URL + token })
+  Docker->>Box: docker run … -v home -v workspace o-computer
+  CM->>CS: saveMachine(docker, o-computer-c1)
+  CM->>Hub: waitUntilOnline(90 s)
+  Box->>Hub: dials in with the token, hello (5.2–5.3) → attach
+  Hub-->>CM: wakeWaiters → resolved
+  Note over CM: `starting` cleared
+  CM-->>Route: the connected computer
+```
+
+The next time, step 5 finds the machine. `info` says `stopped`, and `start` replaces steps 6–9. A second caller during a boot skips everything and awaits the promise in `starting`.
+
+### A machine's life
+
+```mermaid
+stateDiagram-v2
+  [*] --> NoMachine
+  NoMachine --> Running : ensureRunning → create (docker run)
+  Running --> Stopped : 15 quiet minutes (stopIdle) or Stop → docker stop
+  Stopped --> Running : ensureRunning → start (docker start)
+  Running --> Gone : deleted outside O (docker rm)
+  Stopped --> Gone : deleted outside O
+  Gone --> Running : ensureRunning → create again, same name, same volumes
+  Running --> [*] : destroy (container and volumes)
+  Stopped --> [*] : destroy
+```
+
+The volumes (`home`, `workspace`) live through every arrow except `destroy`.
+
+### How it works
+
+**The image** ([apps/computer/image/Dockerfile](../apps/computer/image/Dockerfile)):
+
+```text
+pnpm --filter @app/computer-program image
+  tsdown         bundles the computer program and `ws` into dist/main.mjs (no node_modules needed)
+  docker build   node:26-slim + git, curl, python3 + a normal user "agent" + the bundle → image "o-computer"
+```
+
+**The provider** ([packages/machines/src/docker.ts](../packages/machines/src/docker.ts)) runs the `docker` command:
+
+```text
+create   docker run -d --name o-computer-<id> -e O_SERVER_URL=… -e O_COMPUTER_TOKEN=…
+                    -v o-computer-<id>-home:/home/agent -v o-computer-<id>-workspace:/workspace
+                    --add-host host.docker.internal:host-gateway o-computer
+start    docker start o-computer-<id>
+stop     docker stop  o-computer-<id>       (the two volumes keep the disk)
+info     docker inspect → running / stopped / starting / error, or "gone" if Docker has no such container
+destroy  docker rm -f, then both volumes
+```
+
+**Starting on demand** ([computers/cloud-machines.ts](../packages/core/src/computers/cloud-machines.ts)), `core.machines.ensureRunning("dana")`:
+
+```text
+connected already            → done
+no machine yet               → issueCloudToken (5.1) → provider.create(env: server URL + token) → save provider + machine id
+stopped / error              → provider.start
+gone                         → create again (the same name, so Docker's volumes bring the disk back)
+starting / running           → nothing; it's on its way
+then                         → hub.waitUntilOnline(…, 90 s): resolves when the computer says hello
+```
+
+Two callers at once share one boot: the second waits on the first's promise.
+
+**Stopping when idle.** The hub now notes when each connection was last active: when it connected, and when a request started or ended. `hub.idle(15 min)` lists connected computers with nothing running and nothing since. Every minute `stopIdle` stops the cloud ones among them. A long build keeps its computer awake however long it runs, because a request is still pending.
+
+**Server wiring:**
+- [config.ts](../apps/server/src/config.ts) adds `COMPUTER_PROVIDER` (`docker` or `none`), `COMPUTER_IMAGE` and `COMPUTER_SERVER_URL` (by default `ws://host.docker.internal:<port>/api/computers/connect`).
+- [core.ts](../apps/server/src/core.ts) builds the provider.
+- [index.ts](../apps/server/src/index.ts) starts the idle checks.
+- [routes/computers.ts](../apps/server/src/routes/computers.ts) adds `GET /api/computers`, `POST /api/computers/cloud/start` and `POST /api/computers/cloud/stop`, for the Computers page (5.9) and for trying it out.
+
+### The ideas in there
+
+- **The disk is volumes, the rest is the image.** Home and `/workspace` live in named volumes, so a new image (new tools, a fixed bug) never touches anyone's files. That's Grok Bot's split too: files and sign-ins survive, hand-installed system packages may not.
+- **One file in the image.** Node can't strip TypeScript types inside `node_modules`, so the program is bundled into one JavaScript file. The image needs nothing but Node.
+- **A fresh token per machine.** Creating a machine issues a new token, so an old machine (or a copy of its env) can't get back in.
+- **Idle comes from the hub**, which already sees every request. Nothing else has to remember to say "I used it".
+- **The provider can lose a machine.** Someone runs `docker rm`, or a cloud provider deletes an old sandbox. "gone" makes a new one instead of failing forever.
+
+### Tests
+
+- [machines/test/docker.test.ts](../packages/machines/test/docker.test.ts), with a fake `docker` command:
+  - the exact `docker run` it builds;
+  - start and stop;
+  - Docker's statuses read as ours;
+  - a missing container is "gone";
+  - other errors pass through;
+  - destroy removes the volumes even if the container is already gone.
+- [core/test/cloud-machines.test.ts](../packages/core/test/cloud-machines.test.ts), with a fake provider whose machines attach themselves to the hub using the token they were given:
+  - created the first time, with a token that works;
+  - left alone when connected;
+  - started (not made again) after a stop;
+  - made again when gone;
+  - two calls at once boot once;
+  - refused without a provider;
+  - stopped when idle, but never while a command runs or before 15 minutes.
+- [hub.test.ts](../packages/core/test/hub.test.ts) adds:
+  - waiting for a computer to connect (only its own user's);
+  - giving up after the time given;
+  - `idle`.
+
+### Reading order
+
+1. [apps/computer/image/Dockerfile](../apps/computer/image/Dockerfile) and [tsdown.config.ts](../apps/computer/tsdown.config.ts): what a cloud computer is.
+2. [packages/machines/src/docker.ts](../packages/machines/src/docker.ts): `create`, then `info` → `stateOf`.
+3. [packages/core/src/computers/cloud-machines.ts](../packages/core/src/computers/cloud-machines.ts): `ensureRunning` → `boot` → `create`, then `stopIdle`.
+4. [packages/core/src/computers/hub.ts](../packages/core/src/computers/hub.ts): `waitUntilOnline`, `wakeWaiters`, `idle`, and `lastActiveAt` in `request`.
+5. [apps/server/src/core.ts](../apps/server/src/core.ts), [config.ts](../apps/server/src/config.ts), [routes/computers.ts](../apps/server/src/routes/computers.ts).
+6. The tests, in the order above.
+
+### What's next
+
+**The cloud provider**, behind the same `MachineProvider`. Then **5.5 Shell and files**: the agent's first computer tools, which call `ensureRunning` and then the hub.

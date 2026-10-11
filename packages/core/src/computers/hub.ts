@@ -4,6 +4,8 @@
  *   hub.attach(identity, hello, link)        a computer passed its token and said hello
  *   await hub.request("alice", cloudId, "shell.run", { command: "ls" }, { signal, onChunk })
  *   hub.isOnline("alice", cloudId)
+ *   await hub.waitUntilOnline("alice", cloudId, 60_000)   a machine was just started (5.4)
+ *   hub.idle(15 * 60_000)                                  connected, but nothing asked of them lately (5.4)
  *
  * A request, start to finish:
  *
@@ -23,8 +25,8 @@
  * tested with plain objects.
  *
  * Uses:    @app/protocol (the computer protocol), computers/service.ts (ComputerIdentity)
- * Used by: apps/server (computer-socket.ts), later the tools (5.5) and the service (5.4)
- * Built:   5.3
+ * Used by: apps/server (computer-socket.ts), computers/service.ts, later the tools (5.5)
+ * Built:   5.3 · waitUntilOnline, idle 5.4
  */
 import type {
   ComputerError,
@@ -86,6 +88,14 @@ interface Connection {
   computer: OnlineComputer
   link: ComputerLink
   pending: Map<number, PendingRequest>
+  /** When it connected, or a request to it last started or ended (ms). */
+  lastActiveAt: number
+}
+
+/** Someone waiting for a computer to connect. */
+interface OnlineWaiter {
+  userId: string
+  done(): void
 }
 
 interface PendingRequest {
@@ -99,6 +109,8 @@ export class ComputerHub {
   private connections = new Map<string, Connection>()
   /** Ids only go up, across every computer, so a late reply can't be mistaken for a newer request. */
   private lastRequestId = 0
+  /** By computer id: who's waiting for it to connect. */
+  private waiters = new Map<string, Set<OnlineWaiter>>()
 
   /**
    * A computer is in: it passed its token and said hello. If it was already
@@ -116,8 +128,10 @@ export class ComputerHub {
       computer: { ...identity, hello, connectedAt: new Date() },
       link,
       pending: new Map(),
+      lastActiveAt: Date.now(),
     }
     this.connections.set(identity.computerId, connection)
+    this.wakeWaiters(identity)
 
     return {
       receive: (message) => this.receive(connection, message),
@@ -127,6 +141,54 @@ export class ComputerHub {
 
   isOnline(userId: string, computerId: string): boolean {
     return this.connectionOf(userId, computerId) !== undefined
+  }
+
+  /**
+   * Computers that are connected but have had nothing to do for `idleMs`:
+   * nothing running now, and no request started or ended since then.
+   */
+  idle(idleMs: number, now = Date.now()): OnlineComputer[] {
+    const computers: OnlineComputer[] = []
+    for (const connection of this.connections.values()) {
+      const quietFor = now - connection.lastActiveAt
+      if (connection.pending.size === 0 && quietFor >= idleMs) {
+        computers.push(connection.computer)
+      }
+    }
+    return computers
+  }
+
+  /**
+   * Resolves once the computer is connected (at once if it already is).
+   * Rejects "offline" if it hasn't connected in time.
+   */
+  waitUntilOnline(userId: string, computerId: string, timeoutMs: number): Promise<void> {
+    if (this.isOnline(userId, computerId)) {
+      return Promise.resolve()
+    }
+
+    return new Promise((resolve, reject) => {
+      const waiting = this.waiters.get(computerId) ?? new Set<OnlineWaiter>()
+      this.waiters.set(computerId, waiting)
+
+      const timer = setTimeout(() => {
+        waiting.delete(waiter)
+        if (waiting.size === 0) {
+          this.waiters.delete(computerId)
+        }
+        const seconds = Math.round(timeoutMs / 1000)
+        reject(new ComputerRequestError(`The computer didn't connect within ${seconds} s.`, "offline"))
+      }, timeoutMs)
+
+      const waiter: OnlineWaiter = {
+        userId,
+        done: () => {
+          clearTimeout(timer)
+          resolve()
+        },
+      }
+      waiting.add(waiter)
+    })
   }
 
   /** The user's computers that are connected now. */
@@ -165,6 +227,7 @@ export class ComputerHub {
       // Every way this request ends goes through here, once.
       const finish = () => {
         connection.pending.delete(id)
+        connection.lastActiveAt = Date.now()
         options.signal?.removeEventListener("abort", onAbort)
         if (timer !== undefined) {
           clearTimeout(timer)
@@ -198,6 +261,7 @@ export class ComputerHub {
         )
       }
 
+      connection.lastActiveAt = Date.now()
       connection.link.send({ type: "request", id, method, params })
     })
   }
@@ -236,6 +300,23 @@ export class ComputerHub {
     const waiting = [...connection.pending.values()]
     for (const pending of waiting) {
       pending.reject(new ComputerRequestError("The computer disconnected.", "offline"))
+    }
+  }
+
+  /** A computer just connected: tell whoever (of its own user) was waiting for it. */
+  private wakeWaiters(identity: ComputerIdentity): void {
+    const waiting = this.waiters.get(identity.computerId)
+    if (waiting === undefined) {
+      return
+    }
+    for (const waiter of [...waiting]) {
+      if (waiter.userId === identity.userId) {
+        waiting.delete(waiter)
+        waiter.done()
+      }
+    }
+    if (waiting.size === 0) {
+      this.waiters.delete(identity.computerId)
     }
   }
 
