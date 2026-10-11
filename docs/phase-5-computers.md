@@ -1,13 +1,13 @@
 # Phase 5 — Computers
 
-**Status:** in progress · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
+**Status:** in progress (5.1 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
 
 After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser on a screen of their own. You can watch live and take over.
 
 | # | Substep | What |
 |---|---|---|
 | 5.0 | [Skeleton](#50--skeleton) | the computer protocol, `MachineProvider`, the computer program: every type in its file |
-| 5.1 | Computer table | `computer` rows: one cloud computer per user, desktops, tokens |
+| 5.1 | [Computer table](#51--computer-table) | `computer` rows: one cloud computer per user, desktops, tokens |
 | 5.2 | Computer program | dial out, hello, answer requests, reconnect |
 | 5.3 | Hub | the computers online now; request, stream, cancel |
 | 5.4 | Cloud provider | Docker first, then E2B or Daytona; persistent disk; stop when idle, start on demand |
@@ -182,3 +182,70 @@ Each substep adds its own core and server files (the table, the hub, the service
 ### What's next
 
 **5.1 Computer table:** the `computer` rows, one cloud computer per user and their desktops, and tokens. Everything else looks computers up there.
+
+---
+
+## 5.1 — Computer table
+
+### What it does
+
+Every user can now have computers, saved in the database. There's one **cloud computer** per user, made the first time it's asked for, and **desktops**, one per machine the desktop app connects from. Nothing boots or connects yet: the machine comes in 5.4 and the connection in 5.2–5.3. This is the record they'll all look computers up in.
+
+### How it works
+
+**The table** ([schema/computers.ts](../packages/db/src/schema/computers.ts), migration `0007_computers.sql`). One `computer` table for both kinds:
+
+| Column | Cloud | Desktop |
+|---|---|---|
+| `userId`, `kind`, `name`, `os`, `lastSeenAt` | ✓ | ✓ |
+| `provider`, `machineId` | which provider booted it, its id there (5.4) | — |
+| `tokenHash` | SHA-256 of the token it dials in with | — |
+| `deviceId` | — | the desktop app's own id for the machine |
+| `policy` | — | `ask` (default), `always` or `never` |
+
+Two indexes do the rules: **one cloud computer per user** is a unique index on `user_id` limited to `kind = 'cloud'`, and **one row per desktop** is a unique `(user_id, device_id)`.
+
+**The service** ([computers/service.ts](../packages/core/src/computers/service.ts)), `core.computers`:
+
+```text
+cloud("alice")                → finds her cloud computer, or makes the row (first use)
+issueCloudToken("alice")      → 32 random bytes; saves only the SHA-256; returns the token once
+authenticate(token)           → { computerId, userId } or null       (the hub uses it in 5.3)
+registerDesktop("alice", { deviceId, name, os })
+                              → the first time: a new row, policy "ask"
+                                after that:    the same row, name / OS / last seen updated, policy kept
+setPolicy · removeDesktop · list · get
+```
+
+Every method takes the userId and filters by it, so someone else's computer is "not found".
+
+### The ideas in there
+
+- **A token is stored as its hash.** If the database leaks, nobody can dial in as your computer. SHA-256 is enough because the token is 32 random bytes. Password hashes (scrypt) are slow on purpose to stop guessing, and there's nothing to guess here.
+- **Issuing a new token replaces the old one.** Each boot (5.4) gets a fresh token, so an old machine image can't come back.
+- **"Get or make" without a race.** Two requests asking for the cloud computer at once both try to insert. The unique index lets one row in, `ON CONFLICT DO NOTHING` quietly drops the other, and both read the same row back.
+- **Desktops are found by device id, not made again.** Signing in again on the same Mac updates its row and keeps the policy you chose.
+- **"Online" isn't a column.** Whether a computer is connected only lives in the hub (5.3). Storing it would go stale on every restart.
+
+### Tests
+
+[computers.test.ts](../packages/core/test/computers.test.ts):
+- there are no computers until one is needed;
+- the cloud computer is made once, and a second is refused by the database;
+- the newest token works and old or made-up ones don't, with only the hash stored;
+- a desktop is registered once, updated when it connects again, and keeps its policy;
+- the cloud computer has no policy;
+- removing a desktop works;
+- one user never reaches another's computers.
+
+### Reading order
+
+1. [packages/db/src/schema/computers.ts](../packages/db/src/schema/computers.ts): the table and its two rules.
+2. [packages/db/drizzle/0007_computers.sql](../packages/db/drizzle/0007_computers.sql): the same, as SQL.
+3. [packages/core/src/computers/service.ts](../packages/core/src/computers/service.ts): `cloud`, then `issueCloudToken` and `authenticate`, then `registerDesktop`.
+4. [packages/core/test/computers.test.ts](../packages/core/test/computers.test.ts).
+5. [packages/core/src/index.ts](../packages/core/src/index.ts): `core.computers`.
+
+### What's next
+
+**5.2 Computer program:** `packages/computer` comes alive. It dials the server, says hello, answers requests and reconnects when the line drops. That's the other end of the wire the hub (5.3) will hold.

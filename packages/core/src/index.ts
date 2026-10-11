@@ -8,6 +8,7 @@
  *   core.runs       one turn each: the queue, and every run's status
  *   core.events     the record of every chat, and the live push to the apps
  *   core.runner     answers messages: queues runs, runs the agent loop, Stop
+ *   core.computers  each user's computers: their cloud computer and desktops
  *   core.models     providers, API keys, which models a user can use
  *   core.logins     subscription sign-in (ChatGPT, Claude, Copilot)
  *   core.settings   per-user preferences
@@ -20,6 +21,7 @@ import { ChatService } from "./chat/chat-service.ts"
 import { EventLog } from "./chat/event-log.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
+import { ComputerService } from "./computers/service.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
 import { createMemory, DEFAULT_MEMORY_CONFIG, type MemoryConfig } from "./memory/create-memory.ts"
 import { MemoryService } from "./memory/memory-service.ts"
@@ -50,6 +52,7 @@ export interface Core {
   runs: RunService
   events: EventLog
   runner: Runner
+  computers: ComputerService
   models: ModelsService
   logins: LoginService
   settings: SettingsService
@@ -83,12 +86,16 @@ export function createCore(options: CoreOptions): Core {
   tools.push(createCountdownTool())
   const runner = new Runner(runs, events, agents, runtime, tools, agentMemory)
 
-  return { dataDir, db, agents, memory, chats, runs, events, runner, models, logins, settings }
+  // Computers (Phase 5): where agents work. See docs/phase-5-computers.md.
+  const computers = new ComputerService(db)
+
+  return { dataDir, db, agents, memory, chats, runs, events, runner, computers, models, logins, settings }
 }
 
 export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "@app/memory"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export type { RunRecord } from "./chat/run-service.ts"
+export type { ComputerIdentity, ComputerInfo, DesktopHello } from "./computers/service.ts"
 export { ConflictError, InvalidRequestError, NotFoundError } from "./errors.ts"
 export type {
   MemoryChange,
