@@ -258,7 +258,8 @@ src/index.ts                createCore(): wires everything; the public API used 
 src/bus.ts                  event bus: save event to DB → fan out to SSE listeners (per chat / per user)
 
 src/agents/service.ts       AgentService: create / list / get / update / remove a user's agents
-src/agents/memory.ts        MemoryService: list / read / write / remove an agent's memory documents (100 KB each)
+src/memory/memory-service.ts MemoryService: the Memory page's view of every memory document (shared and each
+                            agent's own): edit, history, restore, redact; checks a private one is your agent's
 src/agents/prompt.ts        builds the context: instructions + memory + skills index + computer info
 src/agents/inbox.ts         per-agent queue: enqueue (dedupe by nonce), process one at a time
 src/agents/runner.ts        turn loop: take inbox item → load history → runtime.run →
@@ -325,7 +326,8 @@ src/screens/Login.tsx     sign in, or create an account
 src/screens/Layout.tsx    top bar (window drag region, macOS traffic-light inset), nav, sign out
 src/lib/model-groups.tsx  models grouped by provider for ModelPicker (shared)
 src/screens/home/         HomePage (agent cards), AgentCard, NewAgentDialog, useAgents
-src/screens/agent/        AgentPage → ProfileCard, InstructionsCard, MemoryCard (+ MemoryDialog), DeleteAgentCard
+src/screens/agent/        AgentPage → ProfileCard, InstructionsCard, DeleteAgentCard
+src/screens/memory/       MemoryPage → DocumentList, DocumentPanel (DocumentEditor | HistoryList), use-memory
 src/screens/providers/    ProvidersPage → DefaultModelCard, SubscriptionsCard (+ SignInDialog),
                           ApiKeysCard (+ ApiKeyDialog), use-providers
 later: chat (Opaline AgentThread), computers, settings
