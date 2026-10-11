@@ -1,6 +1,6 @@
 # Phase 4 — Tools & memory
 
-**Status:** 🚧 in progress (4.0 – 4.4 done) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
+**Status:** ✅ done · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-4--tools--memory) · **The full design:** [memory-architecture.md](memory-architecture.md) · **Continued in:** [Phase 11](phase-11-advanced-memory.md)
 
 After this phase agents can use tools, and they remember you in Markdown documents they write themselves: what you prefer, what you're working on, who matters to you. Tell one agent and all of them know. You can read, edit and roll back every document.
 
@@ -13,7 +13,7 @@ After this phase agents can use tools, and they remember you in Markdown documen
 | 4.2 | [Tool words](#42--tool-words) | every call shown in words that change once it's done, streamed from the server |
 | 4.3 | [Core documents](#43--core-documents) | `memory_document` + versions, shared and per-agent; replaces 2.7's `memory` table |
 | 4.4 | [Memory in the turn](#44--memory-in-the-turn) | the memory tool; `Memory.recall`; documents pinned in the system prompt |
-| 4.5 | Memory UI | read, edit, roll back, delete; who changed what |
+| 4.5 | [Memory UI](#45--memory-ui) | the Memory page: every document, edit, history as diffs, restore, redact, delete |
 
 ---
 
@@ -685,4 +685,64 @@ The Runner is the one place memory enters a turn; Phase 11's parts plug into `Me
 ### What's next
 
 **4.5 Memory UI:** the Memory page: every document, shared and per agent; edit (refused if an agent wrote meanwhile), the history as diffs with who and which chat, restore, redact, delete.
+
+---
+
+## 4.5 — Memory UI
+
+### What it does
+
+A **Memory** page (in the top bar, between Agents and Providers) shows everything your agents remember about you, and lets you change any of it:
+
+- **The list:** shared documents, each agent's own, and deleted ones.
+- **A document:** its text, editable. Save is refused if an agent wrote a newer version while you were editing; you're offered Reload instead of silently overwriting it.
+- **Its history:** every change, newest first: what it was (created, edited, deleted, moved, restored, redacted), who made it (you, or which agent), when, the lines added and removed (`+1 −1`), the agent's reason, and a link to the chat it came from. Open a change to see the diff, with the changed words marked, and restore the document to it.
+- **Take text out** (redact): removes a piece of text from the document and every version, for good.
+- **Delete** keeps the history; a deleted document is restored from it.
+- **New document**, shared or one agent's own.
+
+It refreshes by itself when an agent saves something mid-chat. The agent page's Memory card (2.7) is gone.
+
+### How it works
+
+**Opaline gets a diff view** (`components/line-diff.tsx`, `lib/line-diff.ts`), ported from Spar: `LineDiffView` compares two texts line by line, marks the changed words on edited lines, and folds long unchanged stretches; `DiffCounts` shows `+2 −1`.
+
+**Core** ([core/src/memory/memory-service.ts](../packages/core/src/memory/memory-service.ts)) replaces 2.7's `MemoryService` with the page's: `list`, `read`, `create`, `save` (version-checked), `remove`, `history`, `version`, `restore`, `redact`. A document is found by its place, its path plus whose it is for `/memories/agent/…`:
+
+```ts
+{ path: "/memories/USER.md" }
+{ path: "/memories/agent/AGENT.md", agentId: "a1" }
+```
+
+It checks the agent is yours, names the agent behind each change, and finds the chat each change came from (from the version's `runId`; null once that chat is deleted). `CoreDocsPart` gains `listAll(userId)` (every document, deleted ones too) and each version's `added` / `removed` line counts (`countChanges` in [changes.ts](../packages/memory/src/parts/changes.ts), which doesn't count the old last line just gaining a newline).
+
+**Server** ([apps/server/src/routes/memory.ts](../apps/server/src/routes/memory.ts)): `/api/memory` and `/api/memory/document | history | version | restore | redact`. Paths have slashes, so they go in the query or the body. Replaces `/api/agents/:id/memory`.
+
+**App** ([packages/client/src/screens/memory/](../packages/client/src/screens/memory/)):
+
+| File | What |
+|---|---|
+| `MemoryPage.tsx` | the page: list on the left, the open document on the right |
+| `DocumentList.tsx` | grouped: Shared, each agent's own, Deleted |
+| `DocumentPanel.tsx` | the open document: Document / History |
+| `DocumentEditor.tsx` | edit, Save (with the version you started from), Delete, Take text out |
+| `HistoryList.tsx` | the changes; opened, the diff and Restore |
+| `NewDocumentDialog.tsx`, `RedactDialog.tsx` | new document; take text out |
+| `use-memory.ts` | the queries, and `useMemoryLive`: refresh on a tool result or a run ending |
+| `words.ts` | short names, sizes, "Edited by Assistant", "5 minutes ago" |
+
+**Live, without losing your edit.** The editor remembers the version you started from. A newer version arriving while it's open (an agent wrote) replaces the text only if you have no unsaved edits; otherwise yours stay, and Save asks you to reload.
+
+**From using it:** a `view` of a document that doesn't exist yet now answers "doesn't exist yet, use create" instead of an error (no red "Failed" in the chat for a normal first step), and the memory section says the documents shown are all there are.
+
+### Tests
+
+- `memory-service.test.ts`: the agent's name and the chat behind a change; whose each document is; the chat link goes once the chat is deleted; a version and the one before.
+- `apps/server/test/memory.test.ts`: the whole API on a shared document (create, list, read, save, a stale save refused, history, version, delete, restore, redact); an agent's own documents need their agent; paths checked; another user sees nothing.
+- `core-docs.test.ts`: line counts. Opaline `line-diff.test.ts`: the diff and the word marks.
+- In the browser, on a throwaway server: the list, a document, its history with the diff, a save refused after an agent wrote, Reload, save, take text out, delete, restore, new document.
+
+### How it fits
+
+Phase 4 is done: agents use tools, remember you in documents they write, and you can see and change all of it. Phase 11 adds more kinds of memory through the same `Memory`.
 

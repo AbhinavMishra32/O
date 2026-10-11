@@ -86,15 +86,59 @@ export interface AgentChanges {
   model?: string
 }
 
+/**
+ * Where a memory document is: its path, and for an agent's own document
+ * (/memories/agent/…), whose.
+ */
+export interface MemoryPlace {
+  path: string
+  agentId?: string
+}
+
 /** A memory document in the list (no content). */
-export interface MemorySummary {
-  name: string
+export interface MemoryDocumentInfo {
+  path: string
+  /** Null: shared by all your agents. */
+  agentId: string | null
+  /** Whose own document it is. Null when shared. */
+  agentName: string | null
+  version: number
   bytes: number
   updatedAt: number
+  deleted: boolean
 }
 
 export interface MemoryDocument {
-  name: string
+  path: string
+  agentId: string | null
   content: string
+  version: number
   updatedAt: number
+}
+
+/** create, edit, delete, rename, restore or redact. */
+export type MemoryOperation = "create" | "edit" | "delete" | "rename" | "restore" | "redact"
+
+/** One change to a document. */
+export interface MemoryChange {
+  version: number
+  operation: MemoryOperation
+  path: string
+  /** The agent that made it. Null: you did. */
+  agentId: string | null
+  /** Null when it was you, or the agent has been deleted. */
+  agentName: string | null
+  /** The chat it happened in, while that chat exists. */
+  chatId: string | null
+  reason: string
+  added: number
+  removed: number
+  createdAt: number
+}
+
+/** A version's text and the one before it. */
+export interface MemoryVersionText {
+  version: number
+  before: string
+  after: string
 }

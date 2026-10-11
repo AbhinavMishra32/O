@@ -367,7 +367,7 @@ describe("memory", () => {
     runner.send("alice", chatId, "hi", "client-1")
     await finished
 
-    expect(systemPromptOf(seen)).toContain("## Your memory\n\nNothing yet.")
+    expect(systemPromptOf(seen)).toContain("## Your memory\n\nNothing yet: you have no memory documents.")
   })
 
   it("leaves memory out of the prompt when it's off", async () => {

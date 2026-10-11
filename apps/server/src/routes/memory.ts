@@ -1,15 +1,23 @@
 /**
- * An agent's memory: documents it keeps for itself (e.g. "user.md").
+ * Your memory: the documents your agents keep about you (the Memory page).
  *
- *   GET    /api/agents/:agentId/memory          the documents: name, size, last change
- *   GET    /api/agents/:agentId/memory/:name    one document with its content
- *   PUT    /api/agents/:agentId/memory/:name    create or replace it   { content }
- *   DELETE /api/agents/:agentId/memory/:name    delete it
+ *   GET    /api/memory                                   every document: path, whose, size, deleted
+ *   GET    /api/memory/document?path=…&agentId=…         one, with its content and version
+ *   POST   /api/memory/document   { path, agentId?, content }            a new one
+ *   PUT    /api/memory/document   { path, agentId?, content, version }   your edit; 409 if it changed since `version`
+ *   DELETE /api/memory/document?path=…&agentId=…         delete it (its history stays)
+ *   GET    /api/memory/history?path=…&agentId=…          every change: who, when, which chat, +/− lines
+ *   GET    /api/memory/version?path=…&agentId=…&version=4   that version and the one before
+ *   POST   /api/memory/restore    { path, agentId?, version }
+ *   POST   /api/memory/redact     { path, agentId?, text }
  *
- * Only the agent's owner gets anything but 404.
+ * `agentId` says whose an agent's own document is (/memories/agent/…); leave
+ * it out for shared ones. Paths have slashes, so they go in the query or the
+ * body, not in the URL path.
  */
-import type { MemoryDocument, MemorySummary } from "@app/core"
-import { Hono } from "hono"
+import type { MemoryChange, MemoryDocument, MemoryDocumentInfo, MemoryPlace } from "@app/core"
+import { type Context, Hono } from "hono"
+import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
 import { core } from "../core.ts"
 import type { AppEnv } from "../http/types.ts"
@@ -17,40 +25,88 @@ import { jsonBody } from "../http/validate.ts"
 
 export const memoryRoutes = new Hono<AppEnv>()
 
+const place = {
+  path: z.string().min(1),
+  agentId: z.string().min(1).optional(),
+}
+
 memoryRoutes.get("/", (c) => {
-  const documents = core.memory.list(c.get("userId"), agentIdOf(c.req.param()))
-  return c.json({ documents: documents.map(summaryJson) })
+  const documents = core.memory.list(c.get("userId"))
+  return c.json({ documents: documents.map(documentInfoJson) })
 })
 
-memoryRoutes.get("/:name", (c) => {
-  const document = core.memory.read(c.get("userId"), agentIdOf(c.req.param()), c.req.param("name"))
+memoryRoutes.get("/document", (c) => {
+  const document = core.memory.read(c.get("userId"), placeFromQuery(c))
   return c.json(documentJson(document))
 })
 
-const writeBody = z.object({
-  content: z.string(),
-})
-
-memoryRoutes.put("/:name", jsonBody(writeBody), (c) => {
-  const { content } = c.req.valid("json")
-  core.memory.write(c.get("userId"), agentIdOf(c.req.param()), c.req.param("name"), content)
+memoryRoutes.post("/document", jsonBody(z.object({ ...place, content: z.string() })), (c) => {
+  const { content, ...where } = c.req.valid("json")
+  core.memory.create(c.get("userId"), where, content)
   return c.body(null, 204)
 })
 
-memoryRoutes.delete("/:name", (c) => {
-  core.memory.remove(c.get("userId"), agentIdOf(c.req.param()), c.req.param("name"))
+memoryRoutes.put(
+  "/document",
+  jsonBody(z.object({ ...place, content: z.string(), version: z.number().int().positive() })),
+  (c) => {
+    const { content, version, ...where } = c.req.valid("json")
+    core.memory.save(c.get("userId"), where, content, version)
+    return c.body(null, 204)
+  },
+)
+
+memoryRoutes.delete("/document", (c) => {
+  core.memory.remove(c.get("userId"), placeFromQuery(c))
   return c.body(null, 204)
 })
 
-/** The :agentId from the mount path in app.ts (/api/agents/:agentId/memory). */
-function agentIdOf(params: Record<string, string>): string {
-  return params.agentId ?? ""
+memoryRoutes.get("/history", (c) => {
+  const changes = core.memory.history(c.get("userId"), placeFromQuery(c))
+  return c.json({ changes: changes.map(changeJson) })
+})
+
+memoryRoutes.get("/version", (c) => {
+  const version = Number(c.req.query("version"))
+  if (!Number.isInteger(version) || version < 1) {
+    throw new HTTPException(400, { message: "version must be a whole number from 1" })
+  }
+  return c.json(core.memory.version(c.get("userId"), placeFromQuery(c), version))
+})
+
+memoryRoutes.post("/restore", jsonBody(z.object({ ...place, version: z.number().int().positive() })), (c) => {
+  const { version, ...where } = c.req.valid("json")
+  core.memory.restore(c.get("userId"), where, version)
+  return c.body(null, 204)
+})
+
+memoryRoutes.post("/redact", jsonBody(z.object({ ...place, text: z.string().min(1) })), (c) => {
+  const { text, ...where } = c.req.valid("json")
+  core.memory.redact(c.get("userId"), where, text)
+  return c.body(null, 204)
+})
+
+/** ?path=…&agentId=… */
+function placeFromQuery(c: Context<AppEnv>): MemoryPlace {
+  const path = c.req.query("path")
+  if (!path) {
+    throw new HTTPException(400, { message: "path is required" })
+  }
+  const agentId = c.req.query("agentId")
+  if (agentId) {
+    return { path, agentId }
+  }
+  return { path }
 }
 
-function summaryJson(document: MemorySummary) {
+function documentInfoJson(document: MemoryDocumentInfo) {
   return { ...document, updatedAt: document.updatedAt.getTime() }
 }
 
 function documentJson(document: MemoryDocument) {
   return { ...document, updatedAt: document.updatedAt.getTime() }
+}
+
+function changeJson(change: MemoryChange) {
+  return { ...change, createdAt: change.createdAt.getTime() }
 }

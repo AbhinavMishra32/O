@@ -9,6 +9,7 @@
 import { schema } from "@app/db"
 import { BY_YOU, CoreDocsPart, MAX_DOCUMENT_BYTES, type Scope } from "@app/memory"
 import { describe, expect, it } from "vitest"
+import { countChanges, diffOf } from "../../memory/src/parts/changes.ts"
 import { createTestCore } from "./helpers.ts"
 
 async function setup() {
@@ -263,5 +264,17 @@ describe("core documents", () => {
 
     expect(coreDocs.list(asResearcher).map((document) => document.path)).toEqual(["/memories/USER.md"])
     expect(core.db.select().from(schema.memoryDocument).all()).toHaveLength(1)
+  })
+})
+
+describe("counting a change's lines", () => {
+  it("counts lines added and removed, and not the old last line getting its newline", () => {
+    expect(countChanges(diffOf("a\nb", "a\nb\nc"))).toEqual({ added: 1, removed: 0 })
+    expect(countChanges(diffOf("a\nb", "a\nB"))).toEqual({ added: 1, removed: 1 })
+    expect(countChanges(diffOf("", "a\nb"))).toEqual({ added: 2, removed: 0 })
+    expect(countChanges(diffOf("a\nb", ""))).toEqual({ added: 0, removed: 2 })
+    expect(countChanges(diffOf("a\nb\n", "a\nb\nc\n"))).toEqual({ added: 1, removed: 0 })
+    // Lines that start like a diff header are still lines.
+    expect(countChanges(diffOf("x\n++y", "x\n++y\nz"))).toEqual({ added: 1, removed: 0 })
   })
 })

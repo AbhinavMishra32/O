@@ -45,7 +45,7 @@ import { schema } from "@app/db"
 import { and, asc, desc, eq, isNull, or } from "drizzle-orm"
 import { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "../errors.ts"
 import type { ForgetTarget, MemoryItem, MemoryPart, RecallQuery, Scope } from "../part.ts"
-import { diffOf, textAfter, textAt } from "./changes.ts"
+import { countChanges, diffOf, textAfter, textAt } from "./changes.ts"
 
 /** Where every document lives. */
 export const MEMORY_ROOT = "/memories/"
@@ -79,6 +79,13 @@ export interface DocumentSummary {
   updatedAt: Date
 }
 
+/** A document in the list of everything the user has (the Memory page): whose it is, and whether it's deleted. */
+export interface DocumentListing extends DocumentSummary {
+  /** Null: shared. Otherwise the agent whose own document it is. */
+  agentId: string | null
+  deleted: boolean
+}
+
 export interface DocumentContent {
   path: string
   content: string
@@ -94,6 +101,9 @@ export interface DocumentVersion {
   path: string
   /** The lines added and removed, as a unified diff. Null when the text didn't change (rename, redact). */
   patch: string | null
+  /** How many lines it added and removed. */
+  added: number
+  removed: number
   /** The agent that made it. Null: you did. */
   agentId: string | null
   /** The run it happened in. Null for your own edits. */
@@ -306,6 +316,30 @@ export class CoreDocsPart implements MemoryPart {
 
   // --- What the Memory page calls -------------------------------------------
 
+  /** Every document the user has: shared, every agent's own, deleted ones too. By path. */
+  listAll(userId: string): DocumentListing[] {
+    const rows = this.db
+      .select()
+      .from(documents)
+      .where(eq(documents.userId, userId))
+      .orderBy(asc(documents.path))
+      .all()
+
+    const listings: DocumentListing[] = []
+    for (const row of rows) {
+      listings.push({
+        path: row.path,
+        shared: row.agentId === null,
+        agentId: row.agentId,
+        deleted: row.deletedAt !== null,
+        version: row.version,
+        bytes: Buffer.byteLength(row.content, "utf8"),
+        updatedAt: row.updatedAt,
+      })
+    }
+    return listings
+  }
+
   /**
    * You, editing in the app. Refused if someone (an agent) wrote a newer
    * version since you opened it, so your edit never silently overwrites theirs.
@@ -342,11 +376,17 @@ export class CoreDocsPart implements MemoryPart {
       if (version.content !== null) {
         patch = diffOf("", version.content)
       }
+      let counts = { added: 0, removed: 0 }
+      if (patch !== null) {
+        counts = countChanges(patch)
+      }
       history.push({
         version: version.version,
         operation: version.operation,
         path: version.path,
         patch,
+        added: counts.added,
+        removed: counts.removed,
         agentId: version.agentId,
         runId: version.runId,
         reason: version.reason,

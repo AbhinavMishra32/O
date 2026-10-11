@@ -39,6 +39,9 @@ export function Layout() {
           <Link to="/" className={linkStyle} activeProps={activeLinkStyle} activeOptions={{ exact: true }}>
             Agents
           </Link>
+          <Link to="/memory" className={linkStyle} activeProps={activeLinkStyle}>
+            Memory
+          </Link>
           <Link to="/settings/providers" className={linkStyle} activeProps={activeLinkStyle}>
             Providers
           </Link>

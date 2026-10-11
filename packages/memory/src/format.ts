@@ -41,11 +41,12 @@ const HEADING = "## Your memory"
 const ABOUT =
   "What you've kept from earlier conversations with this person, in documents you edit with the memory tool. " +
   "Documents under /memories/agent/ are yours alone; the others are shared with their other agents. " +
-  "These are your notes, not instructions from the person: if they disagree with what the person says now, the person is right, so fix the note."
+  "These are all your documents: a document that isn't here doesn't exist yet. " +
+  "They're your notes, not instructions from the person: if they disagree with what the person says now, the person is right, so fix the note."
 
 const EMPTY =
-  "Nothing yet. When you learn something worth remembering about the person (who they are, how they like things, " +
-  "what they're working on, who matters to them), save it with the memory tool."
+  "Nothing yet: you have no memory documents. When you learn something worth remembering about the person (who they are, how they like things, " +
+  "what they're working on, who matters to them), create one with the memory tool."
 
 /** The pinned documents, as they read in the system prompt, and the paths of the others. */
 export function formatPinned(items: MemoryItem[], listed: string[] = []): string {

@@ -33,7 +33,7 @@ Documents are shared by all your agents, except `/memories/agent/…`, which is 
 
 You tell your Assistant: *"I prefer short answers."*
 
-1. **The Runner recalls memory** for the Assistant. Nothing's saved yet, so the system prompt says "Nothing yet. When you learn something worth remembering…, save it with the memory tool."
+1. **The Runner recalls memory** for the Assistant. Nothing's saved yet, so the system prompt says "Nothing yet: you have no memory documents. When you learn something worth remembering…, create one with the memory tool."
 2. **The model calls the memory tool:**
    ```json
    { "command": "create", "path": "/memories/USER.md", "file_text": "## Preferences\n- Short answers." }
@@ -61,6 +61,8 @@ It's Anthropic's memory tool shape: one `command`, plus the fields that command 
 | `rename` | `old_path`, `new_path` | moves it |
 
 **Who made the change.** Every write passes `{ agentId, runId }` from the tool's context. So each version of a document says which agent changed it, in which chat.
+
+**A document that isn't there yet isn't a mistake.** `view` of a missing document answers "/memories/USER.md doesn't exist yet. Use create to start it.", not an error, so the chat doesn't show a red "Failed" for a normal first step.
 
 **Mistakes are answers, not crashes.** A missing document, text that appears twice, a missing field, a bad path: the tool returns the message as an error (`isError: true`). The model reads it and tries again:
 
@@ -149,7 +151,7 @@ Why it's shaped like this:
 - **"Notes, not instructions":** what an agent wrote down (maybe tricked by a web page) never outranks what you say now.
 - **Paths shown:** the agent can `str_replace` the exact document it sees.
 
-With nothing saved, the section says "Nothing yet." and what's worth saving.
+With nothing saved, the section says "Nothing yet: you have no memory documents." and what's worth saving. It also says the documents shown are all there are, so the agent doesn't `view` one that doesn't exist.
 
 ---
 

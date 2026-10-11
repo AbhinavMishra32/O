@@ -14,8 +14,11 @@ import type {
   AgentChanges,
   AgentInfo,
   LoginState,
+  MemoryChange,
   MemoryDocument,
-  MemorySummary,
+  MemoryDocumentInfo,
+  MemoryPlace,
+  MemoryVersionText,
   ModelInfo,
   NewAgent,
   ProvidersResponse,
@@ -84,25 +87,49 @@ export class ApiClient {
     await this.send("DELETE", agentPath(agentId))
   }
 
-  /* ---- An agent's memory ---- */
+  /* ---- Memory ---- */
 
-  async memories(agentId: string): Promise<MemorySummary[]> {
-    const response = await this.send("GET", `${agentPath(agentId)}/memory`)
+  async memoryDocuments(): Promise<MemoryDocumentInfo[]> {
+    const response = await this.send("GET", "/api/memory")
     const body = await response.json()
     return body.documents
   }
 
-  async memory(agentId: string, name: string): Promise<MemoryDocument> {
-    const response = await this.send("GET", memoryPath(agentId, name))
+  async memoryDocument(place: MemoryPlace): Promise<MemoryDocument> {
+    const response = await this.send("GET", `/api/memory/document?${placeQuery(place)}`)
     return response.json()
   }
 
-  async saveMemory(agentId: string, name: string, content: string) {
-    await this.send("PUT", memoryPath(agentId, name), { content })
+  async createMemoryDocument(place: MemoryPlace, content: string) {
+    await this.send("POST", "/api/memory/document", { ...place, content })
   }
 
-  async deleteMemory(agentId: string, name: string) {
-    await this.send("DELETE", memoryPath(agentId, name))
+  /** Refused (409) if the document changed since `version`. */
+  async saveMemoryDocument(place: MemoryPlace, content: string, version: number) {
+    await this.send("PUT", "/api/memory/document", { ...place, content, version })
+  }
+
+  async deleteMemoryDocument(place: MemoryPlace) {
+    await this.send("DELETE", `/api/memory/document?${placeQuery(place)}`)
+  }
+
+  async memoryHistory(place: MemoryPlace): Promise<MemoryChange[]> {
+    const response = await this.send("GET", `/api/memory/history?${placeQuery(place)}`)
+    const body = await response.json()
+    return body.changes
+  }
+
+  async memoryVersion(place: MemoryPlace, version: number): Promise<MemoryVersionText> {
+    const response = await this.send("GET", `/api/memory/version?${placeQuery(place)}&version=${version}`)
+    return response.json()
+  }
+
+  async restoreMemoryDocument(place: MemoryPlace, version: number) {
+    await this.send("POST", "/api/memory/restore", { ...place, version })
+  }
+
+  async redactMemoryDocument(place: MemoryPlace, text: string) {
+    await this.send("POST", "/api/memory/redact", { ...place, text })
   }
 
   /* ---- Chats ---- */
@@ -245,8 +272,13 @@ function chatPath(chatId: string): string {
   return `/api/chats/${encodeURIComponent(chatId)}`
 }
 
-function memoryPath(agentId: string, name: string): string {
-  return `${agentPath(agentId)}/memory/${encodeURIComponent(name)}`
+/** ?path=…&agentId=… for a memory document. */
+function placeQuery(place: MemoryPlace): string {
+  const query = new URLSearchParams({ path: place.path })
+  if (place.agentId) {
+    query.set("agentId", place.agentId)
+  }
+  return query.toString()
 }
 
 /** Better Auth's client, set up to send our token and save new ones. */

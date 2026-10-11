@@ -93,7 +93,13 @@ describe("the memory tool", () => {
     const { call } = await setup()
     await call({ command: "create", path: "/memories/USER.md", file_text: "- yes\n- yes" })
 
+    // Not there yet isn't a mistake: memory starts empty.
     expect(await call({ command: "view", path: "/memories/NOPE.md" })).toEqual({
+      text: "/memories/NOPE.md doesn't exist yet. Use create to start it.",
+    })
+    expect(
+      await call({ command: "str_replace", path: "/memories/NOPE.md", old_str: "a", new_str: "b" }),
+    ).toEqual({
       text: "No document at /memories/NOPE.md",
       isError: true,
     })

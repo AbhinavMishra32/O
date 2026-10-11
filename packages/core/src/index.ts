@@ -3,7 +3,7 @@
  * from its routes. Nothing in here knows about HTTP.
  *
  *   core.agents     each user's agents: name, description, instructions, model
- *   core.memory     each agent's memory documents
+ *   core.memory     your memory documents, for the Memory page
  *   core.chats      conversations with an agent
  *   core.runs       one turn each: the queue, and every run's status
  *   core.events     the record of every chat, and the live push to the apps
@@ -15,7 +15,6 @@
 import { resolve } from "node:path"
 import { type DB, openDb } from "@app/db"
 import { CoreDocsPart } from "@app/memory"
-import { MemoryService } from "./agents/memory.ts"
 import { AgentService } from "./agents/service.ts"
 import { ChatService } from "./chat/chat-service.ts"
 import { EventLog } from "./chat/event-log.ts"
@@ -23,6 +22,7 @@ import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
 import { createMemory, DEFAULT_MEMORY_CONFIG, type MemoryConfig } from "./memory/create-memory.ts"
+import { MemoryService } from "./memory/memory-service.ts"
 import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
 import { PiRuntime } from "./runtime/pi-runtime.ts"
@@ -64,15 +64,15 @@ export function createCore(options: CoreOptions): Core {
   const logins = new LoginService(models, readOrCreateDeviceId(dataDir))
   const settings = new SettingsService(db)
   const agents = new AgentService(db, models)
-  // Memory (Phase 4): what agents remember, and the 2.7 Memory card on the
-  // core documents (it's always there; the Memory page replaces it in 4.5).
+  // Memory (Phase 4): what agents remember.
   const agentMemory = createMemory(db, options.memory ?? DEFAULT_MEMORY_CONFIG)
-  const memory = new MemoryService(agentMemory.coreDocs ?? new CoreDocsPart(db), agents)
 
   // Chat (Phase 3): see docs/phase-3-chat.md for how these connect.
   const events = new EventLog(db)
   const chats = new ChatService(db, agents, events)
   const runs = new RunService(db, chats, events)
+  // The Memory page works on the documents even when agents don't use them (memory off).
+  const memory = new MemoryService(agentMemory.coreDocs ?? new CoreDocsPart(db), agents, runs)
   const runtime = new PiRuntime(models)
   // Every agent gets the same tools for now: memory, when it's on, and the
   // countdown, for trying tools out.
@@ -87,10 +87,16 @@ export function createCore(options: CoreOptions): Core {
 }
 
 export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "@app/memory"
-export type { MemoryDocument, MemorySummary } from "./agents/memory.ts"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export type { RunRecord } from "./chat/run-service.ts"
 export { ConflictError, InvalidRequestError, NotFoundError } from "./errors.ts"
+export type {
+  MemoryChange,
+  MemoryDocument,
+  MemoryDocumentInfo,
+  MemoryPlace,
+  MemoryVersionText,
+} from "./memory/memory-service.ts"
 export type { ProviderInfo } from "./models/catalog.ts"
 export type { LoginState } from "./models/logins.ts"
 export type { ModelInfo, SavedCredential } from "./models/service.ts"

@@ -3,14 +3,12 @@
  *
  *   ProfileCard        name, description and model
  *   InstructionsCard   its system prompt
- *   MemoryCard         the documents it keeps for itself
  *   DeleteAgentCard    delete the agent
  */
 import { Alert, AlertDescription, Skeleton } from "@opaline/ui"
 import { Link, useParams } from "@tanstack/react-router"
 import { DeleteAgentCard } from "./DeleteAgentCard.tsx"
 import { InstructionsCard } from "./InstructionsCard.tsx"
-import { MemoryCard } from "./MemoryCard.tsx"
 import { ProfileCard } from "./ProfileCard.tsx"
 import { useAgent } from "./use-agent.ts"
 
@@ -41,7 +39,6 @@ export function AgentPage() {
           <h1 className="text-content-title font-semibold">{agent.data.name}</h1>
           <ProfileCard agent={agent.data} />
           <InstructionsCard agent={agent.data} />
-          <MemoryCard agentId={agent.data.id} />
           <DeleteAgentCard agent={agent.data} />
         </>
       )}

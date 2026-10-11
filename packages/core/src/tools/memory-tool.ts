@@ -56,7 +56,7 @@ export interface MemoryArgs {
   new_path?: string
 }
 
-const DESCRIPTION = `Your long-term memory: Markdown documents under /memories/ that last between conversations. The main ones are already shown to you in your instructions, so you don't need to view them first.
+const DESCRIPTION = `Your long-term memory: Markdown documents under /memories/ that last between conversations. Your instructions show every document you have: the main ones in full, the others by path. So don't view a document that's already shown, and one that isn't listed doesn't exist yet: create it.
 
 Save what will help later: who the person is and how they like things, what they're working towards, their projects, the people who matter to them, and corrections to what you had wrong. Don't save passwords, keys or other secrets, or what only matters to this conversation.
 
@@ -204,8 +204,16 @@ function view(
     return lines.join("\n")
   }
 
-  // A document.
-  const content = coreDocs.view(scope, path).content
+  // A document. One that isn't there yet isn't a mistake: memory starts empty.
+  let content: string
+  try {
+    content = coreDocs.view(scope, path).content
+  } catch (error) {
+    if (error instanceof DocumentNotFoundError) {
+      return `${path} doesn't exist yet. Use create to start it.`
+    }
+    throw error
+  }
   const lines = content.split("\n")
   let first = 1
   let last = lines.length
@@ -226,11 +234,19 @@ function view(
 
 /** What a call is doing, in words: "Updating USER.md" → "Updated USER.md". */
 function wordsFor(args: MemoryArgs): ToolActivityText {
+  // While the call is still being written, the document may not be known yet.
+  const using = { activity: "Using memory", activityDone: "Used memory" }
+  if (args.command === "rename" && (args.old_path === undefined || args.new_path === undefined)) {
+    return using
+  }
+  if (args.command !== "rename" && args.path === undefined) {
+    return using
+  }
   const name = shortName(args.path ?? args.old_path)
 
   switch (args.command) {
     case "view":
-      if (args.path === undefined || !looksLikeDocument(args.path)) {
+      if (!looksLikeDocument(args.path ?? "")) {
         return { activity: "Looking through memory", activityDone: "Looked through memory" }
       }
       return { activity: `Reading ${name}`, activityDone: `Read ${name}` }
@@ -247,7 +263,7 @@ function wordsFor(args: MemoryArgs): ToolActivityText {
         activityDone: `Moved ${name} to ${shortName(args.new_path)}`,
       }
     default:
-      return { activity: "Using memory", activityDone: "Used memory" }
+      return using
   }
 }
 

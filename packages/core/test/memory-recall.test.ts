@@ -100,6 +100,6 @@ describe("formatPinned", () => {
   })
 
   it("says memory is empty, and how to fill it", () => {
-    expect(formatPinned([])).toContain("Nothing yet.")
+    expect(formatPinned([])).toContain("Nothing yet: you have no memory documents.")
   })
 })

@@ -512,7 +512,11 @@ describe("a tool call's words", () => {
       ),
     )
 
-    expect(activityEvents(events)).toEqual([])
+    // Its words go out as soon as its path is written, not only at the end, and never from half a path.
+    expect(activityEvents(events)).toEqual([{ toolCallId: "t1", activity: "Reading USER.md" }])
+    const words = events.findIndex((event) => event.type === EventType.CUSTOM)
+    const end = events.findIndex((event) => event.type === EventType.TOOL_CALL_END)
+    expect(words).toBeLessThan(end)
     expect(completedMessages(events)[0]).toMatchObject({
       toolCalls: [{ function: { arguments: '{"path":"USER.md"}' } }],
       metadata: { toolActivity: { t1: { activity: "Reading USER.md", activityDone: "Read USER.md" } } },

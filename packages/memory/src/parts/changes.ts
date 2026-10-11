@@ -33,6 +33,51 @@ export function diffOf(before: string, after: string): string {
   return createPatch("document", before, after)
 }
 
+/**
+ * How many lines a diff adds and removes (its header lines aside).
+ *
+ * One line isn't counted: the old last line, when only its missing newline
+ * changed. Adding a line at the end of "a\nb" makes the diff remove "b" and
+ * add "b" back (with a newline) before adding "c"; that's one line added, not
+ * two added and one removed.
+ */
+export function countChanges(patch: string): { added: number; removed: number } {
+  const lines = patch.split("\n")
+  let added = 0
+  let removed = 0
+  // The old last line, if the diff only took it out to give it a newline.
+  let lastLineRemoved: string | null = null
+
+  // The header (Index, ===, --- and +++ lines) ends at the first hunk, "@@ …".
+  let inHunks = false
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? ""
+    if (line.startsWith("@@")) {
+      inHunks = true
+      continue
+    }
+    if (!inHunks) {
+      continue
+    }
+
+    if (line.startsWith("-")) {
+      removed++
+      if (lines[index + 1]?.startsWith("\\")) {
+        lastLineRemoved = line.slice(1)
+      }
+    } else if (line.startsWith("+")) {
+      added++
+      if (lastLineRemoved !== null && line.slice(1) === lastLineRemoved) {
+        // The same line, back with its newline: not a change.
+        added--
+        removed--
+        lastLineRemoved = null
+      }
+    }
+  }
+  return { added, removed }
+}
+
 /** The text after these changes, applied oldest first. */
 export function textAt(changes: TextChange[]): string {
   let text = ""

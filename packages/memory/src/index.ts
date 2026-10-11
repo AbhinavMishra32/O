@@ -19,6 +19,7 @@
  *
  * The full design: docs/memory-architecture.md, docs/phase-4-memory.md.
  */
+export type { DocumentOperation } from "@app/db"
 export { assemble, estimateTokens } from "./assemble.ts"
 export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "./errors.ts"
 export { formatFound, formatPinned } from "./format.ts"
@@ -40,6 +41,7 @@ export {
   type Change,
   CoreDocsPart,
   type DocumentContent,
+  type DocumentListing,
   type DocumentSummary,
   type DocumentVersion,
   MAX_DOCUMENT_BYTES,

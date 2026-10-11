@@ -9,7 +9,7 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 | 1 | [Foundation](#phase-1--foundation) | create an account, connect models (keys or subscriptions) | ✅ done |
 | 2 | [Agents](#phase-2--agents) | create agents: name, description, instructions, model, memory | ✅ done |
 | 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | ✅ done |
-| 4 | [Tools & memory](#phase-4--tools--memory) | agents use tools and remember you in documents they write | next ([design](docs/phase-4-memory.md)) |
+| 4 | [Tools & memory](#phase-4--tools--memory) | agents use tools and remember you in documents they write | ✅ done |
 | 5 | [Computers](#phase-5--computers) | give each agent a machine to work on | |
 | 6 | [Messaging](#phase-6--messaging) | your agents talk to each other | |
 | 7 | [Sentinel & vault](#phase-7--sentinel-approvals--vault) | approve risky actions; agents sign in without seeing passwords | |
@@ -183,6 +183,8 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 
 **Goal:** agents can use tools, and remember you in Markdown documents they write themselves. Only this one kind of memory is built now, **on the full memory contract**: the parts that come in [Phase 11](#phase-11--advanced-memory) plug into it without reshaping anything.
 
+✅ **Done.** 📖 [docs/phase-4-memory.md](docs/phase-4-memory.md) explains every substep.
+
 **You'll see:** tell one agent "I prefer short answers" and you see "Updating USER.md" in the chat as it writes that into `USER.md`. Next week, all your agents still know. The Memory page shows every document, who changed what and when, and lets you edit or roll back.
 
 | Substep | What gets coded |
@@ -192,7 +194,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 4.2 Tool words | Every call shown in words that change tense ("Finding…" → "Found…"), made on the server: from the tool's own `activity(args)`, or from `activity` / `activity_done` arguments the model writes first. Streamed as AG-UI `CUSTOM tool.activity` from the first letters; saved in the message's metadata. |
 | 4.3 Core documents | 2.7's `memory` table becomes `memory_document` + `memory_document_version`. Shared by all your agents: `USER.md`, `GOALS.md`, `PROJECTS.md`, `PEOPLE/`; private to one: `agent/AGENT.md` and anything under `agent/`. Facts, preferences, inferences and goals in their own sections. Every write is a version, with who and why. 2.7's documents move into each agent's private folder. |
 | 4.4 Memory in the turn | The memory tool, Anthropic's shape: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`. `Memory.recall` before each turn: the documents pinned in the system prompt within a budget; what doesn't fit (and `PEOPLE/`) listed by name, read on demand. |
-| 4.5 Memory UI | Memory page: every document, shared and per agent; edit (refused if an agent wrote a newer version meanwhile), history, roll back, delete. Replaces the Memory card. |
+| 4.5 Memory UI | Memory page: every document, shared and per agent; edit (refused if an agent wrote a newer version meanwhile), history as diffs with who and which chat, restore, take text out (redact), delete. Replaces the Memory card. |
 
 **Decisions**
 - **The full contract now, one part now.** Every interface Phase 11 needs exists from 4.0, so later only parts get added; nothing gets reshaped, and nothing built here gets worse.

@@ -28,7 +28,10 @@ export function DeleteAgentCard({ agent }: { agent: AgentInfo }) {
     <Card>
       <CardHeader>
         <CardTitle>Delete agent</CardTitle>
-        <CardDescription>Deletes {agent.name} and its memory. This can't be undone.</CardDescription>
+        <CardDescription>
+          Deletes {agent.name} and its own memory documents. Memory shared with your other agents stays. This
+          can't be undone.
+        </CardDescription>
       </CardHeader>
       <CardRow className="justify-end">
         <Button variant="destructive" onClick={() => setIsConfirming(true)}>
@@ -68,7 +71,9 @@ function ConfirmDeleteDialog({ agent, onClose }: { agent: AgentInfo; onClose: ()
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Delete {agent.name}?</DialogTitle>
-          <DialogDescription>Its memory is deleted too.</DialogDescription>
+          <DialogDescription>
+            Its own memory documents are deleted too; shared memory stays.
+          </DialogDescription>
         </DialogHeader>
 
         {remove.error && (

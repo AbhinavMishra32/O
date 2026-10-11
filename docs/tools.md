@@ -285,7 +285,7 @@ pi toolcall_end                  → TOOL_CALL_END t1
 
 - **`labelKeys`** tells the app which arguments are only words, so it leaves them out of the input it shows.
 - **The past tense isn't streamed.** It's only needed once the call is done, and by then it's saved.
-- **A tool's own words** go out once, at the end, since they need the whole arguments.
+- **A tool's own words** go out as soon as every argument they need is written (a field counts once the model has moved past it, so never from half a path). Until then the row shows the tool's plain words, like "Using memory".
 
 **Saved, the words are on the message, not in the arguments.** The saved call's `arguments` no longer hold `activity` / `activity_done`; the words sit in the message's `metadata.toolActivity`, by call id ([messages.ts](../packages/protocol/src/messages.ts), `ToolActivityWords`). When the call is saved, the event log drops its live `tool.activity` events with its other live events, and `messages()` keeps the saved metadata next to the `runId` it adds.
 

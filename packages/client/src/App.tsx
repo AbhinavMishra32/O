@@ -29,6 +29,7 @@ import { ChatPage } from "./screens/chat/ChatPage.tsx"
 import { HomePage } from "./screens/home/HomePage.tsx"
 import { Layout } from "./screens/Layout.tsx"
 import { Login } from "./screens/Login.tsx"
+import { MemoryPage } from "./screens/memory/MemoryPage.tsx"
 import { ProvidersPage } from "./screens/providers/ProvidersPage.tsx"
 
 /* ---- Pages ---- */
@@ -56,6 +57,12 @@ const agentSettingsRoute = createRoute({
   component: AgentPage,
 })
 
+const memoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/memory",
+  component: MemoryPage,
+})
+
 const providersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings/providers",
@@ -67,6 +74,7 @@ const routeTree = rootRoute.addChildren([
   agentRoute,
   chatRoute,
   agentSettingsRoute,
+  memoryRoute,
   providersRoute,
 ])
 
