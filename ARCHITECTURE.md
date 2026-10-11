@@ -21,19 +21,22 @@
                    │  │ │  instructions, model, tools     │                   │
                    │  │ ├ memory (documents it keeps)     │                   │
                    │  │ ├ skills, routines, inbox         │                   │
-                   │  │ ├ sessions → runs (status here)   │                   │
-                   │  │ └ computer ──────┐   └ computer ─┐ │                   │
-                   │  │                  │               │ │                   │
+                   │  │ └ sessions → runs (status here)   │                   │
+                   │  │                                    │                   │
+                   │  ├ COMPUTERS: any of this user's      │                   │
+                   │  │  agents can use any of them ─┐     │                   │
                    │  └ MESSAGING between this user's agents · SENTINEL        │
-                   └─────────────────────┼───────────────┼─────────────────────┘
-                                         ▼               ▼
-                                   Daytona box        your Mac
+                   └─────────────────────────────────┼─────────────────────────┘
+                                          ┌──────────┴──────────┐
+                                          ▼                     ▼
+                                   cloud computer          your Mac
+                                   (one per user)       (desktop app, you approve)
 ```
 
 - **Clients**: desktop (Electron) first, the same UI on the web, mobile (Expo) later. The UI is one package (`packages/client`); each client is a thin shell around it. All use the same HTTP API with bearer tokens.
 - **Server (control plane)**: one Node process that serves **every user**. Anyone can create an account. It runs anywhere: your Mac in development, a cloud VM in production.
 - **Users**: each account has its own provider keys, settings and **its own agents**. One user might have 5 agents, another 10. Users never see each other's data.
-- **Computers**: your Mac / Windows / Linux machine, a Docker container, or a Daytona / E2B sandbox. All are the same thing to the server: a machine running the **computer daemon**. Each computer belongs to one user.
+- **Computers**: each user has **one cloud computer** (a VM that keeps working with your laptop closed) and, if they allow it, their **desktops** (through the desktop app). A computer belongs to a user, not an agent: any of that user's agents can use any of their computers. To the server they're all the same: something that dials in and speaks the **computer protocol**.
 
 ### Multi-user rules
 - **Every row has an owner.** Tables carry `userId`, and every query filters by it. Core functions take `userId` as their first argument.
@@ -58,19 +61,20 @@ An agent is a **definition**, stored in the server's database: the same shape as
 | Skills | Reusable know-how (`SKILL.md` with frontmatter). Its own, plus your shared library. | you (Phase 11) |
 | Tools | What it can do: memory, computer, messaging… | you pick (Phase 4+) |
 | Routines | When it wakes by itself (schedule, webhook). | you (Phase 8) |
-| Computer | The machine it works on. | you (Phase 5) |
 
 **No status on the agent.** Like every framework we looked at, status lives on **runs**: a *session* is a conversation with an agent; a *run* is one turn in it (`queued → running → completed / failed / cancelled`, later `waiting_for_approval`). "Is this agent busy?" means "does it have a running run?" (Phase 3).
 
 **Instructions vs memory.** You own the instructions; the agent owns its memory. They're kept apart, as in Anthropic's memory tool, Managed Agents memory stores, Letta's memory blocks and Deep Agents' `/memories/`.
 
 ### 2. Computer
-Where the agent does its work: files, shell, later browser / terminal / MCP.
+Where agents do their work: shell, files, and a screen with a browser. Modelled on Grok Bot and Meta Muse ([Phase 5](docs/phase-5-computers.md)).
 
-- Every computer runs the same small **computer daemon**.
-- The daemon **dials out** to the server over WebSocket (works behind NAT / firewalls) and reports OS, shell and workspace.
-- Locked to its workspace folder. Never sees LLM keys.
-- Native machines: you install the daemon and pair it. Docker / Daytona / E2B: the daemon is baked into the image and a **provider** creates the machine.
+- **Owned by the user.** One cloud computer per user, shared by all their agents (each agent gets its own screen on it), plus their desktops. Nobody else's agents can reach them.
+- Every computer runs the same **computer program** (`packages/computer`): on the cloud computer it's `apps/computer`, on your Mac it runs inside the desktop app.
+- It **dials out** to the server over WebSocket (works behind NAT / firewalls), says what it can do (`shell`, `files`, `screen`), and answers requests.
+- **The cloud computer is the sandbox**: a VM with a persistent disk, stopped when idle and started on the next tool call. A **machine provider** boots it.
+- **Your Mac is opt-in, per command**: the desktop app asks you before each one (Ask every time / Always allow / Never allow).
+- Never sees model keys, memory or connector tokens.
 
 ### 3. Messaging between agents
 Agents of the **same user** can talk to each other; agents of different users can't.
@@ -93,7 +97,8 @@ Each user's LLM keys and subscription tokens (and later website logins) are encr
 | Interface | Now | Later |
 |---|---|---|
 | `AgentRuntime` | pi (`pi-agent-core` + `pi-ai`) | Mastra or anything else |
-| `ComputerProvider` | native, Docker | Daytona, E2B, … |
+| `MachineProvider` (boots machines) | Docker | E2B or Daytona, our own Firecracker… |
+| The computer protocol (talks to computers) | the cloud computer program, the desktop app | anything that dials in and speaks it |
 
 ---
 
@@ -103,14 +108,14 @@ Each user's LLM keys and subscription tokens (and later website logins) are encr
 2. Message enters the agent's **inbox**.
 3. **Runner** picks it up, builds the context: the agent's instructions + its memory (the list of documents) + skills index + session history.
 4. **Runtime** (pi) calls the model. Text and thinking stream out as events.
-5. Tool call → **Sentinel** check → **computer hub** → WebSocket → **daemon** on the agent's computer. Output streams back live.
+5. Tool call → **Sentinel** check → **computer hub** → WebSocket → the **computer program** on one of your computers. Output streams back live.
 6. Repeat until done. The run ends as `completed`, `cancelled` or `failed`. The agent may update its memory along the way.
 7. Every step is **saved first, then streamed** over SSE to all open clients. Reconnects resume with `Last-Event-ID`.
 8. **Stop** / **steer** / **approve** go to the same runner mid-turn.
 
 ```
 api/chats/$id/messages ─▶ core/agents/inbox ─▶ core/agents/runner ─▶ runtime/pi
-        ─▶ tools/* ─▶ sentinel ─▶ computers/hub ─▶ (WS) ─▶ computer daemon handlers
+        ─▶ tools/* ─▶ sentinel ─▶ computers/hub ─▶ (WS) ─▶ computer program handlers
 every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStream ─▶ Chat UI
 ```
 
@@ -118,7 +123,7 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 | Link | Transport | Carries |
 |---|---|---|
 | Client ↔ Server | `POST` + one `SSE` stream | Commands: send, stop, steer, approve. Events (AG-UI shaped): text, thinking, tool start/output/end, status, approvals |
-| Server ↔ Computer | One WebSocket opened by the computer | RPC: exec, read/write/list files, ping; streamed output |
+| Server ↔ Computer | One WebSocket opened by the computer | The computer protocol: hello, request, chunk, reply, cancel; shell, files, screen |
 
 ---
 
@@ -126,8 +131,8 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 - Accounts: email + password (hashed with scrypt), sessions as bearer tokens.
 - Isolation between users: see [Multi-user rules](#multi-user-rules).
 - LLM keys stay on the server, encrypted (AES-GCM envelope).
-- Each computer gets its own token via **pairing**: server shows a code → `computer connect <server> --code 1234`.
-- Computers are confined to their workspace folder.
+- A cloud computer gets its own token when it's made (the server keeps only its hash); a desktop connects with your signed-in session.
+- The cloud computer is a VM, one per user. Your Mac runs nothing without your approval.
 - Sentinel gates risky actions.
 - Origin checks; server binds to localhost unless deliberately exposed.
 
@@ -151,7 +156,7 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 | Computers | Docker / OrbStack locally → Daytona / E2B |
 | Later | Expo (mobile), Langfuse (traces) |
 
-Runs on macOS, Windows and Linux (server and daemon are plain Node).
+Runs on macOS, Windows and Linux (the server and the computer program are plain Node).
 
 ---
 
@@ -170,7 +175,7 @@ Runs on macOS, Windows and Linux (server and daemon are plain Node).
 │  ├─ server/              Hono HTTP API (thin; logic lives in packages/core)
 │  ├─ desktop/             Electron shell around packages/client
 │  ├─ web/                 browser shell around packages/client
-│  └─ computer/            the daemon that runs on every computer
+│  └─ computer/            the computer program's entry on a cloud computer
 │
 └─ packages/
    ├─ client/              the whole client UI (built only from Opaline UI)
@@ -180,7 +185,8 @@ Runs on macOS, Windows and Linux (server and daemon are plain Node).
    ├─ core/                THE BRAIN: agents, inbox, runner, messaging, sentinel, vault…
    ├─ runtime/             AgentRuntime interface + pi adapter (swap point)
    ├─ tools/               tools agents can use
-   └─ providers/           create computers: docker, daytona, e2b (swap point)
+   ├─ computer/            the computer program: connection, handlers (shell, files, screen)
+   └─ machines/            boot machines: docker, then a cloud provider (swap point)
 ```
 
 ### `packages/brand`
@@ -195,8 +201,8 @@ src/messages.ts     AG-UI messages (@ag-ui/core): user, reasoning, assistant, la
 src/events.ts       events sent to clients: AG-UI streaming events (TEXT_MESSAGE_*,
                     REASONING_MESSAGE_*, later TOOL_CALL_*), plus saved run and message events
 src/commands.ts     client → server: sendMessage{chatId,text,nonce}, stop, steer, approve/deny
-src/computer.ts     server ↔ computer RPC: hello{os,shell,workspace}, exec, execOutput,
-                    readFile, writeFile, listDir, ping; request/response envelope
+src/computer.ts     the computer protocol: hello, welcome, request, chunk, reply, cancel;
+                    ComputerMethods (shell.run, files.*, screen.*)
 src/agent.ts        Agent definition shape; RunStatus (queued|running|completed|failed|cancelled)
 src/index.ts        re-exports
 ```
@@ -207,7 +213,7 @@ src/schema/auth.ts          Better Auth tables (users, sessions, accounts, passk
 src/schema/providers.ts     provider_credentials: userId, provider, encrypted blob, kind (apiKey|oauth)
 src/schema/agents.ts        agent: id, userId, name, description, instructions, provider, model
                             memory: agentId, name, content   (the agent's memory documents)
-src/schema/computers.ts     computers: id, userId, name, kind (native|docker|daytona|e2b), os, status, tokenHash
+src/schema/computers.ts     computer: id, userId, kind (cloud|desktop), name, machine, token hash, policy (5.1)
 src/schema/sessions.ts      session: a conversation with an agent (later: group chats with members)
 src/schema/runs.ts          run: one turn; status queued|running|completed|failed|cancelled; agent version
 src/schema/events.ts        events: id (sequence), sessionId, runId, type, payload JSON, createdAt  ← source of truth
@@ -234,22 +240,27 @@ src/pi/tools.ts     converts our tool definitions → pi AgentTool
 src/types.ts                ToolDef { name, description, params (TypeBox), risk, run(args, ctx) }
                             ctx = { agent, computer, sendEvent, signal }
 src/computer/shell.ts       shell: runs a command on the agent's computer, streams output
-src/computer/files.ts       read_file, write_file, edit_file, list_dir (via the daemon)
+src/computer/files.ts       read_file, write_file, edit_file, list_dir (via the computer program)
 src/agent/memory.ts         memory: view / create / str_replace / insert / delete / rename on the agent's memory store
 src/agent/skills.ts         skill_list / skill_read / skill_write
 src/agent/messaging.ts      send_message(to, text), list_agents, post_to_group(chatId, text)
 src/index.ts                registry: default tool set per agent
 ```
 
-### `packages/providers` — swap point #2
+### `packages/machines` — swap point #2
 ```
-src/types.ts        interface ComputerProvider { create(spec), start(id), stop(id), destroy(id) }
-                    (creates the machine; the daemon inside connects back to the server)
-src/docker.ts       starts the computer image with a workspace volume + pairing token
-src/daytona.ts      creates a Daytona sandbox from our image (later)
-src/e2b.ts          same for E2B (later)
-src/index.ts        provider registry by kind
-docker/Dockerfile   base Linux image + computer daemon preinstalled
+src/provider.ts     interface MachineProvider { create, start, stop, destroy, info }
+                    (boots the machine; the computer program inside dials back to the server)
+src/docker.ts       containers on this computer (development, self-hosting)
+src/index.ts        exports; the cloud provider (E2B or Daytona) joins in 5.4
+```
+
+### `packages/computer` — the computer program
+```
+src/serve.ts        serveComputer: connect, answer requests (approve first, on your Mac)
+src/connection.ts   the WebSocket to the server: hello, reconnect with backoff
+src/handler.ts      Handler, HandlerError
+src/handlers/       shell.ts, files.ts, screen.ts (one display per agent, VNC for watching)
 ```
 
 ### `packages/core` — the brain
@@ -268,10 +279,9 @@ src/agents/runner.ts        turn loop: take inbox item → load history → runt
 src/messaging/direct.ts     agent → agent DM: deliver to target inbox, tag sender
 src/messaging/groups.ts     group chats: members, who responds (@mention / coordinator), hop limit
 
-src/computers/hub.ts        WebSocket server for daemons: auth, registry of online computers,
-                            request/response with timeouts, streamed exec output
-src/computers/pairing.ts    create pairing code → exchange for a computer token
-src/computers/service.ts    create via provider, attach to agent, health
+src/computers/hub.ts        the computers online now: request/response by id, streamed chunks, cancel
+src/computers/service.ts    a user's computers: the cloud one made on first use, started on demand,
+                            stopped when idle; desktops and their policy
 
 src/sentinel/policy.ts      rules: allow / deny / needs you (by tool risk + args)
 src/sentinel/approvals.ts   pause the turn, emit approval.requested, resume on answer
@@ -350,14 +360,10 @@ index.html + src/main.tsx   <ClientApp shell="web">, token in localStorage
 vite.config.ts              dev proxy /api → server
 ```
 
-### `apps/computer` — daemon (macOS, Windows, Linux, containers)
+### `apps/computer` — on a cloud computer
 ```
-src/cli.ts               `connect <server> --code 1234`, `start`, `status`
-src/config.ts            saved server URL + token + workspace path (OS config dir)
-src/connection.ts        WebSocket to server: hello{os, shell, workspace}, reconnect with backoff
-src/handlers/exec.ts     run command in the right shell (zsh/bash/PowerShell), stream output, kill on abort
-src/handlers/files.ts    read/write/list, restricted to the workspace
-src/sandbox.ts           path guard: refuses anything outside the workspace
+src/main.ts         reads O_SERVER_URL and O_COMPUTER_TOKEN, runs serveComputer
+image/              our computer image: Linux, a desktop, a browser, this program (5.4)
 ```
 
 ---
@@ -376,9 +382,10 @@ device-id       stable install ID (ChatGPT sign-in)
 - nothing is ever read from a path built from user input;
 - the server can later run as several instances on Postgres, with no shared disk.
 
-On each computer:
+On the cloud computer, a persistent disk:
 ```
-~/<brand>-workspace/   (or /workspace in containers) — where the agent's work happens
+/workspace      your agents' files, shared by all of them
+home            browser profile (sign-ins), shell config
 ```
 
 ---

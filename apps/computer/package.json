@@ -1,0 +1,12 @@
+{
+  "name": "@app/computer-program",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@app/computer": "workspace:*"
+  }
+}

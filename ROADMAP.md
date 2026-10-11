@@ -10,12 +10,12 @@ O is a **multi-user** platform: one server (the control plane) serves everyone. 
 | 2 | [Agents](#phase-2--agents) | create agents: name, description, instructions, model, memory | ✅ done |
 | 3 | [Chat](#phase-3--chat) | talk to an agent and watch it think live | ✅ done |
 | 4 | [Tools & memory](#phase-4--tools--memory) | agents use tools and remember you in documents they write | ✅ done |
-| 5 | [Computers](#phase-5--computers) | give each agent a machine to work on | |
+| 5 | [Computers](#phase-5--computers) | your agents get a cloud computer, and your Mac when you allow it | |
 | 6 | [Messaging](#phase-6--messaging) | your agents talk to each other | |
 | 7 | [Sentinel & vault](#phase-7--sentinel-approvals--vault) | approve risky actions; agents sign in without seeing passwords | |
 | 8 | [Routines](#phase-8--routines) | agents wake up on their own | |
 | 9 | [Hosting](#phase-9--hosting) | the server in the cloud, for many users | |
-| 10 | [Everywhere](#phase-10--everywhere) | phone app, live computer view, connectors | |
+| 10 | [Everywhere](#phase-10--everywhere) | phone app, connectors | |
 | 11 | [Advanced memory](#phase-11--advanced-memory) | agents remember everything, learn from experience, and it's measured on BEAM | ([design](docs/phase-11-advanced-memory.md)) |
 | 12 | [Proactivity](#phase-12--proactivity) | agents react when something changes, and offer help before you ask | |
 
@@ -214,33 +214,38 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 
 ## Phase 5 — Computers
 
-**Goal:** each agent gets a real machine to work on: a **Daytona** cloud sandbox, or your own Mac. It runs commands and edits files there, and you watch the output stream live.
+**Goal:** your agents get a real computer to work on: a **cloud computer** of your own that keeps working with your laptop closed, and, when you allow it, **your Mac**. They run commands, edit files and use a browser on its screen; you watch live and can take over. Modelled on xAI's Grok Bot, Meta Muse and OpenAI's Dots ([research](docs/phase-5-computers.md#what-real-products-do)).
 
-**You'll see:** a Computers page with *your* computers. "New cloud computer" creates a Daytona sandbox. "Add this Mac" shows a pairing code; you run `o-computer connect <server> --code 1234` and it appears online. Pick a computer for an agent, ask it to build something, and watch the shell output line by line.
+**You'll see:** a Computers page with your cloud computer (running, stopped, starting) and your desktops. Ask an agent to build something or look something up: its shell output streams line by line, and you can open its screen and watch it click through a site. When it hits a password or a 2FA code, it asks you to take over; you type it, hand back, and it carries on. Ask it to use a file on your Mac and the desktop app asks you to approve that exact command.
 
-**The brain stays on the server; the computer is only the hands** (Anthropic Managed Agents: brain / hands / session). API keys, memory and history never go to a computer.
+**Computers belong to you, not to an agent.** Any of your agents can use any of your computers; nobody else's agents can reach them. The brain stays on the server (Anthropic Managed Agents: brain / hands / session): API keys, memory and history never go to a computer.
 
 | Substep | What gets coded |
 |---|---|
-| 5.1 Computer table + tokens | `computer` table (owned by a **userId**, with its `policy`), computer tokens stored hashed, pairing codes for your Mac. |
-| 5.2 Daemon | `apps/computer` *(new)*: dials out over WebSocket, says hello (OS, capabilities), receives its **manifest** (policy, workspace), reconnects with backoff. From Coder's workspace agent. |
-| 5.3 Hub | `core/computers/hub.ts`: online computers, request/response with ids and streamed replies. A computer only ever serves its own user's agents. |
-| 5.4 Sandbox layer | Daemon: every command, **and every file operation**, goes through one `CommandSandbox`, built on Anthropic's `@anthropic-ai/sandbox-runtime` (Seatbelt on macOS, bubblewrap on Linux, network through a domain-allowlist proxy). If the sandbox can't start, nothing runs. |
-| 5.5 Computer tools | `shell` (streamed, with stdin and signals), `read_file`, `write_file`, `edit_file`, `list_dir`, via the hub. A blocked folder or domain tells the agent, which can ask for access (an approval in Phase 7). |
-| 5.6 Daytona provider | `packages/providers` *(new)*: **swap point #2**. `ComputerProvider.create(config) → Computer { start, stop, destroy, getInfo }` (Mastra's shape) and our image with the daemon baked in. Idle → stop (free, disk kept); next tool call → start. |
-| 5.7 Computers UI | Computers page, pairing dialog, policy editor, computer picker on the agent, live terminal output in tool cards. |
-| 5.8 Eval harness + OSWorld | `apps/evals` *(new)*: the benchmark harness ([evals.md](docs/evals.md#3-the-harness)), and its first benchmark, OSWorld 2.1 (Docker or AWS; a Mac has no KVM). First runs; the verified submission once it's competitive. |
+| 5.0 Skeleton | Every type in its file: the computer protocol, `MachineProvider`, the hub, the service, the tools; bodies throw "not built yet". |
+| 5.1 Computer table | `computer` table: owned by a **userId**, `kind` cloud or desktop. One cloud computer per user, made on first use. Cloud computers get a token (stored hashed); desktops connect with your signed-in session. |
+| 5.2 Computer program | `packages/computer`: dials out to the server over WebSocket, says hello (OS, what it can do), answers requests, streams output, reconnects with backoff. One program for every computer; `apps/computer` runs it in the cloud, the desktop app runs it on your Mac. |
+| 5.3 Hub | `core/computers/hub.ts`: the computers online now, request/response with ids, streamed replies, Stop. A computer only ever serves its own user. |
+| 5.4 Cloud provider | `packages/machines`: **swap point #2**. `MachineProvider { create, start, stop, destroy, info }`. Docker for development first; the cloud provider (E2B or Daytona, decided here) after. A persistent disk; stopped when idle (disk kept), started on the next tool call; reset from the image. |
+| 5.5 Shell and files | Tools: `shell` (streamed, Stop kills it), `read_file`, `write_file`, `edit_file`, `list_dir`, on the cloud computer by default or on a desktop you name. |
+| 5.6 Screen | A desktop on the cloud computer, **one screen per agent**, and a `screen` tool for computer use (screenshot, click, type, scroll, key). Browser sessions are the computer's, shared by your agents. |
+| 5.7 Watch and take over | The live screen in the app (VNC over the server's WebSocket), Take over / Hand back; the agent asks for takeover at passwords, 2FA, CAPTCHAs and payments. |
+| 5.8 Your Mac | The desktop app serves shell and files with **your approval for every command** (Ask every time / Always allow / Never allow); files move between your Mac and the cloud computer. |
+| 5.9 Computers UI | The Computers page: state, start, stop, reset, your desktops and their policy; terminal output in tool cards. |
+| 5.10 Eval harness + OSWorld | `apps/evals` *(new)*: the benchmark harness ([evals.md](docs/evals.md#3-the-harness)), and its first benchmark, OSWorld 2.1 (Docker or AWS; a Mac has no KVM). First runs; the verified submission once it's competitive. |
 
 **Decisions**
-- **One sandbox layer for every computer.** Your Mac and Daytona run the same daemon and the same `CommandSandbox`; only the **policy** differs. The policy is saved on the computer in the database (it's remembered), and the server sends it to the daemon in the manifest. Only you can change it, in the UI; the agent never can.
-- **Default policies:** Daytona starts as `external` (the VM is the wall; full access inside). Your Mac starts as `restricted`: reads and writes only in the folders you pick, `~/.ssh`, shell config and `.git/hooks` always protected, no network until you allow domains. You can change either: e.g. lock a Daytona box down too.
-- **The policy is sandbox-runtime's own config** (`denyRead`, `allowRead`, `allowWrite`, `denyWrite`, `allowedDomains`, `deniedDomains`), the same tool Claude Code uses. Codex and Cursor do the same with Seatbelt / Landlock. Checking paths in the tools alone isn't enough: a script can open any file.
-- **The daemon dials out.** Laptops sit behind NAT; the server doesn't. Coder does the same.
-- **Providers only boot machines.** Commands, files and the browser go through our daemon, so a Mac, Daytona or your own sandbox service later all behave the same. A new provider is ~5 methods.
+- **One cloud computer per user, shared by their agents** (Grok Bot). The VM is the wall between users; your agents share its files and browser logins, each on its own screen. Separate agents are not a security boundary.
+- **Two swap points.** `MachineProvider` boots machines (Docker, E2B, Daytona, our own Firecracker later): about five methods. The **computer protocol** is what the server speaks to any computer: anything that dials in and speaks it works, whatever it runs on. The tools only ever talk to the hub.
+- **A computer says what it can do** (`shell`, `files`, `screen`) in its hello, and the tools offer only that. Your Mac has no `screen` in Phase 5.
+- **No sandbox inside the cloud computer.** The VM is the sandbox; the agent can do anything in it. What leaves it is Sentinel's job (Phase 7), like Muse's.
+- **Your Mac is opt-in, per command.** Default Ask every time, the exact command shown; a card in the desktop app answers it. Never allow turns it off.
+- **Nothing secret on a computer.** Model keys, memory, connector tokens and vault logins stay on the server. Passwords are typed by you in a takeover (Phase 7 adds the filler).
+- **The computer dials out.** Laptops and VMs sit behind NAT; the server doesn't. In development a cloud VM can't reach `localhost`, so Docker comes first.
 
-**What you'll learn:** WebSockets, RPC over messages, reconnect with backoff, spawning processes and streaming output, OS sandboxes (Seatbelt, bubblewrap), path traversal and symlinks, cloud sandboxes, token pairing.
+**What you'll learn:** WebSockets, RPC over messages, reconnect with backoff, spawning processes and streaming output, VMs and microVMs, X displays and VNC, computer use, token auth.
 
-**Done when:** an agent can build and run a small project on Daytona or on your Mac, output streams live, on your Mac it can't touch anything outside its folders, and nobody else's agents can use your computers.
+**Done when:** an agent builds and runs a small project on your cloud computer with the output streaming live, browses a site on its own screen while you watch, hands you a login step and carries on, runs an approved command on your Mac, and nobody else's agents can reach your computers.
 
 ---
 
@@ -320,14 +325,14 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 
 ## Phase 9 — Hosting
 
-**Goal:** the control plane runs in the cloud for many users, so everything works with your laptop closed. (Cloud *computers* are Daytona, from Phase 5.)
+**Goal:** the control plane runs in the cloud for many users, so everything works with your laptop closed. (Cloud *computers* come from Phase 5.)
 
 | Substep | What gets coded |
 |---|---|
 | 9.1 Deploy the server | Dockerfile, HTTPS, secrets from env, backups. |
 | 9.2 Postgres | swap SQLite for Postgres when many users share one server; memory's tables and full-text search move with it. |
 | 9.3 Workers | runners in separate processes: runs claimed with a lease, dead runners' runs requeued (Aegra / LangGraph workers); Redis for the live push. |
-| 9.4 More providers | E2B, or your own sandbox service, behind the same `ComputerProvider`. |
+| 9.4 More providers | another cloud provider, or our own Firecracker machines, behind the same `MachineProvider`. |
 | 9.5 Limits | per-user quotas and rate limits. |
 
 **What you'll learn:** deployment, TLS, SQLite vs Postgres, queues and leases, backups, running a service for many users.
@@ -343,7 +348,6 @@ Polish and reach. Independent pieces, in any order; each becomes its own substep
 | Piece | What it is | What you'll learn |
 |---|---|---|
 | **Mobile app** | Expo app sharing logic with `packages/client`; push notifications for approval cards. | React Native, push notifications. |
-| **Live computer view** | Watch an agent's screen / terminal live. | Streaming, xterm, PTYs. |
 | **Connectors (MCP)** | Gmail, GitHub, Calendar… with credentials in the user's vault. | Model Context Protocol, third-party OAuth. |
 | **Passkeys** | Sign in without passwords. | WebAuthn. |
 | **Traces** | Every model call, token count and cost (Langfuse). | LLM observability. |
