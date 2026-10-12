@@ -6,7 +6,7 @@
  * can (host.docker.internal). So this provider comes first, and the cloud
  * one follows once everything works end to end.
  *
- *   create   docker run -d --name <name> -e … -v <name>-home:/home/agent -v <name>-workspace:/workspace <image>
+ *   create   docker run -d --init --name <name> -e … -v <name>-home:/home/agent -v <name>-workspace:/workspace <image>
  *   start    docker start <name>
  *   stop     docker stop <name>              the volumes keep the disk
  *   destroy  docker rm -f <name>, then the two volumes
@@ -50,7 +50,9 @@ export class DockerProvider implements MachineProvider {
   }
 
   async create(spec: MachineSpec): Promise<MachineInfo> {
-    const args = ["run", "--detach", "--name", spec.name, "--label", "o.computer=true"]
+    // --init: a tiny init as process 1, so stray background processes are
+    // reaped and `docker stop` ends things promptly.
+    const args = ["run", "--detach", "--init", "--name", spec.name, "--label", "o.computer=true"]
     for (const [key, value] of Object.entries(spec.env)) {
       args.push("--env", `${key}=${value}`)
     }

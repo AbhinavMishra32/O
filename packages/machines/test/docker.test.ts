@@ -28,6 +28,7 @@ describe("the Docker provider", () => {
     expect(ran[0]).toEqual([
       "run",
       "--detach",
+      "--init",
       "--name",
       "o-computer-c1",
       "--label",

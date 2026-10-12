@@ -33,8 +33,11 @@ import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
 import { PiRuntime } from "./runtime/pi-runtime.ts"
 import { SettingsService } from "./settings/service.ts"
+import { CloudComputer } from "./tools/cloud-computer.ts"
 import { createCountdownTool } from "./tools/countdown-tool.ts"
+import { createFileTools } from "./tools/file-tools.ts"
 import { createMemoryTool } from "./tools/memory-tool.ts"
+import { createShellTool } from "./tools/shell-tool.ts"
 import type { ToolDef } from "./tools/tool.ts"
 import { Cipher } from "./vault/cipher.ts"
 
@@ -85,19 +88,26 @@ export function createCore(options: CoreOptions): Core {
   // The Memory page works on the documents even when agents don't use them (memory off).
   const memory = new MemoryService(agentMemory.coreDocs ?? new CoreDocsPart(db), agents, runs)
   const runtime = new PiRuntime(models)
-  // Every agent gets the same tools for now: memory, when it's on, and the
-  // countdown, for trying tools out.
-  const tools: ToolDef<unknown>[] = []
-  if (agentMemory.coreDocs) {
-    tools.push(createMemoryTool(agentMemory.coreDocs))
-  }
-  tools.push(createCountdownTool())
-  const runner = new Runner(runs, events, agents, runtime, tools, agentMemory)
 
   // Computers (Phase 5): where agents work. See docs/phase-5-computers.md.
   const computers = new ComputerService(db)
   const hub = new ComputerHub()
   const machines = new CloudMachines(computers, hub, options.computers ?? null)
+
+  // Every agent gets the same tools for now: memory, when it's on; the shell
+  // and files, when cloud computers are set up; and the countdown, for
+  // trying tools out.
+  const tools: ToolDef<unknown>[] = []
+  if (agentMemory.coreDocs) {
+    tools.push(createMemoryTool(agentMemory.coreDocs))
+  }
+  if (options.computers) {
+    const cloudComputer = new CloudComputer(machines, hub)
+    tools.push(createShellTool(cloudComputer))
+    tools.push(...createFileTools(cloudComputer))
+  }
+  tools.push(createCountdownTool())
+  const runner = new Runner(runs, events, agents, runtime, tools, agentMemory)
 
   return {
     dataDir,

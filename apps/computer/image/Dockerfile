@@ -10,7 +10,7 @@ FROM node:26-slim
 
 # Tools agents reach for. The desktop and browser for screens come in 5.6.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl git python3 \
+  && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 \
   && rm -rf /var/lib/apt/lists/*
 
 # Agents work as a normal user, not root.

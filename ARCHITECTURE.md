@@ -97,7 +97,7 @@ Each user's LLM keys and subscription tokens (and later website logins) are encr
 | Interface | Now | Later |
 |---|---|---|
 | `AgentRuntime` | pi (`pi-agent-core` + `pi-ai`) | Mastra or anything else |
-| `MachineProvider` (boots machines) | Docker | E2B or Daytona, our own Firecracker… |
+| `MachineProvider` (boots machines) | Docker | Daytona, our own Firecracker… |
 | The computer protocol (talks to computers) | the cloud computer program, the desktop app | anything that dials in and speaks it |
 
 ---
@@ -239,8 +239,8 @@ src/pi/tools.ts     converts our tool definitions → pi AgentTool
 ```
 src/types.ts                ToolDef { name, description, params (TypeBox), risk, run(args, ctx) }
                             ctx = { agent, computer, sendEvent, signal }
-src/computer/shell.ts       shell: runs a command on the agent's computer, streams output
-src/computer/files.ts       read_file, write_file, edit_file, list_dir (via the computer program)
+src/computer/shell.ts       shell: runs a command on the agent's computer, streams output (built in core/tools/shell-tool.ts, 5.5)
+src/computer/files.ts       read_file, write_file, edit_file, list_dir (built in core/tools/file-tools.ts, 5.5)
 src/agent/memory.ts         memory: view / create / str_replace / insert / delete / rename on the agent's memory store
 src/agent/skills.ts         skill_list / skill_read / skill_write
 src/agent/messaging.ts      send_message(to, text), list_agents, post_to_group(chatId, text)
@@ -252,7 +252,7 @@ src/index.ts                registry: default tool set per agent
 src/provider.ts     interface MachineProvider { create, start, stop, destroy, info }
                     (boots the machine; the computer program inside dials back to the server)
 src/docker.ts       containers on this computer (development, self-hosting)
-src/index.ts        exports; the cloud provider (E2B or Daytona) joins in 5.4
+src/index.ts        exports; the cloud provider (Daytona) joins in 5.4
 ```
 
 ### `packages/computer` — the computer program

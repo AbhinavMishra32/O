@@ -1,6 +1,6 @@
 # Phase 5 — Computers
 
-**Status:** in progress (5.4: Docker done; cloud provider next) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
+**Status:** in progress (5.5 done; the cloud provider for 5.4 is still to come) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
 
 After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser on a screen of their own. You can watch live and take over.
 
@@ -10,8 +10,8 @@ After this phase your agents have a real computer to work on. Each user gets a *
 | 5.1 | [Computer table](#51--computer-table) | `computer` rows: one cloud computer per user, desktops, tokens |
 | 5.2 | [Computer program](#52--computer-program) | dial out, hello, answer requests, reconnect |
 | 5.3 | [Hub](#53--hub) | the computers online now; request, stream, cancel |
-| 5.4 | [Cloud provider](#54--cloud-provider) | Docker first, then E2B or Daytona; persistent disk; stop when idle, start on demand |
-| 5.5 | Shell and files | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` |
+| 5.4 | [Cloud provider](#54--cloud-provider) | Docker first, then Daytona; persistent disk; stop when idle, start on demand |
+| 5.5 | [Shell and files](#55--shell-and-files) | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` |
 | 5.6 | Screen | one screen per agent; the `screen` tool for computer use |
 | 5.7 | Watch and take over | the live screen in the app; take over, hand back |
 | 5.8 | Your Mac | the desktop app answers requests, with your approval for each |
@@ -76,7 +76,7 @@ flowchart LR
   subgraph Machines["packages/machines  (swap point #2)"]
     Provider["MachineProvider"]
     Docker["docker.ts"]
-    Cloud["E2B or Daytona (5.4)"]
+    Cloud["Daytona (5.4)"]
   end
 
   subgraph Protocol["packages/protocol"]
@@ -110,7 +110,7 @@ flowchart LR
 
 | | Swaps | Today | Later |
 |---|---|---|---|
-| `MachineProvider` | what boots the cloud computer | Docker | E2B or Daytona (5.4), our own Firecracker machines |
+| `MachineProvider` | what boots the cloud computer | Docker | Daytona (5.4), our own Firecracker machines |
 | The computer protocol | what a computer is | the cloud computer program, the desktop app | anything that dials in and speaks it |
 
 The tools only ever talk to the hub. A new provider is five methods, and a new kind of computer is a program that speaks the protocol.
@@ -407,7 +407,7 @@ If the same computer connects again while its old line is still open (it lost th
 
 ### What's next
 
-**5.4 Cloud provider:** booting the cloud computer for real. `DockerProvider` first: our image with the computer program in it, started with a fresh token, stopped when idle with its disk kept, and started again on the next request. Then the cloud provider (E2B or Daytona), checked and chosen at that point.
+**5.4 Cloud provider:** booting the cloud computer for real. `DockerProvider` first: our image with the computer program in it, started with a fresh token, stopped when idle with its disk kept, and started again on the next request. Then the cloud provider: Daytona.
 
 ---
 
@@ -415,7 +415,7 @@ If the same computer connects again while its old line is still open (it lost th
 
 ### What it does
 
-Your cloud computer now really boots. The first time something needs it, O makes a machine for it: for now a Docker container on the server's computer, from our image. The machine starts the computer program, which dials in (5.2–5.3). When nothing has been asked of it for 15 minutes it's stopped, keeping its disk, and the next request starts it again. The cloud provider (E2B or Daytona) plugs into the same `MachineProvider` next.
+Your cloud computer now really boots. The first time something needs it, O makes a machine for it: for now a Docker container on the server's computer, from our image. The machine starts the computer program, which dials in (5.2–5.3). When nothing has been asked of it for 15 minutes it's stopped, keeping its disk, and the next request starts it again. The cloud provider, Daytona, plugs into the same `MachineProvider` next.
 
 ### The architecture, in plain words
 
@@ -582,13 +582,13 @@ The volumes (`home`, `workspace`) live through every arrow except `destroy`.
 ```text
 pnpm --filter @app/computer-program image
   tsdown         bundles the computer program and `ws` into dist/main.mjs (no node_modules needed)
-  docker build   node:26-slim + git, curl, python3 + a normal user "agent" + the bundle → image "o-computer"
+  docker build   node:26-slim + git, curl, procps, python3 + a normal user "agent" + the bundle → image "o-computer"
 ```
 
 **The provider** ([packages/machines/src/docker.ts](../packages/machines/src/docker.ts)) runs the `docker` command:
 
 ```text
-create   docker run -d --name o-computer-<id> -e O_SERVER_URL=… -e O_COMPUTER_TOKEN=…
+create   docker run -d --init --name o-computer-<id> -e O_SERVER_URL=… -e O_COMPUTER_TOKEN=…
                     -v o-computer-<id>-home:/home/agent -v o-computer-<id>-workspace:/workspace
                     --add-host host.docker.internal:host-gateway o-computer
 start    docker start o-computer-<id>
@@ -660,3 +660,193 @@ Two callers at once share one boot: the second waits on the first's promise.
 ### What's next
 
 **The cloud provider**, behind the same `MachineProvider`. Then **5.5 Shell and files**: the agent's first computer tools, which call `ensureRunning` and then the hub.
+
+---
+
+## 5.5 — Shell and files
+
+### What it does
+
+Agents can now work on their cloud computer. Every agent has five new tools: `shell`, `read_file`, `write_file`, `edit_file` and `list_dir`. The first call starts the computer if it's off (5.4). A command's output streams into the chat while it runs, and Stop kills it.
+
+### The architecture, in plain words
+
+A tool call now crosses three places: the server, the wire and the computer.
+
+1. **On the server, the tools are thin.** A tool only knows two things: which computer method it calls (`shell` → `shell.run`, `read_file` → `files.read`…) and how to put the answer into words for the model. It hands the call to `CloudComputer`.
+2. **`CloudComputer` gets the call to the machine.** It calls `ensureRunning` (start it if it's off), then `hub.request` with the turn's Stop signal. If anything goes wrong in a way the agent should hear about, the error comes back as text the model reads: the computer is off, the file isn't there, the text appears twice. It doesn't become a failed run.
+3. **On the computer, the handlers do the real work.** `shellHandler` runs the command in its own process group and streams what it prints. `fileHandlers` read, write, edit and list, and explain their mistakes in words.
+
+The wire between steps 2 and 3 is 5.2–5.3, unchanged.
+
+**Who does what:**
+- Words for the chat ("Reading index.html"): the tool.
+- Starting the computer: `CloudComputer`, through `CloudMachines`.
+- Stop: the turn's signal → hub cancel → the handler kills the process group.
+- Output cut to size: the tool. That's 30,000 characters for the model, cut in the middle; 60,000 for a file read.
+- Exact-once edits: the handler, on the computer, so nothing changes between the read and the write.
+
+### Classes
+
+```mermaid
+classDiagram
+  direction LR
+
+  class ToolDef {
+    <<interface>>
+    +name
+    +description
+    +params
+    +risk
+    +activity(args) words
+    +run(args, context) ToolResult
+  }
+
+  class ShellTool {
+    name = "shell"
+    risk = destructive
+    run: shell.run, output cut in the middle
+  }
+  class ReadFile {
+    name = "read_file"
+    run: files.read, with line numbers
+  }
+  class WriteFile {
+    name = "write_file"
+    run: files.write
+  }
+  class EditFile {
+    name = "edit_file"
+    run: files.edit
+  }
+  class ListDir {
+    name = "list_dir"
+    run: files.list
+  }
+
+  class CloudComputer {
+    -machines: CloudMachines
+    -hub: ComputerHub
+    +request(context, method, params, onChunk) result
+  }
+
+  class CloudMachines {
+    +ensureRunning(userId)
+  }
+  class ComputerHub {
+    +request(userId, id, method, params, signal, onChunk)
+  }
+
+  class shellHandler {
+    <<on the computer>>
+    spawn $SHELL -lc, own process group
+    chunks: stdout and stderr
+    Stop or timeout: SIGTERM, then SIGKILL
+  }
+  class fileHandlers {
+    <<on the computer>>
+    files.read, files.write, files.edit, files.list
+  }
+
+  ShellTool ..|> ToolDef
+  ReadFile ..|> ToolDef
+  WriteFile ..|> ToolDef
+  EditFile ..|> ToolDef
+  ListDir ..|> ToolDef
+  ShellTool --> CloudComputer
+  ReadFile --> CloudComputer
+  WriteFile --> CloudComputer
+  EditFile --> CloudComputer
+  ListDir --> CloudComputer
+  CloudComputer --> CloudMachines : start it if off
+  CloudComputer --> ComputerHub : send the request
+  ComputerHub ..> shellHandler : over the WebSocket
+  ComputerHub ..> fileHandlers : over the WebSocket
+```
+
+### One shell call, in order
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Model
+  participant Tool as shell tool
+  participant CC as CloudComputer
+  participant CM as CloudMachines
+  participant Hub as ComputerHub
+  participant H as shellHandler (on the computer)
+  participant Chat as the chat
+
+  Model->>Tool: shell({ command: "npm test" })
+  Tool->>CC: request(context, "shell.run", { command, timeoutMs })
+  CC->>CM: ensureRunning(user)
+  CM-->>CC: connected (started first if it was off)
+  CC->>Hub: request(…, signal, onChunk)
+  Hub->>H: request { id, shell.run }
+  loop while it prints
+    H-->>Hub: chunk
+    Hub-->>Tool: onChunk → output += data
+    Tool-->>Chat: progress(latest output)
+  end
+  H-->>Hub: reply { exitCode: 0 }
+  Hub-->>Tool: result
+  Tool-->>Model: output (cut in the middle if long) + "[exit code 0]"
+```
+
+**On Stop:** the signal aborts. The hub sends `cancel` and rejects at once, and the tool returns what was printed plus `[Stopped.]`. On the computer, the handler sends SIGTERM to the command's whole process group, then SIGKILL 2 s later.
+
+### The ideas in there
+
+- **A process group per command.** `npm test` starts node, which may start more. Killing only `npm` would leave the rest running. `detached: true` gives the command its own group, and `kill(-pid)` stops all of it.
+- **Background servers write to a file.** A process left running in the background keeps the shell's output open, so the command would never finish. The tool's description tells the model to run them like `npm run dev > dev.log 2>&1 &`.
+- **Cut in the middle.** Long output keeps its first quarter (what ran) and its last three quarters (how it ended, the errors). The middle is usually the least useful part.
+- **Line numbers on reads, none in edits.** Numbers help the model point at lines. `edit_file` matches exact text, so the model is told to copy it without the numbers. It's the same as Anthropic's text editor tool.
+- **Errors are for the model.** "No such file or folder: notes.md" or "This text appears 2 times" comes back as a tool result it can act on. Only a bug fails the call.
+- **`replace` with a function.** `content.replace(old, () => new)` keeps `$&` and `$1` in the new text as typed. With a plain string, JavaScript would treat them as patterns.
+
+### Tests
+
+- [computer/test/handlers.test.ts](../packages/computer/test/handlers.test.ts), for real (a temp folder, a real shell):
+  - the output, the exit code and the folder it runs in;
+  - Stop kills the command and the child it started;
+  - timeouts;
+  - write makes missing folders, and read reads it back;
+  - edit: once, twice, or not found;
+  - `$` patterns survive an edit;
+  - list puts folders first;
+  - error wording.
+- [core/test/computer-tools.test.ts](../packages/core/test/computer-tools.test.ts), end to end without Docker: a fake provider "boots" an in-process computer that answers with the real handlers.
+  - The shell starts the computer on first use, streams live, and returns the exit code.
+  - Failures, timeouts and Stop.
+  - The file tools write, read with line numbers, list and edit.
+  - Mistakes come back as errors the model reads.
+  - The words each tool shows.
+
+### Tried for real
+
+The real server pieces, real Docker and the real tools ran against a scratch database (no model), on Docker Desktop:
+
+| | |
+|---|---|
+| First `shell` call | booted the container and answered in 0.6 s: user `agent`, in `/workspace`, Linux, Node 26, git |
+| `write_file` → `edit_file` → `read_file` → `list_dir` | about 1–3 ms each once it's up |
+| An `edit_file` with text that isn't there | came back as an error the model can read |
+| Stop on `sleep 60` after 1 s | `[Stopped.]`; afterwards only `docker-init` and the program were left running |
+| Stop the machine | offline in 0.15 s |
+| The next call | started it again in 0.13 s, and `notes.md` was still there |
+
+The run found two things, both fixed:
+- **`ps` was missing.** The slim image has no `procps`, so it's added.
+- **Node ran as process 1.** It didn't reap orphaned background processes, and `docker stop` took 3 s. `docker run --init` puts a tiny init in front: stopping now takes 0.15 s.
+
+### Reading order
+
+1. [packages/computer/src/handlers/shell.ts](../packages/computer/src/handlers/shell.ts), then [paths.ts](../packages/computer/src/paths.ts) and [handlers/files.ts](../packages/computer/src/handlers/files.ts): what runs on the computer.
+2. [packages/core/src/tools/cloud-computer.ts](../packages/core/src/tools/cloud-computer.ts): how a tool reaches it.
+3. [packages/core/src/tools/shell-tool.ts](../packages/core/src/tools/shell-tool.ts), then [file-tools.ts](../packages/core/src/tools/file-tools.ts): what the model sees.
+4. [packages/core/src/index.ts](../packages/core/src/index.ts): the tools join every agent when cloud computers are set up.
+5. The tests: handlers first, then the tools.
+
+### What's next
+
+**5.6 Screen:** a desktop on the cloud computer, a screen per agent, and a `screen` tool for computer use. The image grows a display server, a window manager, a browser and a VNC server. Daytona, the cloud provider for 5.4, still needs an API key to build against.
