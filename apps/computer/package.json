@@ -6,12 +6,14 @@
     "start": "node src/main.ts",
     "build": "tsdown",
     "image": "tsdown && docker build --tag o-computer --file image/Dockerfile .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "template": "tsdown && node scripts/e2b-template.ts"
   },
   "dependencies": {
     "@app/computer": "workspace:*"
   },
   "devDependencies": {
-    "tsdown": "^0.23.0"
+    "tsdown": "^0.23.0",
+    "e2b": "2.55.0"
   }
 }

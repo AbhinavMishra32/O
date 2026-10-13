@@ -3,10 +3,11 @@
  * requests with handlers.
  *
  *   // on a cloud computer (apps/computer)
- *   serveComputer({ url, token, home: "/workspace", handlers: computerHandlers({ home, screen: true }) })
+ *   const cookies = new ServerCookies()
+ *   serveComputer({ url, token, home, cookies, handlers: computerHandlers({ home, runAs: agent, browser: { cookies } }) })
  *
  *   // in the desktop app on your Mac (5.8)
- *   serveComputer({ url, token, home, handlers: computerHandlers({ home, screen: false }), approve: askInTheApp })
+ *   serveComputer({ url, token, home, handlers: computerHandlers({ home, runAs: null, browser: null }), approve: askInTheApp })
  *
  * Each request:
  *
@@ -16,13 +17,14 @@
  *     → its handler          chunks as output comes, then one reply (result or error)
  *   cancel { id: 7 }         aborts that handler's signal; it replies "cancelled"
  *   the line drops           aborts everything running
+ *   welcome { cookies }      the browser's cookie jar (server-cookies.ts); its changes go back as cookies { … }
  *
  * What the computer can do (its capabilities, in hello) comes from which
  * handlers it was given, so the two can't disagree.
  *
- * Uses:    connection.ts, handler.ts, @app/protocol
+ * Uses:    connection.ts, handler.ts, server-cookies.ts, @app/protocol
  * Used by: apps/computer, apps/desktop (5.8)
- * Built:   5.2
+ * Built:   5.2 · cookies 5.6
  */
 import { hostname } from "node:os"
 import {
@@ -37,6 +39,7 @@ import {
 } from "@app/protocol"
 import { type RetryTiming, ServerConnection } from "./connection.ts"
 import { type Handler, HandlerError, type Handlers } from "./handler.ts"
+import type { ServerCookies } from "./server-cookies.ts"
 
 export interface ServeOptions {
   url: string
@@ -44,6 +47,8 @@ export interface ServeOptions {
   /** Where relative paths start. Said in hello. */
   home: string
   handlers: Handlers
+  /** The browser's cookie jar, on a computer with our browser. */
+  cookies?: ServerCookies
   /** Asked before every request; false refuses it. Leave it out to allow everything (a cloud computer). */
   approve?(request: ComputerRequest): Promise<boolean>
   /** Told when the line comes up, drops, or the token is refused: for logs and the desktop app's status. */
@@ -67,7 +72,10 @@ export function serveComputer(options: ServeOptions): ServedComputer {
     token: options.token,
     hello: helloFor(options.home, options.handlers),
     retry: options.retry,
-    onWelcome: (welcome) => options.onStatus?.("connected", welcome),
+    onWelcome: (welcome) => {
+      options.cookies?.received(welcome.cookies ?? [])
+      options.onStatus?.("connected", welcome)
+    },
     onMessage: (message) => {
       if (message.type === "request") {
         void answer(message)
@@ -119,6 +127,7 @@ export function serveComputer(options: ServeOptions): ServedComputer {
     })
   }
 
+  options.cookies?.connect((cookies) => connection.send({ type: "cookies", cookies }))
   connection.start()
   return { close: () => connection.close() }
 }
@@ -153,8 +162,8 @@ function helloFor(home: string, handlers: Handlers): ComputerHello {
   if (handlers["files.read"] !== undefined) {
     capabilities.push("files")
   }
-  if (handlers["screen.open"] !== undefined) {
-    capabilities.push("screen")
+  if (handlers["browser.open"] !== undefined) {
+    capabilities.push("browser")
   }
 
   return {

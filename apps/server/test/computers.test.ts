@@ -1,11 +1,19 @@
 /**
  * A real computer program dialling into the real server: token check, hello,
- * and a request all the way through the hub and back.
+ * a request all the way through the hub and back, and the browser's cookies
+ * going both ways.
  */
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { type ComputerStatus, type Handlers, type ServedComputer, serveComputer } from "@app/computer"
+import {
+  type ComputerStatus,
+  type Handlers,
+  type ServedComputer,
+  ServerCookies,
+  serveComputer,
+} from "@app/computer"
 import { schema } from "@app/db"
+import type { BrowserCookie } from "@app/protocol"
 import { createAdaptorServer } from "@hono/node-server"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { app, core } from "./helpers.ts"
@@ -46,14 +54,34 @@ afterAll(async () => {
   await new Promise((resolve) => server.close(resolve))
 })
 
+/** A computer that says it has a browser (the browser itself isn't needed here). */
+const withBrowser: Handlers = {
+  ...echo,
+  "browser.open": async () => ({ width: 1280, height: 800, tabs: [], current: 0 }),
+}
+
+const SIGNED_IN: BrowserCookie[] = [
+  {
+    name: "session",
+    value: "abc",
+    domain: ".github.com",
+    path: "/",
+    expires: -1,
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+  },
+]
+
 /** Starts a computer program, and resolves once it's connected or refused. */
-function start(token: string): Promise<ComputerStatus> {
+function start(token: string, handlers = echo, cookies?: ServerCookies): Promise<ComputerStatus> {
   return new Promise((resolve) => {
     computer = serveComputer({
       url,
       token,
       home: "/workspace",
-      handlers: echo,
+      handlers,
+      cookies,
       retry: FAST_RETRY,
       onStatus: (status) => {
         if (status !== "disconnected") {
@@ -106,5 +134,27 @@ describe("computers dialling in", () => {
     computer?.close()
 
     await expect.poll(() => core.hub.isOnline("dana", cloud.id)).toBe(false)
+  })
+
+  it("gets the user's browser cookies in welcome, and the server keeps the ones it sends", async () => {
+    core.browserCookies.save("dana", SIGNED_IN)
+    const cookies = new ServerCookies()
+    await start(core.computers.issueCloudToken("dana"), withBrowser, cookies)
+    expect(await cookies.load()).toEqual(SIGNED_IN)
+
+    cookies.save([])
+    await expect.poll(() => core.browserCookies.load("dana")).toEqual([])
+  })
+
+  it("keeps cookies from a computer that didn't say it has a browser out", async () => {
+    core.browserCookies.save("dana", SIGNED_IN)
+    const cookies = new ServerCookies()
+    await start(core.computers.issueCloudToken("dana"), echo, cookies)
+    // Its welcome had no cookies.
+    expect(await cookies.load()).toEqual([])
+
+    cookies.save([])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(core.browserCookies.load("dana")).toEqual(SIGNED_IN)
   })
 })

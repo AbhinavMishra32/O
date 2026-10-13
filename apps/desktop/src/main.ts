@@ -13,7 +13,12 @@ import { clearSessionToken, readSessionToken, saveSessionToken } from "./session
 /** Set by scripts/dev.mjs during development: load the UI from Vite instead of from disk. */
 const DEV_UI_URL = process.env.DESKTOP_DEV_URL
 const PACKAGED_UI_URL = "app://desktop/index.html"
-const SERVER_URL = process.env.SERVER_URL ?? "http://localhost:3000"
+/**
+ * 127.0.0.1, not "localhost": the server listens only there, and macOS tries
+ * "localhost" as ::1 first, where another program (any dev server on port
+ * 3000) may be listening instead.
+ */
+const SERVER_URL = process.env.SERVER_URL ?? "http://127.0.0.1:3000"
 
 registerAppProtocol()
 listenToPreload()

@@ -9,6 +9,7 @@ export default defineConfig({
   server: {
     port: 5173,
     // Same-origin API in dev; in production the server serves this build.
-    proxy: { "/api": { target: process.env.SERVER_URL ?? "http://localhost:3000", changeOrigin: false } },
+    // 127.0.0.1, where the server listens ("localhost" can reach another program on ::1).
+    proxy: { "/api": { target: process.env.SERVER_URL ?? "http://127.0.0.1:3000", changeOrigin: false } },
   },
 })

@@ -28,7 +28,7 @@ export type Handler<M extends ComputerMethod> = (
   call: HandlerCall,
 ) => Promise<ComputerMethods[M]["result"]>
 
-/** Every method this computer answers. A computer without a screen leaves those out. */
+/** Every method this computer answers. A computer without our browser leaves those out. */
 export type Handlers = { [M in ComputerMethod]?: Handler<M> }
 
 /** A failure the agent should read as is: "No such file: notes.md". */

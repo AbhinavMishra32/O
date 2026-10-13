@@ -13,6 +13,10 @@
  * A computer belongs to a user, not an agent: any of that user's agents can
  * use any of their computers.
  *
+ *   browser_cookies   the user's browser sign-ins (5.6): one encrypted cookie
+ *                     jar, shared by all their agents' browsers. Kept here
+ *                     rather than on the computer, which only holds it in memory.
+ *
  * Whether a computer is online isn't stored: that's the hub's (5.3), and it's
  * gone when the server restarts anyway.
  */
@@ -85,3 +89,20 @@ export const computer = sqliteTable(
     uniqueIndex("computer_token_hash").on(table.tokenHash),
   ],
 )
+
+/**
+ * A user's browser cookie jar: every cookie their agents' browsers have, as
+ * JSON, encrypted with the server's key (the vault's Cipher). One row per
+ * user, replaced whenever the jar changes.
+ */
+export const browserCookies = sqliteTable("browser_cookies", {
+  /** The owner. Deleting the user deletes their sign-ins. */
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+
+  /** The encrypted JSON list of cookies. */
+  cookies: text("cookies").notNull(),
+
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
+})

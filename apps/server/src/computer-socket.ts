@@ -6,7 +6,9 @@
  *   2. hello        its first message, within 10 s, in our protocol version
  *                   anything else → closed with 4400
  *   3. welcome      core.computers.connected (OS, last seen), core.hub.attach, then welcome
- *   4. after that   every message goes to the hub; closing detaches it
+ *                   (with the user's browser cookies, if it said it has a browser)
+ *   4. after that   cookies { … } → core.browserCookies.save; every other message goes to
+ *                   the hub; closing detaches it
  *
  * A ping every 30 s finds connections that died without closing (a laptop
  * lid shut, a VM gone): no pong by the next ping, and it's cut.
@@ -16,9 +18,9 @@
  *
  * Desktops will dial in here too, with your session instead of a token (5.8).
  *
- * Uses:    ws, core.computers (tokens), core.hub, @app/protocol
+ * Uses:    ws, core.computers (tokens), core.hub, core.browserCookies, @app/protocol
  * Used by: index.ts
- * Built:   5.3
+ * Built:   5.3 · cookies 5.6
  */
 import type { IncomingMessage, Server } from "node:http"
 import type { Duplex } from "node:stream"
@@ -28,6 +30,7 @@ import {
   COMPUTER_PROTOCOL_VERSION,
   type ComputerHello,
   type ComputerToServer,
+  type ComputerWelcome,
 } from "@app/protocol"
 import { type RawData, type WebSocket, WebSocketServer } from "ws"
 import { core } from "./core.ts"
@@ -93,6 +96,8 @@ export function acceptComputers(server: Server): ComputerSockets {
 /** Waits for the computer's hello, then hands the connection to the hub. */
 function greet(ws: WebSocket, identity: ComputerIdentity): void {
   let attached: AttachedComputer | null = null
+  /** It said it has a browser: its cookies are the user's sign-ins. */
+  let hasBrowser = false
 
   const helloTimer = setTimeout(() => {
     ws.close(CLOSE_BAD_HELLO, "No hello.")
@@ -105,6 +110,12 @@ function greet(ws: WebSocket, identity: ComputerIdentity): void {
     }
 
     if (attached !== null) {
+      if (message.type === "cookies") {
+        if (hasBrowser && Array.isArray(message.cookies)) {
+          core.browserCookies.save(identity.userId, message.cookies)
+        }
+        return
+      }
       attached.receive(message)
       return
     }
@@ -125,7 +136,13 @@ function greet(ws: WebSocket, identity: ComputerIdentity): void {
 
     const name = core.computers.connected(identity, message.os)
     attached = core.hub.attach(identity, message, linkTo(ws))
-    ws.send(JSON.stringify({ type: "welcome", computerId: identity.computerId, name }))
+    hasBrowser = message.capabilities.includes("browser")
+
+    const welcome: ComputerWelcome = { type: "welcome", computerId: identity.computerId, name }
+    if (hasBrowser) {
+      welcome.cookies = core.browserCookies.load(identity.userId)
+    }
+    ws.send(JSON.stringify(welcome))
   })
 
   ws.on("close", () => {

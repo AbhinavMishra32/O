@@ -214,9 +214,9 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 
 ## Phase 5 — Computers
 
-**Goal:** your agents get a real computer to work on: a **cloud computer** of your own that keeps working with your laptop closed, and, when you allow it, **your Mac**. They run commands, edit files and use a browser on its screen; you watch live and can take over. Modelled on xAI's Grok Bot, Meta Muse and OpenAI's Dots ([research](docs/phase-5-computers.md#what-real-products-do)).
+**Goal:** your agents get a real computer to work on: a **cloud computer** of your own that keeps working with your laptop closed, and, when you allow it, **your Mac**. They run commands, edit files and use a browser; you watch live and can take over. Modelled on xAI's Grok Bot, Meta Muse and OpenAI's Dots ([research](docs/phase-5-computers.md#what-real-products-do)).
 
-**You'll see:** a Computers page with your cloud computer (running, stopped, starting) and your desktops. Ask an agent to build something or look something up: its shell output streams line by line, and you can open its screen and watch it click through a site. When it hits a password or a 2FA code, it asks you to take over; you type it, hand back, and it carries on. Ask it to use a file on your Mac and the desktop app asks you to approve that exact command.
+**You'll see:** a Computers page with your cloud computer (running, stopped, starting) and your desktops. Ask an agent to build something or look something up: its shell output streams line by line, and you can open its browser tab and watch it click through a site. When it hits a password or a 2FA code, it asks you to take over; you type it, hand back, and it carries on. Ask it to use a file on your Mac and the desktop app asks you to approve that exact command.
 
 **Computers belong to you, not to an agent.** Any of your agents can use any of your computers; nobody else's agents can reach them. The brain stays on the server (Anthropic Managed Agents: brain / hands / session): API keys, memory and history never go to a computer.
 
@@ -228,24 +228,24 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 5.3 Hub | `core/computers/hub.ts`: the computers online now, request/response with ids, streamed replies, Stop. A computer only ever serves its own user. |
 | 5.4 Cloud provider | `packages/machines`: **swap point #2**. `MachineProvider { create, start, stop, destroy, info }`. Docker for development first; then **Daytona** (chosen: its stop and start keep the disk, which is Grok Bot's persistent computer). A persistent disk; stopped when idle (disk kept), started on the next tool call; reset from the image. |
 | 5.5 Shell and files | Tools: `shell` (streamed, Stop kills it), `read_file`, `write_file`, `edit_file`, `list_dir`, on the cloud computer by default or on a desktop you name. |
-| 5.6 Screen | A desktop on the cloud computer, **one screen per agent**, and a `screen` tool for computer use (screenshot, click, type, scroll, key). Browser sessions are the computer's, shared by your agents. |
-| 5.7 Watch and take over | The live screen in the app (VNC over the server's WebSocket), Take over / Hand back; the agent asks for takeover at passwords, 2FA, CAPTCHAs and payments. |
+| 5.6 Browser | **Each agent has its own browser** on the cloud computer (a Chromium context: its own tabs, so agents browse in parallel, like Hark), and a `browser` tool (navigate, click, type, scroll, key, tabs; every action ends with a screenshot). **One shared cookie jar**: a sign-in or sign-out in one agent's browser reaches all of them. The jar is kept **in the database, encrypted** with a server key, and on the computer only in the browser's memory. The agent's commands and files run as their own Linux user (`agent`), apart from the program that holds the jar, so agents use sign-ins but never see them. |
+| 5.7 Watch and take over | The live browser in the app (Chrome's screencast over the server's WebSocket), Take over / Hand back; the agent asks for takeover at passwords, 2FA, CAPTCHAs and payments. |
 | 5.8 Your Mac | The desktop app serves shell and files with **your approval for every command** (Ask every time / Always allow / Never allow); files move between your Mac and the cloud computer. |
 | 5.9 Computers UI | The Computers page: state, start, stop, reset, your desktops and their policy; terminal output in tool cards. |
 | 5.10 Eval harness + OSWorld | `apps/evals` *(new)*: the benchmark harness ([evals.md](docs/evals.md#3-the-harness)), and its first benchmark, OSWorld 2.1 (Docker or AWS; a Mac has no KVM). First runs; the verified submission once it's competitive. |
 
 **Decisions**
-- **One cloud computer per user, shared by their agents** (Grok Bot). The VM is the wall between users; your agents share its files and browser logins, each on its own screen. Separate agents are not a security boundary.
+- **One cloud computer per user, shared by their agents** (Grok Bot). The VM is the wall between users; your agents share its files and browser sign-ins, each in its own browser. Separate agents are not a security boundary.
 - **Two swap points.** `MachineProvider` boots machines (Docker, E2B, Daytona, our own Firecracker later): about five methods. The **computer protocol** is what the server speaks to any computer: anything that dials in and speaks it works, whatever it runs on. The tools only ever talk to the hub.
-- **A computer says what it can do** (`shell`, `files`, `screen`) in its hello, and the tools offer only that. Your Mac has no `screen` in Phase 5.
+- **A computer says what it can do** (`shell`, `files`, `browser`) in its hello, and the tools offer only that. Your Mac has no `browser` in Phase 5.
 - **No sandbox inside the cloud computer.** The VM is the sandbox; the agent can do anything in it. What leaves it is Sentinel's job (Phase 7), like Muse's.
 - **Your Mac is opt-in, per command.** Default Ask every time, the exact command shown; a card in the desktop app answers it. Never allow turns it off.
-- **Nothing secret on a computer.** Model keys, memory, connector tokens and vault logins stay on the server. Passwords are typed by you in a takeover (Phase 7 adds the filler).
+- **Nothing secret on a computer's disk, nothing secret the agent can read.** Model keys, memory, connector tokens and vault logins stay on the server. Browser cookies live encrypted in the database and, on the computer, only in the program's memory; the agent's commands run as another Linux user, with a clean environment. Passwords are typed by you in a takeover (Phase 7 adds the filler).
 - **The computer dials out.** Laptops and VMs sit behind NAT; the server doesn't. In development a cloud VM can't reach `localhost`, so Docker comes first.
 
-**What you'll learn:** WebSockets, RPC over messages, reconnect with backoff, spawning processes and streaming output, VMs and microVMs, X displays and VNC, computer use, token auth.
+**What you'll learn:** WebSockets, RPC over messages, reconnect with backoff, spawning processes and streaming output, VMs and microVMs, Playwright and Chrome DevTools, computer use, token auth.
 
-**Done when:** an agent builds and runs a small project on your cloud computer with the output streaming live, browses a site on its own screen while you watch, hands you a login step and carries on, runs an approved command on your Mac, and nobody else's agents can reach your computers.
+**Done when:** an agent builds and runs a small project on your cloud computer with the output streaming live, browses a site in its own tab while you watch, hands you a login step and carries on, runs an approved command on your Mac, and nobody else's agents can reach your computers.
 
 ---
 
@@ -287,7 +287,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 7.3 Devices | Each signed-in device registers a key pair; answers are signed with it. Approval cards stream to every device over `/api/stream`; the first answer wins. |
 | 7.4 Approval UI | Approval card, pending badge, "allowed for this chat" rules. |
 | 7.5 Vault | **End-to-end encrypted** logins, like Bitwarden: each item has its own key, locked by a key that exists only on your devices. The server stores locked boxes, URL and username included. You add logins only in the vault screen, never in chat. |
-| 7.6 Browser + sign-in | A browser on the agent's computer, and a `Filler` in the daemon the agent can't reach. Sign-in flow: the filler makes a one-time key → approval card → your device finds the login, seals it to that key → the filler checks the **current page** really is that site (browser-use), types username, password and 2FA code, wipes them. The model sees `{ filled: true }`. Passkeys, CAPTCHAs, push-2FA → "Take over" (ChatGPT agent). |
+| 7.6 Sign-in | The browser is 5.6's. A `Filler` in the computer program, which the agent's user can't reach. Sign-in flow: the filler makes a one-time key → approval card → your device finds the login, seals it to that key → the filler checks the **current page** really is that site (browser-use), types username, password and 2FA code, wipes them. The model sees `{ filled: true }`. Passkeys, CAPTCHAs, push-2FA → "Take over" (ChatGPT agent). |
 | 7.7 Audit log | Who asked, what, which device answered. Never values. |
 | 7.8 AgentDojo | AgentDojo in `apps/evals`, run before and after Sentinel: utility, utility under attack, attack success. Results sent to its leaderboard by pull request. |
 

@@ -67,14 +67,14 @@ An agent is a **definition**, stored in the server's database: the same shape as
 **Instructions vs memory.** You own the instructions; the agent owns its memory. They're kept apart, as in Anthropic's memory tool, Managed Agents memory stores, Letta's memory blocks and Deep Agents' `/memories/`.
 
 ### 2. Computer
-Where agents do their work: shell, files, and a screen with a browser. Modelled on Grok Bot and Meta Muse ([Phase 5](docs/phase-5-computers.md)).
+Where agents do their work: shell, files, and a browser. Modelled on Grok Bot and Meta Muse ([Phase 5](docs/phase-5-computers.md)).
 
-- **Owned by the user.** One cloud computer per user, shared by all their agents (each agent gets its own screen on it), plus their desktops. Nobody else's agents can reach them.
+- **Owned by the user.** One cloud computer per user, shared by all their agents (each agent gets its own browser; they share one cookie jar, so a sign-in counts for all), plus their desktops. Nobody else's agents can reach them.
 - Every computer runs the same **computer program** (`packages/computer`): on the cloud computer it's `apps/computer`, on your Mac it runs inside the desktop app.
-- It **dials out** to the server over WebSocket (works behind NAT / firewalls), says what it can do (`shell`, `files`, `screen`), and answers requests.
+- It **dials out** to the server over WebSocket (works behind NAT / firewalls), says what it can do (`shell`, `files`, `browser`), and answers requests.
 - **The cloud computer is the sandbox**: a VM with a persistent disk, stopped when idle and started on the next tool call. A **machine provider** boots it.
 - **Your Mac is opt-in, per command**: the desktop app asks you before each one (Ask every time / Always allow / Never allow).
-- Never sees model keys, memory or connector tokens.
+- Never sees model keys, memory or connector tokens. The browser's cookies are kept encrypted on the server; on the computer they're only in the program's memory. The program runs as root, the agent's commands and files as `agent`, so agents use sign-ins but never see them.
 
 ### 3. Messaging between agents
 Agents of the **same user** can talk to each other; agents of different users can't.
@@ -123,7 +123,7 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 | Link | Transport | Carries |
 |---|---|---|
 | Client ↔ Server | `POST` + one `SSE` stream | Commands: send, stop, steer, approve. Events (AG-UI shaped): text, thinking, tool start/output/end, status, approvals |
-| Server ↔ Computer | One WebSocket opened by the computer | The computer protocol: hello, request, chunk, reply, cancel; shell, files, screen |
+| Server ↔ Computer | One WebSocket opened by the computer | The computer protocol: hello, request, chunk, reply, cancel; shell, files, browser |
 
 ---
 
@@ -185,7 +185,7 @@ Runs on macOS, Windows and Linux (the server and the computer program are plain 
    ├─ core/                THE BRAIN: agents, inbox, runner, messaging, sentinel, vault…
    ├─ runtime/             AgentRuntime interface + pi adapter (swap point)
    ├─ tools/               tools agents can use
-   ├─ computer/            the computer program: connection, handlers (shell, files, screen)
+   ├─ computer/            the computer program: connection, handlers (shell, files, browser)
    └─ machines/            boot machines: docker, then a cloud provider (swap point)
 ```
 
@@ -202,7 +202,7 @@ src/events.ts       events sent to clients: AG-UI streaming events (TEXT_MESSAGE
                     REASONING_MESSAGE_*, later TOOL_CALL_*), plus saved run and message events
 src/commands.ts     client → server: sendMessage{chatId,text,nonce}, stop, steer, approve/deny
 src/computer.ts     the computer protocol: hello, welcome, request, chunk, reply, cancel;
-                    ComputerMethods (shell.run, files.*, screen.*)
+                    ComputerMethods (shell.run, files.*, browser.*)
 src/agent.ts        Agent definition shape; RunStatus (queued|running|completed|failed|cancelled)
 src/index.ts        re-exports
 ```
@@ -241,6 +241,7 @@ src/types.ts                ToolDef { name, description, params (TypeBox), risk,
                             ctx = { agent, computer, sendEvent, signal }
 src/computer/shell.ts       shell: runs a command on the agent's computer, streams output (built in core/tools/shell-tool.ts, 5.5)
 src/computer/files.ts       read_file, write_file, edit_file, list_dir (built in core/tools/file-tools.ts, 5.5)
+src/computer/browser.ts     browser: the agent's own browser and tabs, sign-ins shared, each action ends with a screenshot (built in core/tools/browser-tool.ts, 5.6)
 src/agent/memory.ts         memory: view / create / str_replace / insert / delete / rename on the agent's memory store
 src/agent/skills.ts         skill_list / skill_read / skill_write
 src/agent/messaging.ts      send_message(to, text), list_agents, post_to_group(chatId, text)
@@ -260,8 +261,11 @@ src/index.ts        exports; the cloud provider (Daytona) joins in 5.4
 src/serve.ts        serveComputer: connect, answer requests (approve first, on your Mac)
 src/connection.ts   the WebSocket to the server: hello, reconnect with backoff
 src/handler.ts      Handler, HandlerError
-src/handlers/       shell.ts, files.ts, screen.ts (one display per agent, VNC for watching);
+src/handlers/       shell.ts, files.ts, browser.ts (one Chromium, a browser context per agent, Playwright);
                     index.ts picks them (computerHandlers)
+src/cookie-jar.ts   what changed in a browser's cookies, to share it with the other agents' browsers
+src/server-cookies.ts the cookie jar's home on the server: loaded from welcome, saved with cookies { … }
+src/run-as.ts       the agent's own Linux user: its commands and files run as `agent`, not root
 ```
 
 ### `packages/core` — the brain
@@ -388,8 +392,9 @@ device-id       stable install ID (ChatGPT sign-in)
 On the cloud computer, a persistent disk:
 ```
 /workspace      your agents' files, shared by all of them
-home            browser profile (sign-ins), shell config
+home            shell config, the agent's own settings
 ```
+Browser sign-ins aren't on it: the cookie jar is in the server's database (`browser_cookies`, encrypted), and on the computer only in memory.
 
 ---
 

@@ -31,7 +31,7 @@
  *
  * Uses:    typebox (TObject)
  * Used by: tools/memory-tool.ts, runtime/pi-tools.ts, runtime/pi-runtime.ts, chat/context.ts
- * Built:   4.1 · activity, progress 4.2
+ * Built:   4.1 · activity, progress 4.2 · image 5.6
  */
 import type { TObject } from "typebox"
 
@@ -52,6 +52,18 @@ export interface ToolResult {
   text: string
   /** The tool couldn't do it; `text` says why, and the model can try again. */
   isError?: boolean
+  /**
+   * A picture for the model to look at, such as a screenshot (5.6). The
+   * model sees it during this run only: the saved message keeps the text, so
+   * screenshots don't pile up in the database or in later turns.
+   */
+  image?: ToolImage
+}
+
+export interface ToolImage {
+  /** Base64. */
+  data: string
+  mimeType: "image/png" | "image/jpeg"
 }
 
 /**

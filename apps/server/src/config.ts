@@ -39,13 +39,27 @@ export const config = {
   /** Apps allowed to call the API from a browser engine: web (dev), desktop (dev), desktop (packaged). */
   clientOrigins: readClientOrigins(),
 
-  /** How cloud computers are booted: "docker" (development, self-hosting) or "none". */
-  computerProvider: process.env.COMPUTER_PROVIDER ?? "docker",
+  /**
+   * How cloud computers are booted: "e2b" (cloud sandboxes), "docker" (containers on this
+   * machine, for self-hosting) or "none". Default: "e2b" when E2B_API_KEY is set, else "none".
+   */
+  computerProvider: process.env.COMPUTER_PROVIDER ?? (process.env.E2B_API_KEY ? "e2b" : "none"),
 
-  /** The computer image a new cloud computer boots (apps/computer: pnpm --filter @app/computer-program image). */
+  /** The E2B API key, for the "e2b" provider. */
+  e2bApiKey: process.env.E2B_API_KEY ?? "",
+
+  /**
+   * What a new cloud computer boots: the E2B template's name
+   * (pnpm --filter @app/computer-program template), or the Docker image's.
+   */
   computerImage: process.env.COMPUTER_IMAGE ?? brand.dockerImage,
 
-  /** Where a cloud computer dials in, as it sees the server. A container reaches this machine as host.docker.internal. */
+  /**
+   * Where a cloud computer dials in, as it sees this server. An E2B sandbox is on the
+   * internet, so this must be a public address: the deployed server's, or a tunnel's in
+   * development (cloudflared tunnel --url http://127.0.0.1:3000 → wss://….trycloudflare.com/api/computers/connect).
+   * Docker's default reaches this machine as host.docker.internal.
+   */
   computerServerUrl:
     process.env.COMPUTER_SERVER_URL ?? `ws://host.docker.internal:${port}/api/computers/connect`,
 }

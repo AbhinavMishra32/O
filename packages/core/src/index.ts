@@ -9,6 +9,7 @@
  *   core.events     the record of every chat, and the live push to the apps
  *   core.runner     answers messages: queues runs, runs the agent loop, Stop
  *   core.computers  each user's computers: their cloud computer and desktops
+ *   core.browserCookies  the browser sign-ins a user's agents share
  *   core.hub        the computers connected now, and requests to them
  *   core.machines   cloud computers started when needed, stopped when idle
  *   core.models     providers, API keys, which models a user can use
@@ -23,6 +24,7 @@ import { ChatService } from "./chat/chat-service.ts"
 import { EventLog } from "./chat/event-log.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
+import { BrowserCookieService } from "./computers/browser-cookies.ts"
 import { CloudMachines, type CloudSetup } from "./computers/cloud-machines.ts"
 import { ComputerHub } from "./computers/hub.ts"
 import { ComputerService } from "./computers/service.ts"
@@ -33,6 +35,7 @@ import { LoginService } from "./models/logins.ts"
 import { ModelsService } from "./models/service.ts"
 import { PiRuntime } from "./runtime/pi-runtime.ts"
 import { SettingsService } from "./settings/service.ts"
+import { createBrowserTool } from "./tools/browser-tool.ts"
 import { CloudComputer } from "./tools/cloud-computer.ts"
 import { createCountdownTool } from "./tools/countdown-tool.ts"
 import { createFileTools } from "./tools/file-tools.ts"
@@ -62,6 +65,8 @@ export interface Core {
   events: EventLog
   runner: Runner
   computers: ComputerService
+  /** The browser's sign-ins, shared by a user's agents (5.6). */
+  browserCookies: BrowserCookieService
   hub: ComputerHub
   machines: CloudMachines
   models: ModelsService
@@ -91,11 +96,12 @@ export function createCore(options: CoreOptions): Core {
 
   // Computers (Phase 5): where agents work. See docs/phase-5-computers.md.
   const computers = new ComputerService(db)
+  const browserCookies = new BrowserCookieService(db, cipher)
   const hub = new ComputerHub()
   const machines = new CloudMachines(computers, hub, options.computers ?? null)
 
-  // Every agent gets the same tools for now: memory, when it's on; the shell
-  // and files, when cloud computers are set up; and the countdown, for
+  // Every agent gets the same tools for now: memory, when it's on; the shell,
+  // files and browser, when cloud computers are set up; and the countdown, for
   // trying tools out.
   const tools: ToolDef<unknown>[] = []
   if (agentMemory.coreDocs) {
@@ -105,6 +111,7 @@ export function createCore(options: CoreOptions): Core {
     const cloudComputer = new CloudComputer(machines, hub)
     tools.push(createShellTool(cloudComputer))
     tools.push(...createFileTools(cloudComputer))
+    tools.push(createBrowserTool(cloudComputer))
   }
   tools.push(createCountdownTool())
   const runner = new Runner(runs, events, agents, runtime, tools, agentMemory)
@@ -119,6 +126,7 @@ export function createCore(options: CoreOptions): Core {
     events,
     runner,
     computers,
+    browserCookies,
     hub,
     machines,
     models,
@@ -130,6 +138,7 @@ export function createCore(options: CoreOptions): Core {
 export { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "@app/memory"
 export type { AgentChanges, AgentInfo, NewAgent } from "./agents/service.ts"
 export type { RunRecord } from "./chat/run-service.ts"
+export { BrowserCookieService } from "./computers/browser-cookies.ts"
 export { BOOT_TIMEOUT_MS, type CloudSetup, IDLE_STOP_MS } from "./computers/cloud-machines.ts"
 export {
   type AttachedComputer,

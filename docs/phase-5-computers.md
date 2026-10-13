@@ -1,8 +1,8 @@
 # Phase 5 — Computers
 
-**Status:** in progress (5.5 done; the cloud provider for 5.4 is still to come) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
+**Status:** in progress (5.6 done; Daytona for 5.4 still to come) · **Roadmap:** [ROADMAP.md](../ROADMAP.md#phase-5--computers)
 
-After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser on a screen of their own. You can watch live and take over.
+After this phase your agents have a real computer to work on. Each user gets a **cloud computer** that keeps working with the laptop closed, and, when they allow it, their **Mac**. Agents run commands, edit files and use a browser, each a browser of its own, with sign-ins shared. You can watch live and take over.
 
 | # | Substep | What |
 |---|---|---|
@@ -12,8 +12,8 @@ After this phase your agents have a real computer to work on. Each user gets a *
 | 5.3 | [Hub](#53--hub) | the computers online now; request, stream, cancel |
 | 5.4 | [Cloud provider](#54--cloud-provider) | Docker first, then Daytona; persistent disk; stop when idle, start on demand |
 | 5.5 | [Shell and files](#55--shell-and-files) | `shell`, `read_file`, `write_file`, `edit_file`, `list_dir` |
-| 5.6 | Screen | one screen per agent; the `screen` tool for computer use |
-| 5.7 | Watch and take over | the live screen in the app; take over, hand back |
+| 5.6 | [Browser](#56--browser) | a browser per agent, sign-ins shared (kept encrypted on the server); the `browser` tool |
+| 5.7 | Watch and take over | the live browser in the app; take over, hand back |
 | 5.8 | Your Mac | the desktop app answers requests, with your approval for each |
 | 5.9 | Computers UI | the Computers page |
 | 5.10 | Evals + OSWorld | the benchmark harness and its first benchmark |
@@ -50,10 +50,10 @@ What we take from it:
                                      └──────────── output streams back, line by line ──────┘
 ```
 
-- **One cloud computer per user**, made the first time an agent needs it. It has a persistent disk: `/workspace` for files, and home for browser sign-ins and shell config. It's stopped when idle (the disk stays) and started again on the next tool call.
+- **One cloud computer per user**, made the first time an agent needs it. It has a persistent disk: `/workspace` for files, and home for shell config. Browser sign-ins are kept on the server (5.6). It's stopped when idle (the disk stays) and started again on the next tool call.
 - **Desktops** are your own machines, through the desktop app. Each command waits for your OK (Ask every time / Always allow / Never allow).
 - **Any of your agents can use any of your computers.** The tools use the cloud computer unless the agent names a desktop.
-- **Each agent gets its own screen** on the cloud computer, so several can browse at once.
+- **Each agent gets its own browser** on the cloud computer, so several can browse at once. They share one cookie jar, so a sign-in counts for all of them; it's kept encrypted on the server, and agents never see it.
 
 ---
 
@@ -68,7 +68,7 @@ flowchart LR
   end
 
   subgraph Core["packages/core"]
-    Tools["tools: shell, files, screen"]
+    Tools["tools: shell, files, browser"]
     Service["computers/service.ts"]
     Hub["computers/hub.ts"]
   end
@@ -85,7 +85,7 @@ flowchart LR
 
   subgraph Program["packages/computer  (the computer program)"]
     Serve["serve.ts"]
-    Handlers["handlers: shell · files · screen"]
+    Handlers["handlers: shell · files · browser"]
   end
 
   CloudVM["apps/computer<br/>on the cloud computer"]
@@ -120,7 +120,7 @@ The tools only ever talk to the hub. A new provider is five methods, and a new k
 | | `packages/machines` | `packages/computer` | `packages/core` |
 |---|---|---|---|
 | Booting, stopping machines | ✓ | | |
-| Running commands, files, screens | | ✓ | |
+| Running commands, files, the browser | | ✓ | |
 | Which computers a user has, starting on demand, idle stop | | | `computers/service.ts` |
 | Who's online, request and reply | | | `computers/hub.ts` |
 | The tools | | | `tools/` |
@@ -131,10 +131,10 @@ The tools only ever talk to the hub. A new provider is five methods, and a new k
 
 - **Per user, not per agent.** This is what Grok Bot and Muse ship. It's one VM per user, not one per agent, and your agents can hand files to each other just by saving them.
 - **The computer dials out.** Laptops and VMs sit behind NAT, and the server doesn't. In development a cloud VM can't reach `localhost`, so Docker comes first.
-- **One program on every computer.** The cloud computer and the desktop app run the same `packages/computer`. They differ only in what they can do (the Mac has no `screen` in Phase 5) and in `approve`.
-- **Capabilities come from the computer.** It says `shell`, `files`, `screen` in its hello, and the tools offer only those.
+- **One program on every computer.** The cloud computer and the desktop app run the same `packages/computer`. They differ only in what they can do (the Mac has no `browser` in Phase 5) and in `approve`.
+- **Capabilities come from the computer.** It says `shell`, `files`, `browser` in its hello, and the tools offer only those.
 - **Edits happen on the computer.** `files.edit` replaces the text where the file is, so nothing changes in between.
-- **Nothing secret on a computer.** Model keys, memory and connector tokens stay on the server. You type passwords yourself in a takeover (Phase 7 adds the filler).
+- **Nothing secret the agent can read.** Model keys, memory and connector tokens stay on the server. The browser's cookies live encrypted on the server and, on the computer, only in the memory of the program, which runs as root while the agent's work runs as `agent`. You type passwords yourself in a takeover (Phase 7 adds the filler).
 
 ---
 
@@ -149,7 +149,7 @@ Creates the files below with their header comments and types. Bodies throw "not 
 ```text
 packages/protocol/src/computer.ts    the computer protocol: hello, welcome, request, chunk, reply, cancel;
                                      ComputerMethods: shell.run, files.read/write/edit/list,
-                                     screen.open/capture/act/view; ScreenAction       built 5.2, 5.5–5.7
+                                     browser.open/capture/act/view; BrowserAction     built 5.2, 5.5–5.7
 
 packages/machines/                   (new) swap point #2
   src/provider.ts                    MachineProvider, MachineSpec, MachineInfo, MachineState
@@ -162,7 +162,7 @@ packages/computer/                   (new) the computer program
   src/serve.ts                       serveComputer: approve → handler → chunks → reply   built 5.2
   src/handlers/shell.ts              shell.run                                        built 5.5
   src/handlers/files.ts              files.*                                          built 5.5
-  src/handlers/screen.ts             screen.*                                         built 5.6, 5.7
+  src/handlers/browser.ts            browser.*                                        built 5.6, 5.7
   src/index.ts
 
 apps/computer/                       (new) on a cloud computer
@@ -176,7 +176,7 @@ Each substep adds its own core and server files (the table, the hub, the service
 1. [packages/protocol/src/computer.ts](../packages/protocol/src/computer.ts): what's said on the wire. Everything else serves this.
 2. [packages/machines/src/provider.ts](../packages/machines/src/provider.ts), then [docker.ts](../packages/machines/src/docker.ts): how a machine is booted.
 3. [packages/computer/src/handler.ts](../packages/computer/src/handler.ts), then [serve.ts](../packages/computer/src/serve.ts) and [connection.ts](../packages/computer/src/connection.ts): how a computer answers.
-4. [handlers/shell.ts](../packages/computer/src/handlers/shell.ts), [files.ts](../packages/computer/src/handlers/files.ts), [screen.ts](../packages/computer/src/handlers/screen.ts): what it can do.
+4. [handlers/shell.ts](../packages/computer/src/handlers/shell.ts), [files.ts](../packages/computer/src/handlers/files.ts), [browser.ts](../packages/computer/src/handlers/browser.ts): what it can do.
 5. [apps/computer/src/main.ts](../apps/computer/src/main.ts): how it starts on a cloud computer.
 
 ### What's next
@@ -289,7 +289,7 @@ cancel { id: 7 }               → aborts that handler's signal
 line drops                     → aborts every handler still running
 ```
 
-**Capabilities come from the handlers.** `hello.capabilities` lists `shell` if there's a `shell.run` handler, `files` if there's `files.read`, and `screen` if there's `screen.open`. [handlers/index.ts](../packages/computer/src/handlers/index.ts) picks them: `computerHandlers({ home, screen: true })` on a cloud computer, `screen: false` on a Mac.
+**Capabilities come from the handlers.** `hello.capabilities` lists `shell` if there's a `shell.run` handler, `files` if there's `files.read`, and `browser` if there's `browser.open`. [handlers/index.ts](../packages/computer/src/handlers/index.ts) picks them: `computerHandlers({ home, browser: true })` on a cloud computer, `browser: false` on a Mac.
 
 **[apps/computer/src/main.ts](../apps/computer/src/main.ts)** is the cloud computer's entry. It reads `O_SERVER_URL` and `O_COMPUTER_TOKEN`, serves, logs when the line comes and goes, and exits if the token is refused.
 
@@ -849,4 +849,278 @@ The run found two things, both fixed:
 
 ### What's next
 
-**5.6 Screen:** a desktop on the cloud computer, a screen per agent, and a `screen` tool for computer use. The image grows a display server, a window manager, a browser and a VNC server. Daytona, the cloud provider for 5.4, still needs an API key to build against.
+**5.6 Browser:** one browser on the cloud computer, a tab per agent, and a `browser` tool for using websites. The image grows Chromium and a virtual display. Daytona, the cloud provider for 5.4, still needs an API key to build against.
+
+---
+
+## 5.6 — Browser
+
+### What it does
+
+Agents can now use websites the way a person does. Each agent has **its own browser** on the cloud computer, with its own tabs. The new `browser` tool can:
+- navigate, go back and forward;
+- click, type, press keys, scroll, drag and wait;
+- open, switch and close tabs.
+
+Every action comes back with a screenshot of the current tab and a list of the agent's tabs, for the model to look at.
+
+**Sign-ins are shared.** All the agents' browsers share one cookie jar. Sign in to a site in any agent's browser, and every agent is signed in. Sign out, and they're all signed out. The jar is kept on the server, encrypted. **Agents never see it**: the agent's commands run as their own Linux user, and the cookies stay with the program.
+
+This copies Hark: a browser per task, so agents work in parallel without getting in each other's way. Grok Bot adds sign-ins that last; we get those from the shared jar.
+
+### The architecture, in plain words
+
+It's the same three places as 5.5, plus one new thing that moves: the cookie jar.
+
+1. **The `browser` tool (server) turns the model's words into one action.** For example, `{ action: "click", coordinate: [640, 120] }` becomes `{ type: "click", x: 640, y: 120 }`. Every call follows the same steps:
+   - open the agent's browser;
+   - do the action;
+   - wait half a second;
+   - take a screenshot.
+
+   The screenshot goes back to the model as an image, next to the agent's list of tabs.
+2. **`CloudComputer` is unchanged.** It starts the computer if it's off and sends each request through the hub.
+3. **The browser handlers (computer) drive one Chromium with Playwright.** Each agent gets a **browser context** in it: a separate browser with its own tabs, pages and mouse.
+   - `browser.open` starts Chromium the first time, then makes the agent's context if it doesn't have one.
+   - `browser.act` does the action in the agent's current tab, or opens, switches or closes a tab.
+   - `browser.capture` screenshots the current tab.
+
+**The cookie jar moves like this:**
+- **When the computer connects,** the server's `welcome` carries the user's jar, decrypted from the database.
+- **When an agent's browser opens,** it starts with every cookie in the jar, so it's already signed in.
+- **After each action,** the handlers compare that browser's cookies with the last time they looked. Anything new, changed or gone goes:
+  - into the jar;
+  - into every other agent's browser;
+  - to the server, as a `cookies` message holding the whole jar.
+- **The server** encrypts the jar and saves it: one row per user.
+
+**Who can reach what, on the computer:**
+- **The program runs as root.** It holds the computer's token and the cookie jar, in memory only.
+- **The agent's work runs as `agent`:**
+  - shell commands with a clean environment, so there's no token in it;
+  - file reads and writes.
+
+  `agent` can't read root's memory, its environment, or Chromium's profile in `/tmp`.
+
+**Where things live:**
+
+| | Where |
+|---|---|
+| Each agent's browser | In the program's memory, by agent id. Closed after 10 idle minutes. |
+| The cookie jar | In the `browser_cookies` table, encrypted with the server's key. On the computer, in memory only. |
+| Screenshots | Sent to the model during the run. Not saved in the chat. |
+
+### Classes
+
+```mermaid
+classDiagram
+  direction LR
+
+  class BrowserTool {
+    name = "browser"
+    risk = outbound
+    +run(args, context) text + image
+    +actionFor(args) BrowserAction or null
+  }
+
+  class CloudComputer {
+    +request(context, method, params)
+  }
+
+  class browserHandlers {
+    <<on the computer, as root>>
+    -browser: Chromium
+    -agents: Map~agentId, AgentBrowser~
+    -jar: BrowserCookie[]
+    +browser.open(agent) BrowserState
+    +browser.act(agent, action) BrowserState
+    +browser.capture(agent) BrowserState + png
+    -shareCookies(agentBrowser)
+  }
+
+  class AgentBrowser {
+    context: Playwright BrowserContext
+    tabs: Page[]
+    current: Page
+    seen: cookies when last looked
+  }
+
+  class cookieJar {
+    <<functions>>
+    +changesBetween(before, after)
+    +applyChanges(cookies, changes)
+    +unexpired(cookies)
+  }
+
+  class ServerCookies {
+    <<on the computer>>
+    +load() the jar from welcome
+    +save(cookies) to the server
+  }
+
+  class BrowserCookieService {
+    <<core, on the server>>
+    +load(userId)
+    +save(userId, cookies)
+    +clear(userId)
+  }
+
+  class shellAndFiles {
+    <<on the computer>>
+    run as the agent user
+    clean environment
+  }
+
+  BrowserTool --> CloudComputer : browser.open, act, capture
+  CloudComputer ..> browserHandlers : through the hub (5.3)
+  browserHandlers *-- AgentBrowser : one per agent
+  browserHandlers --> cookieJar
+  browserHandlers --> ServerCookies : load, save
+  ServerCookies ..> BrowserCookieService : welcome and cookies messages
+```
+
+### One click, in order
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Model
+  participant Tool as browser tool
+  participant H as browser handlers (on the computer)
+  participant B as the agent's browser context
+  participant S as server (browser_cookies)
+
+  Model->>Tool: browser({ action: "click", coordinate: [640, 120] })
+  Tool->>H: browser.open { agent }
+  H->>B: (first time) new context, add every cookie in the jar
+  Tool->>H: browser.act { agent, click }
+  H->>B: mouse.click(640, 120) in its current tab
+  H->>B: cookies(): anything changed?
+  H-->>S: (if so) cookies { the whole jar }
+  Note over Tool: wait 0.5 s for the page to react
+  Tool->>H: browser.capture { agent }
+  H-->>Tool: { png, tabs, current }
+  Tool-->>Model: "Did click at (640, 120)." + the tabs + the screenshot
+```
+
+### How a sign-in spreads
+
+```mermaid
+sequenceDiagram
+  participant A as Agent A's browser
+  participant J as the jar (computer memory)
+  participant B as Agent B's browser
+  participant S as server (encrypted)
+
+  A->>A: signs in: the site sets a session cookie
+  A->>J: after the action: one new cookie
+  J->>B: addCookies: B is signed in
+  J->>S: cookies { the whole jar }
+  Note over S: the computer stops; its memory is gone
+  S->>J: next welcome: the jar
+  J->>B: a new browser starts signed in
+```
+
+A sign-out works the same way: the cookie that's gone is removed from the jar, from every browser, and from the server's copy.
+
+### The ideas in there
+
+- **A browser per agent, not a tab per agent.** Agents never share a mouse, a page or a tab list, so they can't break each other's work, like Hark's separate browsers. Inside its own browser, an agent can open as many tabs as it likes.
+- **Sharing the jar, not the profile.** Chromium can't run two browsers on one profile. Separate contexts plus a jar that copies changes give separate browsers that share sign-ins.
+- **A cookie is the same cookie when its name, domain and path match.** That's how browsers see it too, so signing in, refreshing a session and signing out all spread the same way.
+- **The jar on the server, not on the computer's disk.**
+  - Sign-ins survive resetting or replacing the computer.
+  - "Sign out of everything" is one delete.
+  - A provider's disk snapshot holds no sessions.
+  - Encrypted with the server's key (the vault's `Cipher`), a leaked database or backup doesn't give them away.
+- **Agents use sign-ins but never see them.** This needs two things:
+  - The tool returns screenshots and tabs, never cookies.
+  - The agent's commands and files run as a different Linux user from the program that holds the jar.
+
+  Before this, the shell even inherited the program's token in its environment. Now it gets a clean one.
+- **File work as the agent, synchronously.** The program switches to the agent's user for each file call and back again. That's only safe if nothing else runs in between, so the file handlers use Node's sync calls.
+- **Every action ends with a screenshot and the tabs.** The model never acts blind and never spends a call asking "what happened?". Anthropic's computer-use reference does the same.
+- **The actions models already know** (Anthropic's computer-use set), plus navigate, back, forward and the tab actions, because the browser has no address bar or tab strip to click.
+- **Chromium's new headless mode, with an ordinary user agent.** It's the full browser, without a window, so the image needs no X display. The user agent drops "HeadlessChrome", which some sites turn away. The live view (5.7) will come from Chrome's own screencast.
+- **Idle browsers close** after 10 minutes. Their cookies are already in the jar, so nothing is lost.
+
+### Tried for real
+
+On Docker Desktop, with the real image (1.84 GB, down from 2.23 GB without Xvfb and the headless shell), driving the real tools as three agents:
+
+| | |
+|---|---|
+| From nothing to the first page | 3.7 s: the computer up in 1.8 s, then Chromium and the page in 1.9 s. (The very first run after building the image took 24 s, once.) |
+| A signs in (`httpbin.org/cookies/set`), then B opens `/cookies` | B shows `o_signed_in: yes`: **already signed in** |
+| A on example.com and B on Wikipedia, at the same time | 3.5 s for both together, each in its own browser |
+| A: `new_tab`, `switch_tab 1`, `close_tab 2` | tab lists right after each one |
+| The server's copy | the jar (httpbin and Wikipedia cookies); in the database it starts with `v1.` and doesn't contain the cookie's name |
+| The agent's shell: `id`, `env` | `uid=1001(agent)`, no `O_COMPUTER_TOKEN` |
+| The agent's shell: the program's `/proc/1/environ`, Chromium's profile in `/tmp` | Permission denied. Chromium runs as root. |
+| `read_file /proc/1/environ` | denied |
+| `write_file notes.txt` | the file belongs to `agent` |
+| A signs out, then B opens `/cookies` | `{}`: **signed out too** |
+| A signs in again, the computer is stopped, a new agent C opens `/cookies` | `o_signed_in: again`: **the sign-in came back from the server** (4.9 s, including starting the computer) |
+| A site that doesn't exist | a readable error |
+
+The run found one thing, now fixed: a file the agent isn't allowed to read came back with Node's raw message. It now says "Not allowed".
+
+### Not yet
+
+- **Watching and taking over** come in 5.7: a live view of an agent's browser in the app, through Chrome's screencast. The tool's description already tells the agent to stop and ask the person at passwords, one-time codes and card numbers.
+- **Sign-ins kept in a site's local storage** instead of cookies don't spread. A few single-page apps do this. Phase 7's vault covers them by signing in again.
+- **An agent can't drive another agent's tab.** It opens the same address in its own browser, already signed in.
+- **Screenshots in the chat.** The tool card shows the words, not the image.
+
+### Tests
+
+- [computer/test/cookie-jar.test.ts](../packages/computer/test/cookie-jar.test.ts) covers:
+  - a sign-in as a new cookie, a changed value, and a sign-out as a removed cookie;
+  - telling cookies apart by name, domain and path;
+  - spreading changes;
+  - dropping expired cookies.
+- [computer/test/server-cookies.test.ts](../packages/computer/test/server-cookies.test.ts) covers:
+  - loading the jar from the first welcome;
+  - sending each save;
+  - resending the newest jar after a reconnect.
+- [computer/test/run-as.test.ts](../packages/computer/test/run-as.test.ts):
+  - finding the agent's user in `/etc/passwd`;
+  - a clean environment without the token.
+- [computer/test/browser.test.ts](../packages/computer/test/browser.test.ts):
+  - addresses and key names;
+  - an ordinary Chrome user agent.
+- [core/test/browser-cookies.test.ts](../packages/core/test/browser-cookies.test.ts):
+  - the jar is replaced on each save;
+  - it's encrypted in the database;
+  - each user's is their own;
+  - clearing it;
+  - the size cap.
+- [core/test/browser-tool.test.ts](../packages/core/test/browser-tool.test.ts):
+  - the agent's own browser, then a screenshot and its tabs;
+  - navigate;
+  - a screenshot that only looks;
+  - missing arguments;
+  - the tab actions;
+  - the words.
+- [server/test/computers.test.ts](../apps/server/test/computers.test.ts), with a real program dialling the real server:
+  - a computer with a browser gets the jar in welcome, and the server keeps what it sends;
+  - one without a browser gets no cookies, and its cookies are ignored.
+- [core/test/pi-tools.test.ts](../packages/core/test/pi-tools.test.ts): an image in a tool result reaches pi as an image part.
+
+### Reading order
+
+1. [packages/protocol/src/computer.ts](../packages/protocol/src/computer.ts): `welcome.cookies`, the `cookies` message, the `browser.*` methods, `BrowserState`, `BrowserCookie` and `BrowserAction`.
+2. [packages/computer/src/cookie-jar.ts](../packages/computer/src/cookie-jar.ts): what a change is, and how it spreads.
+3. [packages/computer/src/handlers/browser.ts](../packages/computer/src/handlers/browser.ts):
+   - `browserHandlers`, in this order: `browserFor`, `shareCookies`, the three handlers, `closeIdle`;
+   - then `perform`.
+4. [packages/computer/src/server-cookies.ts](../packages/computer/src/server-cookies.ts), then [serve.ts](../packages/computer/src/serve.ts) (welcome → `received`, `connect`): how the jar reaches the server.
+5. [packages/computer/src/run-as.ts](../packages/computer/src/run-as.ts), then [handlers/shell.ts](../packages/computer/src/handlers/shell.ts) and [handlers/files.ts](../packages/computer/src/handlers/files.ts): the agent's own user.
+6. [apps/computer/src/main.ts](../apps/computer/src/main.ts) and [image/Dockerfile](../apps/computer/image/Dockerfile): how it's put together on a cloud computer.
+7. [packages/db/src/schema/computers.ts](../packages/db/src/schema/computers.ts) (`browser_cookies`), [core/src/computers/browser-cookies.ts](../packages/core/src/computers/browser-cookies.ts), then [apps/server/src/computer-socket.ts](../apps/server/src/computer-socket.ts): the server's end.
+8. [packages/core/src/tools/tool.ts](../packages/core/src/tools/tool.ts) (`ToolResult.image`), [runtime/pi-tools.ts](../packages/core/src/runtime/pi-tools.ts), then [tools/browser-tool.ts](../packages/core/src/tools/browser-tool.ts): what the model sees.
+9. The tests, in the order above.
+
+### What's next
+
+**5.7 Watch and take over.** A live view of an agent's browser in the app (`browser.view`, Chrome's screencast over the computer's WebSocket), and Take over / Hand back for passwords, 2FA and payments.

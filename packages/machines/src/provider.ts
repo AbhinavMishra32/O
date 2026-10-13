@@ -9,7 +9,7 @@
  * A machine boots our image, which starts the computer program; that dials
  * the server with the token from `env` and says hello. From then on the
  * server only talks to it through the hub (the computer protocol), so
- * commands, files and screens work the same on every provider. Adding a
+ * commands, files and the browser work the same on every provider. Adding a
  * provider is these five methods.
  *
  * A machine (what a provider boots) becomes a computer (what the server

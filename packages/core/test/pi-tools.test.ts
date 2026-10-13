@@ -67,4 +67,24 @@ describe("toPiTool", () => {
 
     expect(received).toEqual([{ command: "ls" }])
   })
+
+  it("passes a picture on to the model next to the text", async () => {
+    const looker: ToolDef<unknown> = {
+      name: "browser",
+      description: "Looks.",
+      params: Type.Object({}),
+      risk: "read",
+      activity: () => ({ activity: "Looking", activityDone: "Looked" }),
+      async run() {
+        return { text: "Here's your tab.", image: { data: "iVBORw0KGgo=", mimeType: "image/png" } }
+      },
+    }
+
+    const result = await toPiTool(looker, place).execute("t1", {}, new AbortController().signal)
+
+    expect(result.content).toEqual([
+      { type: "text", text: "Here's your tab." },
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ])
+  })
 })

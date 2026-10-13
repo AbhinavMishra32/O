@@ -1,32 +1,39 @@
 /**
  * Every handler a computer has, from what it is.
  *
- *   computerHandlers({ home: "/workspace", screen: true })   a cloud computer: shell, files, screens
- *   computerHandlers({ home, screen: false })                your Mac: shell and files
+ *   // a cloud computer: shell, files and the browser; the agent's work runs as `agent`
+ *   computerHandlers({ home: "/workspace", runAs: linuxUser("agent"), browser: { cookies } })
  *
- * Uses:    shell.ts, files.ts, screen.ts
+ *   // your Mac: shell and files, as you
+ *   computerHandlers({ home, runAs: null, browser: null })
+ *
+ * Uses:    shell.ts, files.ts, browser.ts, run-as.ts, server-cookies.ts
  * Used by: apps/computer, apps/desktop (5.8)
- * Built:   5.2
+ * Built:   5.2 · runAs, the browser's cookies 5.6
  */
 import type { Handlers } from "../handler.ts"
+import type { LinuxUser } from "../run-as.ts"
+import type { CookieStore } from "../server-cookies.ts"
+import { browserHandlers } from "./browser.ts"
 import { fileHandlers } from "./files.ts"
-import { screenHandlers } from "./screen.ts"
 import { shellHandler } from "./shell.ts"
 
 export interface HandlerOptions {
   /** Where relative paths start. */
   home: string
-  /** Does this computer have a desktop for screens? */
-  screen: boolean
+  /** The user the agent's commands and files run as (the cloud computer's `agent`). Null: this program's own. */
+  runAs: LinuxUser | null
+  /** On a computer with our browser: where its cookies are kept. Null: no browser. */
+  browser: { cookies: CookieStore } | null
 }
 
 export function computerHandlers(options: HandlerOptions): Handlers {
   const handlers: Handlers = {
-    "shell.run": shellHandler(options.home),
-    ...fileHandlers(options.home),
+    "shell.run": shellHandler(options.home, options.runAs),
+    ...fileHandlers(options.home, options.runAs),
   }
-  if (options.screen) {
-    Object.assign(handlers, screenHandlers())
+  if (options.browser !== null) {
+    Object.assign(handlers, browserHandlers({ cookies: options.browser.cookies }))
   }
   return handlers
 }

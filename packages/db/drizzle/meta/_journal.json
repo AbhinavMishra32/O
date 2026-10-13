@@ -57,6 +57,13 @@
       "when": 1791695805048,
       "tag": "0007_computers",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1791801070058,
+      "tag": "0008_browser_cookies",
+      "breakpoints": true
     }
   ]
 }

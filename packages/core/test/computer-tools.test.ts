@@ -46,7 +46,7 @@ function setup() {
   const core = createTestCore()
   const hub = new ComputerHub()
   const home = mkdtempSync(join(tmpdir(), "tools-home-"))
-  const handlers = computerHandlers({ home, screen: false })
+  const handlers = computerHandlers({ home, runAs: null, browser: null })
   const running = new Map<number, AbortController>()
 
   const provider = new InProcessProvider((token) => {

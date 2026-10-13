@@ -11,6 +11,7 @@
  *   run(args, context)        → execute(toolCallId, args, signal, onUpdate)
  *   context.progress(text)    → onUpdate({ content: [{ type: "text", text }] })
  *   { text, isError }         → { content: [{ type: "text", text }], isError }
+ *   { text, image }           → { content: [text, { type: "image", data, mimeType }] }   the model sees it this run
  *
  * A tool that throws is reported to the model as an error, the same as one
  * that returns isError: pi catches it, and the model can try again.
@@ -28,7 +29,7 @@
  *
  * Uses:    tools/tool.ts, pi-agent-core (AgentTool), typebox
  * Used by: runtime/pi-runtime.ts
- * Built:   4.1 · activity arguments, progress 4.2
+ * Built:   4.1 · activity arguments, progress 4.2 · images 5.6
  */
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core"
 import { type TObject, Type } from "typebox"
@@ -74,6 +75,9 @@ export function toPiTool(
       const piResult: AgentToolResult<undefined> = {
         content: [{ type: "text", text: result.text }],
         details: undefined,
+      }
+      if (result.image !== undefined) {
+        piResult.content.push({ type: "image", data: result.image.data, mimeType: result.image.mimeType })
       }
       if (result.isError) {
         piResult.isError = true

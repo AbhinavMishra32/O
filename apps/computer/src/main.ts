@@ -5,14 +5,17 @@
  *   O_SERVER_URL       wss://o.example.com/api/computers/connect
  *   O_COMPUTER_TOKEN   this computer's own token (the server keeps only its hash)
  *
+ * The program runs as root and keeps the token and the browser's cookies to
+ * itself; the agent's commands and files run as the `agent` user.
+ *
  * It keeps the computer connected for as long as the machine runs. If the
  * server refuses the token (a newer boot has replaced it), it exits.
  *
- * Uses:    @app/computer (serveComputer, computerHandlers)
+ * Uses:    @app/computer (serveComputer, computerHandlers, ServerCookies, linuxUser)
  * Used by: our computer image (5.4)
- * Built:   5.2
+ * Built:   5.2 · the agent's user, cookies 5.6
  */
-import { computerHandlers, serveComputer } from "@app/computer"
+import { computerHandlers, linuxUser, ServerCookies, serveComputer } from "@app/computer"
 
 const HOME = "/workspace"
 
@@ -23,11 +26,14 @@ if (url === undefined || token === undefined) {
   process.exit(1)
 }
 
+const cookies = new ServerCookies()
+
 serveComputer({
   url,
   token,
   home: HOME,
-  handlers: computerHandlers({ home: HOME, screen: true }),
+  cookies,
+  handlers: computerHandlers({ home: HOME, runAs: linuxUser("agent"), browser: { cookies } }),
   onStatus: (status, welcome) => {
     if (status === "connected") {
       console.log(`Connected as ${welcome?.name ?? "this computer"}.`)
