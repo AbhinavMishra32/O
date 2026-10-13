@@ -20,7 +20,7 @@ function makeCall() {
   return {
     chunks,
     stop: () => controller.abort(),
-    call: { signal: controller.signal, chunk: (data: string) => chunks.push(data) },
+    call: { signal: controller.signal, chunk: (data: string) => chunks.push(data), unsentBytes: () => 0 },
   }
 }
 

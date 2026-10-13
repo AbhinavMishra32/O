@@ -31,7 +31,7 @@
  *
  * Uses:    nothing
  * Used by: core/computers/hub.ts, packages/computer (the program on a computer)
- * Built:   5.2 · browser methods, cookies 5.6 · browser.view 5.7
+ * Built:   5.2 · browser methods, cookies 5.6 · browser.view, BrowserFrame 5.7
  */
 
 /** Bump when a change would break older computers. They say theirs in hello. */
@@ -149,11 +149,25 @@ export interface ComputerMethods {
     params: { agent: string; action: BrowserAction }
     result: BrowserState
   }
-  /** The live view (5.7): chunks are the agent's current tab's frames, until cancelled. */
+  /**
+   * The live view (5.7): each chunk is one BrowserFrame as JSON, the agent's
+   * current tab, until cancelled. It follows the agent when it switches tabs,
+   * and waits while the agent has no browser open.
+   */
   "browser.view": {
     params: { agent: string }
     result: Record<string, never>
   }
+}
+
+/** One frame of an agent's tab, for watching it live. Sent only when the page changes. */
+export interface BrowserFrame {
+  /** A JPEG, base64. */
+  jpeg: string
+  /** The tab's address now. */
+  url: string
+  width: number
+  height: number
 }
 
 /** An agent's browser: its tabs, which one it's on, and the page size in pixels. */

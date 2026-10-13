@@ -197,7 +197,8 @@ export function useChatThread(chatId: string) {
     }
   }
 
-  return { messages, send, stop, error }
+  // Working: a reply is being written now (the live browser shows while it is).
+  return { messages, send, stop, error, working: runningRunId !== null }
 }
 
 function setPending(messages: ThreadMessage[], messageId: string, pending: boolean): ThreadMessage[] {

@@ -1124,3 +1124,67 @@ The run found one thing, now fixed: a file the agent isn't allowed to read came 
 ### What's next
 
 **5.7 Watch and take over.** A live view of an agent's browser in the app (`browser.view`, Chrome's screencast over the computer's WebSocket), and Take over / Hand back for passwords, 2FA and payments.
+
+---
+
+## 5.7 — Watch and take over
+
+Built in two parts: **the live view** (below), then take over and hand back.
+
+### What it does
+
+While an agent works with a browser open, its chat shows a small live window of that browser under the reply, like Hark's. The window has the page's address and a "Live" mark. Click it and it opens big. When the agent finishes, the window goes away.
+
+### The architecture, in plain words
+
+Nothing new travels on its own path: a frame rides the same request, chunk and cancel that `shell` output has used since 5.3.
+
+```
+chat open, agent working
+  → app: GET /api/computers/cloud/browser/:agentId/view        (SSE, use-browser-view.ts)
+    → server: hub.request("browser.view", { agent }, { onChunk, signal })
+      → computer: browser.view                                  (handlers/browser.ts)
+           Chrome's screencast of the agent's current tab: a JPEG each time the page changes
+      ← chunk { data: BrowserFrame as JSON }                    (over the computer's WebSocket)
+    ← SSE data: BrowserFrame                                    (each chunk, as it is)
+  ← the window shows the newest frame
+agent done, or chat closed
+  → the app closes the stream → the signal aborts → cancel { id } → the screencast stops
+```
+
+- **One screencast per agent, shared.** Two devices watching one agent get the same frames. The screencast starts with the first viewer and stops when the last one leaves. A viewer who joins while the page is still gets the latest frame at once.
+- **It follows the agent.** Every 250 ms it checks which tab the agent is on; when that changes, the screencast moves to the new tab. While the agent has no browser, it waits.
+- **Watching never starts the computer.** If it's off, the route says 409, and the app looks again every 2 s (it's probably starting).
+- **Frames only on change.** Chrome sends a frame when the page changes, so a still page costs nothing. JPEG at quality 60, 1280×800.
+- **The newest frame wins.** A frame goes out only while less than 64 KB is still unsent on the computer's line (`call.unsentBytes()`, the WebSocket's `bufferedAmount`); otherwise it waits, and a newer one replaces it. On a slow link you get fewer frames, never old ones. (Without this, a moving page sends ~14–40 frames a second of ~35 KB, they queue on a slow tunnel, and the view falls further and further behind.)
+
+### The ideas in there
+
+- **Reuse the request, don't add a channel.** A live view is a request whose answer never ends: chunks until cancel. The hub already does that, with Stop.
+- **Playwright's screencast, not raw CDP.** `page.screencast.start({ onFrame })` (Playwright 1.63) wraps Chrome's `Page.startScreencast` and its acks.
+- **The viewer decides when to watch.** The server doesn't push frames to everyone; an open stream is a viewer, and closing it is leaving.
+
+### Tests
+
+- [computer/test/browser-view.test.ts](../packages/computer/test/browser-view.test.ts), on a real Chromium (skipped where there isn't one):
+  - frames arrive as the page changes, and the request ends "cancelled" when the viewer leaves;
+  - the view follows the agent to a new tab;
+  - a second viewer gets the page at once.
+  - on a backed-up line, nothing is sent, then only the newest frame.
+- [server/test/browser-view.test.ts](../apps/server/test/browser-view.test.ts), with a real program dialling the real server:
+  - the computer's frames arrive as SSE, and closing the stream cancels `browser.view` on the computer;
+  - 409 when the computer is off;
+  - 404 for someone else's agent.
+
+### Reading order
+
+1. [packages/protocol/src/computer.ts](../packages/protocol/src/computer.ts): `browser.view` and `BrowserFrame`.
+2. [packages/computer/src/handlers/browser.ts](../packages/computer/src/handlers/browser.ts): the `browser.view` handler, `castWhileWatched`, `startCasting`.
+3. [apps/server/src/routes/computers.ts](../apps/server/src/routes/computers.ts): the view route.
+4. [packages/client/src/screens/chat/use-browser-view.ts](../packages/client/src/screens/chat/use-browser-view.ts), then `LiveBrowser` in [ChatPage.tsx](../packages/client/src/screens/chat/ChatPage.tsx).
+5. `BrowserWindow` in opaline-ui (`packages/ui/src/components/browser-window.tsx`).
+6. The tests.
+
+### What's next
+
+**Take over and hand back.** You click into the window and use the page yourself (passwords, 2FA, CAPTCHAs, payments) while the agent waits, then hand it back.

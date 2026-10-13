@@ -5,7 +5,8 @@
  *   browser.act     { agent, action }    navigate, back, forward, click, move, drag, scroll, type, key,
  *                                        new_tab, switch_tab, close_tab
  *   browser.capture { agent }            → a PNG of the agent's current tab, and its tabs
- *   browser.view                         the live view for watching (5.7)
+ *   browser.view    { agent }            the live view: the agent's current tab, a frame (JPEG) per
+ *                                        change, until cancelled (5.7)
  *
  * One Chromium runs on the computer. Each agent gets its own browser context
  * in it: its own tabs, pages and mouse, so agents browse at the same time
@@ -22,19 +23,26 @@
  * commands run as `agent` (run-as.ts), so they can't read it.
  *
  * Chromium runs in its new headless mode: the full browser, without a
- * window, with an ordinary user agent. The live view (5.7) will come from
- * Chrome's own screencast.
+ * window, with an ordinary user agent.
+ *
+ * The live view is Chrome's own screencast (Playwright's page.screencast):
+ * a frame only when the page changes, so a still page costs nothing. On a
+ * slow link the newest frame wins: frames wait while the line is backed up,
+ * and a newer one replaces one still waiting, so the view never lags behind.
+ * Several
+ * people watching one agent share one screencast; it stops when the last
+ * one leaves.
  *
  * Uses:    handler.ts, cookie-jar.ts, server-cookies.ts (CookieStore), playwright-core,
  *          Playwright's Chromium (in our image), async-mutex
  * Used by: handlers/index.ts (only on a computer with our browser)
- * Built:   5.6 · browser.view 5.7
+ * Built:   5.6 · browser.view (live view) 5.7
  */
-import type { BrowserAction, BrowserCookie, BrowserState } from "@app/protocol"
+import type { BrowserAction, BrowserCookie, BrowserFrame, BrowserState } from "@app/protocol"
 import { Mutex } from "async-mutex"
 import { type Browser, type BrowserContext, type Cookie, chromium, type Page } from "playwright-core"
 import { applyChanges, changesBetween, hasChanges, unexpired } from "../cookie-jar.ts"
-import { type Handler, HandlerError } from "../handler.ts"
+import { type Handler, type HandlerCall, HandlerError } from "../handler.ts"
 import type { CookieStore } from "../server-cookies.ts"
 
 export const TAB_WIDTH = 1280
@@ -45,6 +53,18 @@ const NAVIGATION_TIMEOUT_MS = 30_000
 
 /** An agent's browser that's had nothing to do this long is closed. Its cookies are already in the jar. */
 export const BROWSER_IDLE_MS = 10 * 60_000
+
+/** How often a watched agent's current tab is checked, to follow it to another tab. */
+const FOLLOW_MS = 250
+
+/** JPEG quality of the live view's frames: small enough to stream, sharp enough to read. */
+const FRAME_QUALITY = 60
+
+/** A frame waits while more than this is still unsent on the line (about two frames). */
+const MAX_UNSENT_BYTES = 64 * 1024
+
+/** How soon a waiting frame tries again. */
+const SEND_RETRY_MS = 30
 
 export interface BrowserHandlers {
   "browser.open": Handler<"browser.open">
@@ -70,6 +90,13 @@ interface AgentBrowser {
   lastUsedAt: number
 }
 
+/** One agent's browser being watched: one screencast, shared by everyone watching it. */
+interface Watch {
+  viewers: Set<(frame: BrowserFrame) => void>
+  /** The latest frame, for a viewer who joins while the page is still. */
+  last: BrowserFrame | null
+}
+
 export function browserHandlers(options: BrowserOptions): BrowserHandlers {
   /** Chromium, while it's running. */
   let browser: Browser | null = null
@@ -81,6 +108,8 @@ export function browserHandlers(options: BrowserOptions): BrowserHandlers {
   const agents = new Map<string, AgentBrowser>()
   /** Cookies move between browsers one sync at a time, so no change is missed. */
   const cookieLock = new Mutex()
+  /** The agents someone is watching now, by agent id. */
+  const watches = new Map<string, Watch>()
 
   async function browserNow(): Promise<Browser> {
     if (browser !== null) {
@@ -222,10 +251,129 @@ export function browserHandlers(options: BrowserOptions): BrowserHandlers {
       return stateOf(mine)
     },
 
-    "browser.view": async () => {
-      throw new HandlerError("Watching a browser comes in 5.7.", "unsupported")
+    "browser.view": async ({ agent }, call) => {
+      const viewer = newestFrameSender(call)
+
+      let watch = watches.get(agent)
+      if (watch === undefined) {
+        watch = { viewers: new Set(), last: null }
+        watches.set(agent, watch)
+        void castWhileWatched(agent, watch)
+      }
+      watch.viewers.add(viewer)
+      // Someone joining a page that isn't changing still sees it.
+      if (watch.last !== null) {
+        viewer(watch.last)
+      }
+
+      await untilAborted(call.signal)
+      watch.viewers.delete(viewer)
+      if (watch.viewers.size === 0) {
+        watches.delete(agent)
+      }
+      throw new HandlerError("Stopped watching.", "cancelled")
     },
   }
+
+  /**
+   * Streams the agent's current tab to its viewers for as long as anyone is
+   * watching. Checks every FOLLOW_MS which tab that is, so it follows the
+   * agent to a new tab, and waits while the agent has no browser.
+   */
+  async function castWhileWatched(agent: string, watch: Watch): Promise<void> {
+    let casting: Page | null = null
+    while (watches.get(agent) === watch) {
+      const current = agents.get(agent)?.current ?? null
+      if (current !== casting) {
+        await stopCasting(casting)
+        casting = current
+        if (casting !== null) {
+          await startCasting(casting, watch)
+        }
+      }
+      await sleep(FOLLOW_MS)
+    }
+    await stopCasting(casting)
+  }
+}
+
+/** Chrome's screencast of one tab: a JPEG each time the page changes, to every viewer. */
+async function startCasting(page: Page, watch: Watch): Promise<void> {
+  try {
+    await page.screencast.start({
+      size: { width: TAB_WIDTH, height: TAB_HEIGHT },
+      quality: FRAME_QUALITY,
+      onFrame: (frame) => {
+        const sent: BrowserFrame = {
+          jpeg: frame.data.toString("base64"),
+          url: page.url(),
+          width: frame.viewportWidth,
+          height: frame.viewportHeight,
+        }
+        watch.last = sent
+        for (const viewer of watch.viewers) {
+          viewer(sent)
+        }
+      },
+    })
+  } catch {
+    // The tab closed meanwhile: the next check finds the agent's new one.
+  }
+}
+
+async function stopCasting(page: Page | null): Promise<void> {
+  if (page === null) {
+    return
+  }
+  try {
+    await page.screencast.stop()
+  } catch {
+    // Already closed.
+  }
+}
+
+/**
+ * Sends a viewer the newest frame whenever the line has room for it. While
+ * the line is backed up (a slow link), a frame waits, and a newer one
+ * replaces it: the viewer sees fewer frames, but never an old one.
+ */
+function newestFrameSender(call: HandlerCall): (frame: BrowserFrame) => void {
+  let waiting: BrowserFrame | null = null
+  let retry: ReturnType<typeof setTimeout> | null = null
+
+  function trySend() {
+    retry = null
+    if (waiting === null || call.signal.aborted) {
+      return
+    }
+    if (call.unsentBytes() > MAX_UNSENT_BYTES) {
+      retry = setTimeout(trySend, SEND_RETRY_MS)
+      return
+    }
+    call.chunk(JSON.stringify(waiting))
+    waiting = null
+  }
+
+  return (frame) => {
+    waiting = frame
+    if (retry === null) {
+      trySend()
+    }
+  }
+}
+
+function untilAborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    signal.addEventListener("abort", () => resolve(), { once: true })
+  })
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** Adds a tab to an agent's browser and makes it the current one; forgets it when it closes. */

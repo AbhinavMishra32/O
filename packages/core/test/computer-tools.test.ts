@@ -86,6 +86,7 @@ function setup() {
         const result = await handler(request.params, {
           signal: controller.signal,
           chunk: (data) => computer.receive({ type: "chunk", id: request.id, data }),
+          unsentBytes: () => 0,
         })
         computer.receive({ type: "reply", id: request.id, result })
       } catch (error) {

@@ -11,15 +11,20 @@
  *   │ Settings   │   composer                   │
  *   └────────────┴──────────────────────────────┘
  *
- * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, @opaline/ui/thread (AgentThread)
- * Built:   3.6
+ * While the agent works with a browser open, a small live window of it sits
+ * under the reply (5.7); clicking it opens it big.
+ *
+ * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts,
+ *          @opaline/ui/thread (AgentThread), @opaline/ui (BrowserWindow, Dialog)
+ * Built:   3.6 · the live browser 5.7
  */
-import { Alert, AlertDescription, cn } from "@opaline/ui"
+import { Alert, AlertDescription, BrowserWindow, cn, Dialog, DialogContent, DialogTitle } from "@opaline/ui"
 import { AgentThread } from "@opaline/ui/thread"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { useState } from "react"
 import { useClient } from "../../lib/context.tsx"
 import { useAgent } from "../agent/use-agent.ts"
+import { useBrowserView } from "./use-browser-view.ts"
 import { useChatThread } from "./use-chat-thread.ts"
 import { useActiveRuns, useChats } from "./use-chats.ts"
 
@@ -33,7 +38,11 @@ export function ChatPage() {
       <ChatList agentId={agentId} selectedChatId={chatId} />
       <div className="min-w-0 flex-1">
         {/* key: a different chat is a fresh thread, scroll and all. */}
-        {chatId ? <ChatThread key={chatId} chatId={chatId} /> : <NewChat agentId={agentId} />}
+        {chatId ? (
+          <ChatThread key={chatId} agentId={agentId} chatId={chatId} />
+        ) : (
+          <NewChat agentId={agentId} />
+        )}
       </div>
     </div>
   )
@@ -89,7 +98,7 @@ function ChatList({ agentId, selectedChatId }: { agentId: string; selectedChatId
   )
 }
 
-function ChatThread({ chatId }: { chatId: string }) {
+function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
   const chat = useChatThread(chatId)
 
   return (
@@ -98,8 +107,48 @@ function ChatThread({ chatId }: { chatId: string }) {
       messages={chat.messages}
       onSend={(text) => chat.send(text)}
       onStop={chat.stop}
-      footer={chat.error && <ErrorNote message={chat.error} />}
+      footer={
+        <>
+          <LiveBrowser agentId={agentId} working={chat.working} />
+          {chat.error && <ErrorNote message={chat.error} />}
+        </>
+      }
     />
+  )
+}
+
+/**
+ * The agent's browser while it works, in a small window under the reply
+ * (like Hark's). Click it to watch it big. It's there only while the agent
+ * is working and has a browser open.
+ */
+function LiveBrowser({ agentId, working }: { agentId: string; working: boolean }) {
+  const frame = useBrowserView(agentId, working)
+  const [big, setBig] = useState(false)
+
+  if (frame === null) {
+    return null
+  }
+
+  const src = `data:image/jpeg;base64,${frame.jpeg}`
+  return (
+    <>
+      <BrowserWindow
+        className="w-80"
+        src={src}
+        url={frame.url}
+        width={frame.width}
+        height={frame.height}
+        live
+        onClick={() => setBig(true)}
+      />
+      <Dialog open={big} onOpenChange={setBig}>
+        <DialogContent className="sm:max-w-5xl">
+          <DialogTitle>The agent's browser</DialogTitle>
+          <BrowserWindow src={src} url={frame.url} width={frame.width} height={frame.height} live />
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }
 

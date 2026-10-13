@@ -80,6 +80,11 @@ export class ServerConnection {
     }
   }
 
+  /** Bytes sent but still waiting to go out on the line: how backed up it is. */
+  unsentBytes(): number {
+    return this.socket?.bufferedAmount ?? 0
+  }
+
   close(): void {
     this.stopped = true
     if (this.retryTimer !== null) {

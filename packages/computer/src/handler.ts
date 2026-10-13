@@ -21,6 +21,11 @@ export interface HandlerCall {
   signal: AbortSignal
   /** Send output so far. */
   chunk(data: string): void
+  /**
+   * Bytes still waiting to go out to the server. A handler that streams a lot
+   * (the live view) waits while the line is backed up, instead of queueing.
+   */
+  unsentBytes(): number
 }
 
 export type Handler<M extends ComputerMethod> = (

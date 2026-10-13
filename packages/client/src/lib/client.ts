@@ -173,17 +173,31 @@ export class ApiClient {
    * Not EventSource: that can't send the bearer token.
    */
   async openStream(lastEventId: string | null, signal: AbortSignal): Promise<Response> {
-    const headers: Record<string, string> = { Accept: "text/event-stream" }
+    const headers: Record<string, string> = {}
+    if (lastEventId !== null) {
+      headers["Last-Event-ID"] = lastEventId
+    }
+    return this.openEvents("/api/stream", headers, signal)
+  }
 
+  /** An agent's browser, live (5.7): each event is one BrowserFrame. 409 when the computer is off. */
+  async watchBrowser(agentId: string, signal: AbortSignal): Promise<Response> {
+    return this.openEvents(`/api/computers/cloud/browser/${encodeURIComponent(agentId)}/view`, {}, signal)
+  }
+
+  /** Opens a Server-Sent Events stream with fetch, which (unlike EventSource) can send the token. */
+  private async openEvents(
+    path: string,
+    extraHeaders: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const headers: Record<string, string> = { ...extraHeaders, Accept: "text/event-stream" }
     const token = this.tokens.get()
     if (token) {
       headers.Authorization = `Bearer ${token}`
     }
-    if (lastEventId !== null) {
-      headers["Last-Event-ID"] = lastEventId
-    }
 
-    const response = await fetch(`${this.serverUrl}/api/stream`, { headers, signal })
+    const response = await fetch(this.serverUrl + path, { headers, signal })
     if (!response.ok) {
       const message = await readErrorMessage(response)
       throw new ApiError(message, response.status)

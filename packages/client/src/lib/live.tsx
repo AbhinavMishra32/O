@@ -153,7 +153,7 @@ export class LiveStream {
  * lines of `id: …` and `data: …`, ended by a blank line; lines starting with
  * `:` are keep-alive comments.
  */
-async function readMessages(
+export async function readMessages(
   response: Response,
   onMessage: (id: string | null, data: string) => void,
 ): Promise<void> {

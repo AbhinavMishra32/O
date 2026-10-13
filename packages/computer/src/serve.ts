@@ -124,6 +124,7 @@ export function serveComputer(options: ServeOptions): ServedComputer {
     return handler(request.params, {
       signal,
       chunk: (data) => connection.send({ type: "chunk", id: request.id, data }),
+      unsentBytes: () => connection.unsentBytes(),
     })
   }
 
