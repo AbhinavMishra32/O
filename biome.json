@@ -10,7 +10,8 @@
       "!**/drizzle",
       "!**/.claude",
       "!**/.kilo",
-      "!**/.turbo"
+      "!**/.turbo",
+      "!packages/ui"
     ]
   },
   "formatter": {
