@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  // @opaline/ui is linked from ../opaline-ui and has its own node_modules; keep one React.
+  // Every package uses the same React.
   resolve: { dedupe: ["react", "react-dom"] },
   plugins: [tailwindcss(), react()],
   server: {
