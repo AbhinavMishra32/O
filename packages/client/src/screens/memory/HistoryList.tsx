@@ -8,7 +8,7 @@
  *         + Lives in Munich.
  *                                         [Restore this version]
  *
- * Uses:    lib/client.ts, screens/memory/use-memory.ts, @opaline/ui (LineDiffView)
+ * Uses:    lib/client.ts, screens/memory/use-memory.ts, @app/ui (LineDiffView)
  * Used by: screens/memory/DocumentPanel.tsx
  * Built:   4.5
  */
@@ -22,7 +22,7 @@ import {
   DiffCounts,
   LineDiffView,
   Skeleton,
-} from "@opaline/ui"
+} from "@app/ui"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useState } from "react"

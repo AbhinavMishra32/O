@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-} from "@opaline/ui"
+} from "@app/ui"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
 import { useClient } from "../../lib/context.tsx"
