@@ -1,9 +1,9 @@
 @import "tailwindcss";
-@import "@opaline/ui/styles.css";
+@import "@app/ui/styles.css";
 
 /* Let Tailwind see the classes used by the client and by Opaline. */
 @source "./";
-@source "../../../../opaline-ui/packages/ui/src";
+@source "../../ui/src";
 
 html,
 body,
