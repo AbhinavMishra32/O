@@ -24,7 +24,7 @@ import {
   FieldLabel,
   Input,
   Kbd,
-} from "@opaline/ui"
+} from "@app/ui"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useEffect, useRef, useState } from "react"
 import { useConfig } from "../../config.tsx"

@@ -13,8 +13,8 @@ import {
   CardRow,
   CardTitle,
   Skeleton,
-} from "@opaline/ui"
-import { ProviderIcon } from "@opaline/ui/thread"
+} from "@app/ui"
+import { ProviderIcon } from "@app/ui/thread"
 import { useState } from "react"
 import { iconFor } from "../../lib/provider-icon.ts"
 import type { ProviderInfo } from "../../lib/types.ts"

@@ -2,8 +2,8 @@
  * Sign in with a subscription you already pay for: ChatGPT, Claude or GitHub Copilot.
  * Each one signs in to the pi provider that serves its models.
  */
-import { Badge, Button, Card, CardDescription, CardHeader, CardRow, CardTitle } from "@opaline/ui"
-import { ProviderIcon } from "@opaline/ui/thread"
+import { Badge, Button, Card, CardDescription, CardHeader, CardRow, CardTitle } from "@app/ui"
+import { ProviderIcon } from "@app/ui/thread"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { useClient } from "../../lib/context.tsx"

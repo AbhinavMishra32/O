@@ -5,8 +5,8 @@
  * connected). If their saved choice stops being usable, for example because
  * they removed that key, the first available model is shown instead.
  */
-import { Card, CardDescription, CardHeader, CardRow, CardTitle } from "@opaline/ui"
-import { ModelPicker, type ModelProvider } from "@opaline/ui/thread"
+import { Card, CardDescription, CardHeader, CardRow, CardTitle } from "@app/ui"
+import { ModelPicker, type ModelProvider } from "@app/ui/thread"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useClient } from "../../lib/context.tsx"
 import { firstModel, isModelAvailable, type ModelChoice, useModelGroups } from "../../lib/model-groups.tsx"

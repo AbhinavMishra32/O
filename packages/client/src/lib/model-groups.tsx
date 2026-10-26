@@ -2,7 +2,7 @@
  * The models this user can use, grouped by provider: the shape Opaline's
  * ModelPicker wants. Used by the Default model card and by agent forms.
  */
-import { type ModelProvider, ProviderIcon } from "@opaline/ui/thread"
+import { type ModelProvider, ProviderIcon } from "@app/ui/thread"
 import { useQuery } from "@tanstack/react-query"
 import { useClient } from "./context.tsx"
 import { iconFor } from "./provider-icon.ts"
