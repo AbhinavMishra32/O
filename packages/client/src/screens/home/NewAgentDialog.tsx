@@ -19,8 +19,8 @@ import {
   FieldLabel,
   Input,
   Textarea,
-} from "@opaline/ui"
-import { ModelPicker } from "@opaline/ui/thread"
+} from "@app/ui"
+import { ModelPicker } from "@app/ui/thread"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
 import { useClient } from "../../lib/context.tsx"

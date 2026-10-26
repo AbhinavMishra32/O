@@ -1,6 +1,6 @@
 /** One agent on the home page: its name, description and model, and "Working…" while it answers. Opens its chats. */
-import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@opaline/ui"
-import { ProviderIcon } from "@opaline/ui/thread"
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@app/ui"
+import { ProviderIcon } from "@app/ui/thread"
 import { Link } from "@tanstack/react-router"
 import { modelName, useModelGroups } from "../../lib/model-groups.tsx"
 import { iconFor } from "../../lib/provider-icon.ts"

@@ -14,7 +14,7 @@ import {
   EmptyHeader,
   EmptyTitle,
   Skeleton,
-} from "@opaline/ui"
+} from "@app/ui"
 import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { useProviders } from "../providers/use-providers.ts"
