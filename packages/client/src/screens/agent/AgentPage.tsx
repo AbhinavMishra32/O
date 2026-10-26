@@ -5,7 +5,7 @@
  *   InstructionsCard   its system prompt
  *   DeleteAgentCard    delete the agent
  */
-import { Alert, AlertDescription, Skeleton } from "@opaline/ui"
+import { Alert, AlertDescription, Skeleton } from "@app/ui"
 import { Link, useParams } from "@tanstack/react-router"
 import { DeleteAgentCard } from "./DeleteAgentCard.tsx"
 import { InstructionsCard } from "./InstructionsCard.tsx"
