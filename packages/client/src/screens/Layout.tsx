@@ -3,7 +3,7 @@
  * out, and the current page below it.
  */
 import { brand } from "@app/brand"
-import { Button, cn } from "@opaline/ui"
+import { Button, cn } from "@app/ui"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link, Outlet } from "@tanstack/react-router"
 import { useConfig } from "../config.tsx"

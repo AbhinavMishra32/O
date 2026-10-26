@@ -10,7 +10,7 @@
  *   Gate                 signed out → sign-in screen; signed in → the app's pages
  *   LiveProvider         useLive(): the live stream, while signed in
  */
-import { TooltipProvider } from "@opaline/ui"
+import { TooltipProvider } from "@app/ui"
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import {
   createHashHistory,
