@@ -20,12 +20,12 @@
  *
  * Every step finds its place by id, so applying something twice changes nothing.
  *
- * Uses:    lib/live.tsx, lib/client.ts, @opaline/ui/thread (useAGUIThread)
+ * Uses:    lib/live.tsx, lib/client.ts, @app/ui/thread (useAGUIThread)
  * Used by: screens/chat/ChatPage.tsx
  * Built:   3.6
  */
 import type { RunInfo, SavedEvent, StreamEvent } from "@app/protocol"
-import { type ThreadMessage, useAGUIThread } from "@opaline/ui/thread"
+import { type ThreadMessage, useAGUIThread } from "@app/ui/thread"
 import { useEffect, useState } from "react"
 import { useClient } from "../../lib/context.tsx"
 import { useLive } from "../../lib/live.tsx"

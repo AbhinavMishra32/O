@@ -15,11 +15,11 @@
  * under the reply (5.7); clicking it opens it big.
  *
  * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts,
- *          @opaline/ui/thread (AgentThread), @opaline/ui (BrowserWindow, Dialog)
+ *          @app/ui/thread (AgentThread), @app/ui (BrowserWindow, Dialog)
  * Built:   3.6 · the live browser 5.7
  */
-import { Alert, AlertDescription, BrowserWindow, cn, Dialog, DialogContent, DialogTitle } from "@opaline/ui"
-import { AgentThread } from "@opaline/ui/thread"
+import { Alert, AlertDescription, BrowserWindow, cn, Dialog, DialogContent, DialogTitle } from "@app/ui"
+import { AgentThread } from "@app/ui/thread"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { useState } from "react"
 import { useClient } from "../../lib/context.tsx"
