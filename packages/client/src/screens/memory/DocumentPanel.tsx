@@ -10,7 +10,7 @@
  * Used by: screens/memory/MemoryPage.tsx
  * Built:   4.5
  */
-import { Alert, AlertDescription, Segmented, Skeleton } from "@opaline/ui"
+import { Alert, AlertDescription, Segmented, Skeleton } from "@app/ui"
 import { useState } from "react"
 import type { MemoryDocumentInfo, MemoryPlace } from "../../lib/types.ts"
 import { DocumentEditor } from "./DocumentEditor.tsx"

@@ -25,7 +25,7 @@ import {
   EmptyHeader,
   EmptyTitle,
   Skeleton,
-} from "@opaline/ui"
+} from "@app/ui"
 import { useState } from "react"
 import type { MemoryPlace } from "../../lib/types.ts"
 import { DocumentList } from "./DocumentList.tsx"

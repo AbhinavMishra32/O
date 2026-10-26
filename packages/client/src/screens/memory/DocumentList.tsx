@@ -9,7 +9,7 @@
  * Used by: screens/memory/MemoryPage.tsx
  * Built:   4.5
  */
-import { Button, cn } from "@opaline/ui"
+import { Button, cn } from "@app/ui"
 import type { MemoryDocumentInfo, MemoryPlace } from "../../lib/types.ts"
 import { formatBytes, shortName } from "./words.ts"
 

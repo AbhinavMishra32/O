@@ -24,7 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
   Textarea,
-} from "@opaline/ui"
+} from "@app/ui"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { ApiError } from "../../lib/client.ts"
