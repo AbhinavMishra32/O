@@ -4,12 +4,20 @@
     {
       "name": "web",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--filter",
-        "@app/web",
-        "dev"
-      ],
+      "runtimeArgs": ["--filter", "@app/web", "dev"],
       "port": 5173
+    },
+    {
+      "name": "web-5174",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@app/web", "exec", "vite", "--port", "5174", "--strictPort"],
+      "port": 5174
+    },
+    {
+      "name": "server",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["DATA_DIR=.data", "pnpm", "--filter", "@app/server", "start"],
+      "port": 3000
     }
   ]
 }
