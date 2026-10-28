@@ -21,10 +21,8 @@
  * gone when the server restarts anyway.
  */
 import { sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
 import { user } from "./auth.ts"
-
-const now = sql`(unixepoch() * 1000)`
 
 export type ComputerKind = "cloud" | "desktop"
 
@@ -37,7 +35,7 @@ export type ComputerKind = "cloud" | "desktop"
  */
 export type DesktopPolicy = "ask" | "always" | "never"
 
-export const computer = sqliteTable(
+export const computer = pgTable(
   "computer",
   {
     /** A UUIDv7. */
@@ -77,8 +75,8 @@ export const computer = sqliteTable(
     policy: text("policy").$type<DesktopPolicy>(),
 
     /** When it last connected. Null: never yet. */
-    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("computer_user_id").on(table.userId),
@@ -95,7 +93,7 @@ export const computer = sqliteTable(
  * JSON, encrypted with the server's key (the vault's Cipher). One row per
  * user, replaced whenever the jar changes.
  */
-export const browserCookies = sqliteTable("browser_cookies", {
+export const browserCookies = pgTable("browser_cookies", {
   /** The owner. Deleting the user deletes their sign-ins. */
   userId: text("user_id")
     .primaryKey()
@@ -104,5 +102,5 @@ export const browserCookies = sqliteTable("browser_cookies", {
   /** The encrypted JSON list of cookies. */
   cookies: text("cookies").notNull(),
 
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 })

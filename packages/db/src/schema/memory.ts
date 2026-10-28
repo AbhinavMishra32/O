@@ -29,19 +29,26 @@
  * Used by: @app/memory (parts/core-docs.ts)
  */
 import { sql } from "drizzle-orm"
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import {
+  bigint,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core"
 import { agent } from "./agents.ts"
 import { user } from "./auth.ts"
-
-const now = sql`(unixepoch() * 1000)`
 
 /** What a version did to its document. */
 export type DocumentOperation = "create" | "edit" | "delete" | "rename" | "restore" | "redact"
 
-export const memoryDocument = sqliteTable(
+export const memoryDocument = pgTable(
   "memory_document",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
 
     userId: text("user_id")
       .notNull()
@@ -59,9 +66,9 @@ export const memoryDocument = sqliteTable(
     version: integer("version").notNull(),
 
     /** Set when deleted: the document is gone, its history isn't. */
-    deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
 
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     // One document per path: per user for shared ones, per agent for private ones.
@@ -70,10 +77,10 @@ export const memoryDocument = sqliteTable(
   ],
 )
 
-export const memoryDocumentVersion = sqliteTable(
+export const memoryDocumentVersion = pgTable(
   "memory_document_version",
   {
-    documentId: integer("document_id")
+    documentId: bigint("document_id", { mode: "number" })
       .notNull()
       .references(() => memoryDocument.id, { onDelete: "cascade" }),
 
@@ -100,7 +107,7 @@ export const memoryDocumentVersion = sqliteTable(
     /** Why it changed, e.g. "you said you prefer short answers". Can be empty. */
     reason: text("reason").notNull().default(""),
 
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.documentId, table.version] })],
 )
