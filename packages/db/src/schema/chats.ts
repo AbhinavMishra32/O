@@ -7,19 +7,21 @@
  *           The table is also the queue: queued runs wait here.
  *   event   the record of every chat, in order: messages and run changes.
  *           Its id only goes up, so "everything after 41" is one query.
+ *   chat_summary     a long chat's older runs, summarized (chat/compaction.ts):
+ *                    the model reads the latest one instead of the runs it covers.
+ *   queued_message   what you said while the agent was working, not yet in front
+ *                    of it (chat/message-queue.ts). Reaching the agent makes it a
+ *                    message.completed event, and its row goes, in one transaction.
  *
  * A chat's messages aren't columns: they're its message.completed events,
  * read back in order. Deleting a chat deletes its runs and events.
  */
-import type { RunStatus, SavedEventData, StopReason } from "@app/protocol"
-import { sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import type { QueuedDelivery, RunStatus, SavedEventData, StopReason, UserMessage } from "@app/protocol"
+import { bigint, index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
 import { agent } from "./agents.ts"
 import { user } from "./auth.ts"
 
-const now = sql`(unixepoch() * 1000)`
-
-export const chat = sqliteTable(
+export const chat = pgTable(
   "chat",
   {
     /** A UUIDv7, made by core. */
@@ -37,14 +39,14 @@ export const chat = sqliteTable(
 
     title: text("title").notNull(),
 
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     /** Moves forward with every message, so the most recent chats list first. */
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("chat_agent_id").on(table.agentId)],
 )
 
-export const run = sqliteTable(
+export const run = pgTable(
   "run",
   {
     /** A UUIDv7, made by core. */
@@ -72,9 +74,9 @@ export const run = sqliteTable(
     /** The app's id for the message this run answers. The same one twice → the same run. */
     clientMessageId: text("client_message_id").notNull(),
 
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
-    startedAt: integer("started_at", { mode: "timestamp_ms" }),
-    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
   (table) => [
     index("run_chat_id").on(table.chatId),
@@ -84,11 +86,11 @@ export const run = sqliteTable(
   ],
 )
 
-export const event = sqliteTable(
+export const event = pgTable(
   "event",
   {
     /** Counts up: 1, 2, 3… across everyone. A device remembers the last one it saw. */
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
 
     userId: text("user_id")
       .notNull()
@@ -105,14 +107,54 @@ export const event = sqliteTable(
     /** Copied out of `data` so it can be filtered on, e.g. "message.completed". */
     type: text("type").$type<SavedEventData["type"]>().notNull(),
     /** The whole event, as JSON. */
-    data: text("data", { mode: "json" }).$type<SavedEventData>().notNull(),
+    data: jsonb("data").$type<SavedEventData>().notNull(),
 
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     /** "This user's events after 41" (reconnects). */
     index("event_user_id").on(table.userId, table.id),
     /** "This chat's messages" (history). */
-    index("event_chat_id").on(table.chatId, table.type),
+    index("event_chat_id").on(table.chatId, table.type, table.runId),
+    /** Deleting a run finds its events here instead of reading the whole table. */
+    index("event_run_id").on(table.runId),
   ],
+)
+
+export const chatSummary = pgTable(
+  "chat_summary",
+  {
+    /** A UUIDv7, made by core: the latest sorts last. */
+    id: text("id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id, { onDelete: "cascade" }),
+    /** The last run it covers: runs after it are read as they are. */
+    throughRunId: text("through_run_id").notNull(),
+    summary: text("summary").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("chat_summary_chat_id").on(table.chatId, table.id)],
+)
+
+export const queuedMessage = pgTable(
+  "queued_message",
+  {
+    /** A UUIDv7, made by core: the oldest sorts first. */
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id, { onDelete: "cascade" }),
+    /** steer: at the agent's next step. follow_up: once it's done, as its own turn. */
+    delivery: text("delivery").$type<QueuedDelivery>().notNull(),
+    /** The message as it will be saved. */
+    message: jsonb("message").$type<UserMessage>().notNull(),
+    /** The app's id for it: the same one twice → the same message. */
+    clientMessageId: text("client_message_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("queued_message_chat_client").on(table.chatId, table.clientMessageId)],
 )
