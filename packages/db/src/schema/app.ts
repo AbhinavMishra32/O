@@ -1,12 +1,10 @@
-import { sql } from "drizzle-orm"
-import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
 import { user } from "./auth.ts"
 
-const createdAt = () =>
-  integer("created_at", { mode: "timestamp_ms" }).notNull().default(sql`(unixepoch() * 1000)`)
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
 
 /** LLM provider credentials. `secret` is vault-encrypted, never plaintext. */
-export const providerCredential = sqliteTable(
+export const providerCredential = pgTable(
   "provider_credential",
   {
     id: text("id").primaryKey(),
@@ -22,7 +20,7 @@ export const providerCredential = sqliteTable(
   (t) => [uniqueIndex("provider_credential_user_provider").on(t.userId, t.provider)],
 )
 
-export const userSettings = sqliteTable("user_settings", {
+export const userSettings = pgTable("user_settings", {
   userId: text("user_id")
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),

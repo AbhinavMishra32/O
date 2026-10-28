@@ -9,13 +9,10 @@
  * An agent has no status column. Whether it's busy is a property of its runs
  * (Phase 3), not of the agent.
  */
-import { sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
 import { user } from "./auth.ts"
 
-const now = sql`(unixepoch() * 1000)`
-
-export const agent = sqliteTable(
+export const agent = pgTable(
   "agent",
   {
     /** A UUIDv7: random, but sorts by creation time. Made by core, never by the client. */
@@ -39,8 +36,8 @@ export const agent = sqliteTable(
     provider: text("provider"),
     model: text("model"),
 
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().default(now),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().default(now),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("agent_user_id").on(table.userId),
