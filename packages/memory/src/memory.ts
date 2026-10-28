@@ -82,7 +82,7 @@ export class Memory {
       for (const item of recalled.pinned) {
         inContext.add(item.id)
       }
-      for (const document of this.coreDocs.list(scope)) {
+      for (const document of await this.coreDocs.list(scope)) {
         if (!inContext.has(document.path)) {
           recalled.listed.push(document.path)
         }
