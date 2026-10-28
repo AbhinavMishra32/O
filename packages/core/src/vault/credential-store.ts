@@ -41,7 +41,7 @@ export class UserCredentialStore implements CredentialStore {
 
   /** The decrypted credential for a provider, or undefined if there isn't one. */
   async read(providerId: string): Promise<Credential | undefined> {
-    const row = this.findRow(providerId)
+    const row = await this.findRow(providerId)
     if (!row) {
       return undefined
     }
@@ -53,7 +53,7 @@ export class UserCredentialStore implements CredentialStore {
 
   /** Which providers this user has a credential for (without decrypting anything). */
   async list(): Promise<CredentialInfo[]> {
-    const rows = this.db.select().from(table).where(eq(table.userId, this.userId)).all()
+    const rows = await this.db.select().from(table).where(eq(table.userId, this.userId))
 
     const credentials: CredentialInfo[] = []
     for (const row of rows) {
@@ -84,7 +84,7 @@ export class UserCredentialStore implements CredentialStore {
         return current
       }
 
-      this.save(providerId, updated)
+      await this.save(providerId, updated)
       return updated
     })
   }
@@ -93,12 +93,12 @@ export class UserCredentialStore implements CredentialStore {
   async delete(providerId: string): Promise<void> {
     const lock = this.lockFor(providerId)
 
-    await lock.runExclusive(() => {
-      this.db.delete(table).where(this.rowFor(providerId)).run()
+    await lock.runExclusive(async () => {
+      await this.db.delete(table).where(this.rowFor(providerId))
     })
   }
 
-  private save(providerId: string, credential: Credential) {
+  private async save(providerId: string, credential: Credential) {
     const json = JSON.stringify(credential)
     const values = {
       kind: credential.type === "oauth" ? ("oauth" as const) : ("apiKey" as const),
@@ -106,20 +106,14 @@ export class UserCredentialStore implements CredentialStore {
       hint: hintFor(credential),
     }
 
-    const existing = this.findRow(providerId)
-    if (existing) {
-      this.db.update(table).set(values).where(eq(table.id, existing.id)).run()
-      return
-    }
-
-    this.db
+    await this.db
       .insert(table)
       .values({ id: randomUUID(), userId: this.userId, provider: providerId, ...values })
-      .run()
+      .onConflictDoUpdate({ target: [table.userId, table.provider], set: values })
   }
 
-  private findRow(providerId: string) {
-    return this.db.select().from(table).where(this.rowFor(providerId)).get()
+  private async findRow(providerId: string) {
+    return (await this.db.select().from(table).where(this.rowFor(providerId)).limit(1))[0]
   }
 
   /** The WHERE condition for this user's row for one provider. */
