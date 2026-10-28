@@ -1,4 +1,6 @@
-export { type DB, openDb } from "./client.ts"
+export { closeMemoryDbs, type DB, MEMORY, openDb, type Tx } from "./client.ts"
+export { holdLock } from "./lock.ts"
 export type { ComputerKind, DesktopPolicy } from "./schema/computers.ts"
 export * as schema from "./schema/index.ts"
 export type { DocumentOperation } from "./schema/memory.ts"
+export { storable } from "./storable.ts"
