@@ -19,26 +19,20 @@ export class SettingsService {
     this.db = db
   }
 
-  get(userId: string): UserSettings {
-    const row = this.db.select().from(table).where(eq(table.userId, userId)).get()
+  async get(userId: string): Promise<UserSettings> {
+    const row = (await this.db.select().from(table).where(eq(table.userId, userId)).limit(1))[0]
     if (!row) {
       return { defaultProvider: null, defaultModel: null }
     }
     return { defaultProvider: row.defaultProvider, defaultModel: row.defaultModel }
   }
 
-  setDefaultModel(userId: string, provider: string, model: string) {
+  async setDefaultModel(userId: string, provider: string, model: string) {
     const values = { defaultProvider: provider, defaultModel: model }
 
-    const existing = this.db.select().from(table).where(eq(table.userId, userId)).get()
-    if (existing) {
-      this.db.update(table).set(values).where(eq(table.userId, userId)).run()
-      return
-    }
-
-    this.db
+    await this.db
       .insert(table)
       .values({ userId, ...values })
-      .run()
+      .onConflictDoUpdate({ target: table.userId, set: values })
   }
 }
