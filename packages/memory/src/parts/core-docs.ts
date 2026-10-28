@@ -41,7 +41,7 @@
  * Built:   4.3 (documents and versions) · recall 4.4
  */
 import type { DB, DocumentOperation } from "@app/db"
-import { schema } from "@app/db"
+import { schema, storable } from "@app/db"
 import { and, asc, desc, eq, isNull, or } from "drizzle-orm"
 import { DocumentConflictError, DocumentNotFoundError, InvalidDocumentError } from "../errors.ts"
 import type { ForgetTarget, MemoryItem, MemoryPart, RecallQuery, Scope } from "../part.ts"
@@ -137,8 +137,21 @@ export class CoreDocsPart implements MemoryPart {
 
   private db: DB
 
-  constructor(db: DB) {
+  /** True inside changing(): the rows it reads are locked until the change is committed. */
+  private locks: boolean
+
+  constructor(db: DB, locks = false) {
     this.db = db
+    this.locks = locks
+  }
+
+  /**
+   * One change, all of it or none. The document it reads stays locked until
+   * it's committed, so two agents (or you) changing it at once take turns:
+   * the second sees what the first wrote.
+   */
+  private async changing(work: (docs: CoreDocsPart) => Promise<void>): Promise<void> {
+    await this.db.transaction((tx) => work(new CoreDocsPart(tx, true)))
   }
 
   // --- As a memory part -----------------------------------------------------
@@ -151,7 +164,7 @@ export class CoreDocsPart implements MemoryPart {
    */
   async recall(scope: Scope, _query: RecallQuery): Promise<MemoryItem[]> {
     const items: MemoryItem[] = []
-    for (const row of this.visibleRows(scope)) {
+    for (const row of await this.visibleRows(scope)) {
       if (!isPinned(row.path) || row.content.trim() === "") {
         continue
       }
@@ -178,13 +191,13 @@ export class CoreDocsPart implements MemoryPart {
    */
   async forget(scope: Scope, target: ForgetTarget): Promise<void> {
     if ("everything" in target) {
-      this.db.delete(documents).where(eq(documents.userId, scope.userId)).run()
+      await this.db.delete(documents).where(eq(documents.userId, scope.userId))
       return
     }
     if ("itemId" in target) {
-      const row = this.findRow(scope, target.itemId)
+      const row = await this.findRow(scope, target.itemId)
       if (row) {
-        this.db.delete(documents).where(eq(documents.id, row.id)).run()
+        await this.db.delete(documents).where(eq(documents.id, row.id))
       }
     }
   }
@@ -192,9 +205,9 @@ export class CoreDocsPart implements MemoryPart {
   // --- What the memory tool calls (Anthropic's memory-tool commands) --------
 
   /** The documents this agent can see: the shared ones and its own, by path. */
-  list(scope: Scope): DocumentSummary[] {
+  async list(scope: Scope): Promise<DocumentSummary[]> {
     const summaries: DocumentSummary[] = []
-    for (const row of this.visibleRows(scope)) {
+    for (const row of await this.visibleRows(scope)) {
       summaries.push({
         path: row.path,
         shared: row.agentId === null,
@@ -206,107 +219,123 @@ export class CoreDocsPart implements MemoryPart {
     return summaries
   }
 
-  view(scope: Scope, path: string): DocumentContent {
-    const row = this.getRow(scope, path)
+  async view(scope: Scope, path: string): Promise<DocumentContent> {
+    const row = await this.getRow(scope, path)
     return { path: row.path, content: row.content, version: row.version, updatedAt: row.updatedAt }
   }
 
   /** A new document. Refused if one is already there (a deleted one comes back, as a new version). */
-  create(scope: Scope, path: string, content: string, change: Change): void {
-    checkPath(path)
-    checkSize(path, content)
+  async create(scope: Scope, path: string, text: string, change: Change): Promise<void> {
+    await this.changing(async (docs) => {
+      checkPath(path)
+      const content = storable(text)
+      checkSize(path, content)
 
-    const existing = this.findRow(scope, path)
-    if (existing && existing.deletedAt === null) {
-      throw new DocumentConflictError(`${path} already exists. View it, then edit it.`)
-    }
+      const existing = await docs.findRow(scope, path)
+      if (existing && existing.deletedAt === null) {
+        throw new DocumentConflictError(`${path} already exists. View it, then edit it.`)
+      }
 
-    this.db.transaction(() => {
       if (existing) {
-        this.saveVersion(existing, { operation: "create", content }, change)
+        await docs.saveVersion(existing, { operation: "create", content }, change)
         return
       }
-      const created = this.db
-        .insert(documents)
-        .values({
-          userId: scope.userId,
-          agentId: agentIdFor(scope, path),
-          path,
-          content,
-          version: 1,
-        })
-        .returning()
-        .get()
-      this.addVersionRow(created.id, 1, path, { operation: "create", content }, change)
+      const created = (
+        await docs.db
+          .insert(documents)
+          .values({
+            userId: scope.userId,
+            agentId: agentIdFor(scope, path),
+            path,
+            content,
+            version: 1,
+          })
+          .onConflictDoNothing()
+          .returning()
+      )[0]
+      // Someone made it a moment ago: the unique index let only theirs in.
+      if (created === undefined) {
+        throw new DocumentConflictError(`${path} already exists. View it, then edit it.`)
+      }
+      await docs.addVersionRow(created.id, 1, path, { operation: "create", content }, change)
     })
   }
 
   /** Replaces `oldText`, which must appear exactly once. */
-  strReplace(scope: Scope, path: string, oldText: string, newText: string, change: Change): void {
-    const row = this.getRow(scope, path)
+  async strReplace(
+    scope: Scope,
+    path: string,
+    oldText: string,
+    newText: string,
+    change: Change,
+  ): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.getRow(scope, path)
 
-    const times = countOf(row.content, oldText)
-    if (times === 0) {
-      throw new InvalidDocumentError(`That text isn't in ${path}. View it to see what's there.`)
-    }
-    if (times > 1) {
-      throw new InvalidDocumentError(
-        `That text appears ${times} times in ${path}. Include more of the lines around it, so it appears once.`,
-      )
-    }
+      const times = countOf(row.content, oldText)
+      if (times === 0) {
+        throw new InvalidDocumentError(`That text isn't in ${path}. View it to see what's there.`)
+      }
+      if (times > 1) {
+        throw new InvalidDocumentError(
+          `That text appears ${times} times in ${path}. Include more of the lines around it, so it appears once.`,
+        )
+      }
 
-    const content = row.content.replace(oldText, () => newText)
-    this.edit(row, content, change)
+      const content = row.content.replace(oldText, () => newText)
+      docs.edit(row, content, change)
+    })
   }
 
   /** Inserts `text` after line `line` (0 = at the top). */
-  insert(scope: Scope, path: string, line: number, text: string, change: Change): void {
-    const row = this.getRow(scope, path)
+  async insert(scope: Scope, path: string, line: number, text: string, change: Change): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.getRow(scope, path)
 
-    const lines = row.content === "" ? [] : row.content.split("\n")
-    if (!Number.isInteger(line) || line < 0 || line > lines.length) {
-      throw new InvalidDocumentError(
-        `${path} has ${lines.length} lines; insert after a line from 0 to ${lines.length}.`,
-      )
-    }
+      const lines = row.content === "" ? [] : row.content.split("\n")
+      if (!Number.isInteger(line) || line < 0 || line > lines.length) {
+        throw new InvalidDocumentError(
+          `${path} has ${lines.length} lines; insert after a line from 0 to ${lines.length}.`,
+        )
+      }
 
-    const newLines = text.split("\n")
-    lines.splice(line, 0, ...newLines)
-    this.edit(row, lines.join("\n"), change)
+      const newLines = text.split("\n")
+      lines.splice(line, 0, ...newLines)
+      docs.edit(row, lines.join("\n"), change)
+    })
   }
 
   /** Deletes the document. Its history stays, so it can be restored. */
-  delete(scope: Scope, path: string, change: Change): void {
-    const row = this.getRow(scope, path)
+  async delete(scope: Scope, path: string, change: Change): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.getRow(scope, path)
 
-    this.db.transaction(() => {
-      this.saveVersion(row, { operation: "delete", content: "" }, change)
-      this.db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, row.id)).run()
+      await docs.saveVersion(row, { operation: "delete", content: "" }, change)
+      await docs.db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, row.id))
     })
   }
 
   /** Moves the document, with its history. Shared ↔ private when it crosses /memories/agent/. */
-  rename(scope: Scope, from: string, to: string, change: Change): void {
-    const row = this.getRow(scope, from)
-    checkPath(to)
+  async rename(scope: Scope, from: string, to: string, change: Change): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.getRow(scope, from)
+      checkPath(to)
 
-    const taken = this.findRow(scope, to)
-    if (taken && taken.deletedAt === null) {
-      throw new DocumentConflictError(`${to} already exists.`)
-    }
+      const taken = await docs.findRow(scope, to)
+      if (taken && taken.deletedAt === null) {
+        throw new DocumentConflictError(`${to} already exists.`)
+      }
 
-    this.db.transaction(() => {
       // A deleted document at the new path gives way, history and all.
       if (taken) {
-        this.db.delete(documents).where(eq(documents.id, taken.id)).run()
+        await docs.db.delete(documents).where(eq(documents.id, taken.id))
       }
-      this.db
+      await docs.db
         .update(documents)
         .set({ path: to, agentId: agentIdFor(scope, to) })
         .where(eq(documents.id, row.id))
-        .run()
       const moved = { ...row, path: to }
-      this.saveVersion(
+      await docs.saveVersion(
         moved,
         { operation: "rename", content: row.content },
         { ...change, reason: change.reason || `Moved from ${from}` },
@@ -317,13 +346,12 @@ export class CoreDocsPart implements MemoryPart {
   // --- What the Memory page calls -------------------------------------------
 
   /** Every document the user has: shared, every agent's own, deleted ones too. By path. */
-  listAll(userId: string): DocumentListing[] {
-    const rows = this.db
+  async listAll(userId: string): Promise<DocumentListing[]> {
+    const rows = await this.db
       .select()
       .from(documents)
       .where(eq(documents.userId, userId))
       .orderBy(asc(documents.path))
-      .all()
 
     const listings: DocumentListing[] = []
     for (const row of rows) {
@@ -344,30 +372,31 @@ export class CoreDocsPart implements MemoryPart {
    * You, editing in the app. Refused if someone (an agent) wrote a newer
    * version since you opened it, so your edit never silently overwrites theirs.
    */
-  replace(scope: Scope, path: string, content: string, expectedVersion: number): void {
-    const row = this.getRow(scope, path)
-    if (row.version !== expectedVersion) {
-      throw new DocumentConflictError(
-        `${path} changed while you were editing it (now version ${row.version}). Reload it and try again.`,
-      )
-    }
+  async replace(scope: Scope, path: string, content: string, expectedVersion: number): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.getRow(scope, path)
+      if (row.version !== expectedVersion) {
+        throw new DocumentConflictError(
+          `${path} changed while you were editing it (now version ${row.version}). Reload it and try again.`,
+        )
+      }
 
-    this.edit(row, content, BY_YOU)
+      docs.edit(row, content, BY_YOU)
+    })
   }
 
   /** Every change, newest first. Works for deleted documents too. */
-  history(scope: Scope, path: string): DocumentVersion[] {
-    const row = this.findRow(scope, path)
+  async history(scope: Scope, path: string): Promise<DocumentVersion[]> {
+    const row = await this.findRow(scope, path)
     if (!row) {
       throw new DocumentNotFoundError(`No document at ${path}`)
     }
 
-    const rows = this.db
+    const rows = await this.db
       .select()
       .from(versions)
       .where(eq(versions.documentId, row.id))
       .orderBy(desc(versions.version))
-      .all()
 
     const history: DocumentVersion[] = []
     for (const version of rows) {
@@ -397,8 +426,8 @@ export class CoreDocsPart implements MemoryPart {
   }
 
   /** The document's text as of `version`, rebuilt from its changes. */
-  viewVersion(scope: Scope, path: string, version: number): string {
-    const row = this.findRow(scope, path)
+  async viewVersion(scope: Scope, path: string, version: number): Promise<string> {
+    const row = await this.findRow(scope, path)
     if (!row) {
       throw new DocumentNotFoundError(`No document at ${path}`)
     }
@@ -406,19 +435,23 @@ export class CoreDocsPart implements MemoryPart {
       throw new DocumentNotFoundError(`${path} has no version ${version}`)
     }
 
-    return textAt(this.versionRows(row.id).slice(0, version))
+    return textAt((await this.versionRows(row.id)).slice(0, version))
   }
 
   /** Makes an earlier version the current one, as a new version, so nothing is lost. Brings back a deleted document. */
-  restore(scope: Scope, path: string, version: number): void {
-    const row = this.findRow(scope, path)
-    if (!row) {
-      throw new DocumentNotFoundError(`No document at ${path}`)
-    }
-    const content = this.viewVersion(scope, path, version)
+  async restore(scope: Scope, path: string, version: number): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.findRow(scope, path)
+      if (!row) {
+        throw new DocumentNotFoundError(`No document at ${path}`)
+      }
+      const content = await docs.viewVersion(scope, path, version)
 
-    this.db.transaction(() => {
-      this.saveVersion(row, { operation: "restore", content }, { reason: `Restored version ${version}` })
+      await docs.saveVersion(
+        row,
+        { operation: "restore", content },
+        { reason: `Restored version ${version}` },
+      )
     })
   }
 
@@ -428,54 +461,53 @@ export class CoreDocsPart implements MemoryPart {
    * the redaction is a version too, without the text. For things that
    * should never have been kept: an address, a password.
    */
-  redact(scope: Scope, path: string, text: string, change: Change): void {
-    const row = this.findRow(scope, path)
-    if (!row) {
-      throw new DocumentNotFoundError(`No document at ${path}`)
-    }
-    if (text === "") {
-      throw new InvalidDocumentError("Say which text to take out.")
-    }
-
-    // Every version's text, rebuilt, then with `text` taken out.
-    const cleaned: { version: VersionRow; text: string }[] = []
-    let found = false
-    let current = ""
-    for (const version of this.versionRows(row.id)) {
-      current = textAfter(current, version)
-      const cleanedText = current.replaceAll(text, REDACTED)
-      if (cleanedText !== current) {
-        found = true
+  async redact(scope: Scope, path: string, text: string, change: Change): Promise<void> {
+    await this.changing(async (docs) => {
+      const row = await docs.findRow(scope, path)
+      if (!row) {
+        throw new DocumentNotFoundError(`No document at ${path}`)
       }
-      cleaned.push({ version, text: cleanedText })
-    }
-    if (!found) {
-      throw new InvalidDocumentError(`That text isn't in ${path} or its history.`)
-    }
+      if (text === "") {
+        throw new InvalidDocumentError("Say which text to take out.")
+      }
 
-    this.db.transaction(() => {
+      // Every version's text, rebuilt, then with `text` taken out.
+      const cleaned: { version: VersionRow; text: string }[] = []
+      let found = false
+      let current = ""
+      for (const version of await docs.versionRows(row.id)) {
+        current = textAfter(current, version)
+        const cleanedText = current.replaceAll(text, REDACTED)
+        if (cleanedText !== current) {
+          found = true
+        }
+        cleaned.push({ version, text: cleanedText })
+      }
+      if (!found) {
+        throw new InvalidDocumentError(`That text isn't in ${path} or its history.`)
+      }
+
       // Each change made again, between the cleaned texts.
       let before = ""
       for (const { version, text: after } of cleaned) {
-        this.db
+        await docs.db
           .update(versions)
           .set(cleanedChange(version, before, after))
           .where(and(eq(versions.documentId, row.id), eq(versions.version, version.version)))
-          .run()
         before = after
       }
 
       const content = row.content.replaceAll(text, REDACTED)
       const reason = change.reason || "Took some text out"
-      this.saveVersion(row, { operation: "redact", content }, { ...change, reason })
+      await docs.saveVersion(row, { operation: "redact", content }, { ...change, reason })
     })
   }
 
   // --- Rows -------------------------------------------------------------------
 
   /** The documents this agent can see, not deleted, by path. */
-  private visibleRows(scope: Scope): DocumentRow[] {
-    return this.db
+  private async visibleRows(scope: Scope): Promise<DocumentRow[]> {
+    return await this.db
       .select()
       .from(documents)
       .where(
@@ -486,11 +518,10 @@ export class CoreDocsPart implements MemoryPart {
         ),
       )
       .orderBy(asc(documents.path))
-      .all()
   }
 
   /** The document at `path` for this scope, deleted or not. */
-  private findRow(scope: Scope, path: string): DocumentRow | undefined {
+  private async findRow(scope: Scope, path: string): Promise<DocumentRow | undefined> {
     const agentId = agentIdFor(scope, path)
 
     let whose = isNull(documents.agentId)
@@ -498,16 +529,20 @@ export class CoreDocsPart implements MemoryPart {
       whose = eq(documents.agentId, agentId)
     }
 
-    return this.db
+    const query = this.db
       .select()
       .from(documents)
       .where(and(eq(documents.userId, scope.userId), whose, eq(documents.path, path)))
-      .get()
+      .limit(1)
+    if (this.locks) {
+      return (await query.for("update"))[0]
+    }
+    return (await query)[0]
   }
 
   /** The document at `path`, which must exist and not be deleted. */
-  private getRow(scope: Scope, path: string): DocumentRow {
-    const row = this.findRow(scope, path)
+  private async getRow(scope: Scope, path: string): Promise<DocumentRow> {
+    const row = await this.findRow(scope, path)
     if (!row || row.deletedAt !== null) {
       throw new DocumentNotFoundError(`No document at ${path}`)
     }
@@ -515,53 +550,50 @@ export class CoreDocsPart implements MemoryPart {
   }
 
   /** The document's versions, oldest first. */
-  private versionRows(documentId: number): VersionRow[] {
-    return this.db
+  private async versionRows(documentId: number): Promise<VersionRow[]> {
+    return await this.db
       .select()
       .from(versions)
       .where(eq(versions.documentId, documentId))
       .orderBy(asc(versions.version))
-      .all()
   }
 
-  /** An edit: new text, kept as the lines that changed. */
-  private edit(row: DocumentRow, content: string, change: Change): void {
+  /** An edit: new text, kept as the lines that changed. Call inside changing(). */
+  private async edit(row: DocumentRow, text: string, change: Change): Promise<void> {
+    const content = storable(text)
     checkSize(row.path, content)
-    this.db.transaction(() => {
-      this.saveVersion(row, { operation: "edit", content }, change)
-    })
+    await this.saveVersion(row, { operation: "edit", content }, change)
   }
 
   /**
    * The document's next version: its new text on the document, and the
    * change in its history. Call inside a transaction.
    */
-  private saveVersion(
+  private async saveVersion(
     row: DocumentRow,
     next: { operation: DocumentOperation; content: string },
     change: Change,
-  ): void {
+  ): Promise<void> {
     const version = row.version + 1
-    this.db
+    await this.db
       .update(documents)
       .set({ content: next.content, version, deletedAt: null, updatedAt: new Date() })
       .where(eq(documents.id, row.id))
-      .run()
-    this.addVersionRow(row.id, version, row.path, next, change, row.content)
+    await this.addVersionRow(row.id, version, row.path, next, change, row.content)
   }
 
   /**
    * One row of history. A create keeps the whole text; an edit, delete or
    * restore keeps the diff from `before`; a rename or a redaction keeps no text.
    */
-  private addVersionRow(
+  private async addVersionRow(
     documentId: number,
     version: number,
     path: string,
     next: { operation: DocumentOperation; content: string },
     change: Change,
     before = "",
-  ): void {
+  ): Promise<void> {
     let content: string | null = null
     let patch: string | null = null
     if (next.operation === "create") {
@@ -570,20 +602,17 @@ export class CoreDocsPart implements MemoryPart {
       patch = diffOf(before, next.content)
     }
 
-    this.db
-      .insert(versions)
-      .values({
-        documentId,
-        version,
-        operation: next.operation,
-        path,
-        content,
-        patch,
-        agentId: change.agentId ?? null,
-        runId: change.runId ?? null,
-        reason: change.reason ?? "",
-      })
-      .run()
+    await this.db.insert(versions).values({
+      documentId,
+      version,
+      operation: next.operation,
+      path,
+      content,
+      patch,
+      agentId: change.agentId ?? null,
+      runId: change.runId ?? null,
+      reason: change.reason ?? "",
+    })
   }
 }
 
