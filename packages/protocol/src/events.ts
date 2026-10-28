@@ -64,7 +64,7 @@ import type {
   ToolCallEndEvent,
   ToolCallStartEvent,
 } from "@ag-ui/core"
-import type { RunInfo } from "./chats.ts"
+import type { QueuedMessageInfo, RunInfo } from "./chats.ts"
 import type { Message, ToolActivityWords } from "./messages.ts"
 
 export type SavedEventData =
@@ -93,6 +93,15 @@ export interface ToolOutput {
 /** A running tool's output, live. AG-UI's CUSTOM event, named "tool.output". */
 export type ToolOutputEvent = CustomEvent & { name: "tool.output"; value: ToolOutput }
 
+/** The name of the CUSTOM event that takes away what a reply was still writing. */
+export const STEER_CUT_EVENT = "steer.cut"
+
+/**
+ * A reply cut short because you steered: the messages and tool calls (by id)
+ * it was still writing. None of them is saved, so the apps drop them.
+ */
+export type SteerCutEvent = CustomEvent & { name: typeof STEER_CUT_EVENT; value: { ids: string[] } }
+
 /** AG-UI's streaming events: text, thinking, tool calls, what a call is doing, and what it has so far. */
 export type LiveEventData =
   | TextMessageStartEvent
@@ -106,6 +115,7 @@ export type LiveEventData =
   | ToolCallEndEvent
   | ToolActivityEvent
   | ToolOutputEvent
+  | SteerCutEvent
 
 /** Which chat and run an event belongs to. Every event has these. */
 interface EventPlace {
@@ -117,5 +127,12 @@ export type SavedEvent = SavedEventData & EventPlace & { id: number; createdAt: 
 
 export type LiveEvent = LiveEventData & EventPlace
 
+/** What's waiting for the agent in a chat, whole, each time it changes. Not saved: the app reads it on opening. */
+export interface ChatQueueEvent {
+  type: "chat.queue"
+  chatId: string
+  queued: QueuedMessageInfo[]
+}
+
 /** Anything on the stream. */
-export type StreamEvent = SavedEvent | LiveEvent
+export type StreamEvent = SavedEvent | LiveEvent | ChatQueueEvent
