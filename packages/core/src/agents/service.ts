@@ -69,13 +69,12 @@ export class AgentService {
   }
 
   /** This user's agents, oldest first. */
-  list(userId: string): AgentInfo[] {
-    const rows = this.db
+  async list(userId: string): Promise<AgentInfo[]> {
+    const rows = await this.db
       .select()
       .from(table)
       .where(eq(table.userId, userId))
       .orderBy(asc(table.createdAt), asc(table.id))
-      .all()
 
     const agents: AgentInfo[] = []
     for (const row of rows) {
@@ -84,8 +83,8 @@ export class AgentService {
     return agents
   }
 
-  get(userId: string, agentId: string): AgentInfo {
-    const row = this.findOwnAgent(userId, agentId)
+  async get(userId: string, agentId: string): Promise<AgentInfo> {
+    const row = await this.findOwnAgent(userId, agentId)
     return toAgentInfo(row)
   }
 
@@ -93,24 +92,21 @@ export class AgentService {
     const name = cleanName(input.name)
     const description = cleanDescription(input.description ?? "")
     const instructions = cleanInstructions(input.instructions ?? "")
-    this.checkNameIsFree(userId, name)
+    await this.checkNameIsFree(userId, name)
 
     const model = await this.checkModel(userId, input.provider, input.model)
     const agentId = uuidv7()
 
     try {
-      this.db
-        .insert(table)
-        .values({
-          id: agentId,
-          userId,
-          name,
-          description,
-          instructions,
-          provider: model.provider,
-          model: model.model,
-        })
-        .run()
+      await this.db.insert(table).values({
+        id: agentId,
+        userId,
+        name,
+        description,
+        instructions,
+        provider: model.provider,
+        model: model.model,
+      })
     } catch (error) {
       // checkNameIsFree ran first, but two requests at the same moment could both
       // pass it. The database's unique index catches the second one.
@@ -120,18 +116,18 @@ export class AgentService {
       throw error
     }
 
-    return this.get(userId, agentId)
+    return await this.get(userId, agentId)
   }
 
   async update(userId: string, agentId: string, changes: AgentChanges): Promise<AgentInfo> {
-    const current = this.findOwnAgent(userId, agentId)
+    const current = await this.findOwnAgent(userId, agentId)
     const updates: Partial<typeof table.$inferInsert> = { updatedAt: new Date() }
 
     if (changes.name !== undefined) {
       const name = cleanName(changes.name)
       const onlyCaseChanged = name.toLowerCase() === current.name.toLowerCase()
       if (!onlyCaseChanged) {
-        this.checkNameIsFree(userId, name)
+        await this.checkNameIsFree(userId, name)
       }
       updates.name = name
     }
@@ -150,32 +146,34 @@ export class AgentService {
       updates.model = model.model
     }
 
-    this.db.update(table).set(updates).where(eq(table.id, agentId)).run()
+    await this.db.update(table).set(updates).where(eq(table.id, agentId))
 
-    return this.get(userId, agentId)
+    return await this.get(userId, agentId)
   }
 
   /** Deletes the agent. Its memory goes with it (the foreign key cascades). */
-  remove(userId: string, agentId: string) {
-    this.findOwnAgent(userId, agentId)
-    this.db.delete(table).where(eq(table.id, agentId)).run()
+  async remove(userId: string, agentId: string) {
+    await this.findOwnAgent(userId, agentId)
+    await this.db.delete(table).where(eq(table.id, agentId))
   }
 
   /**
    * Throws "not found" unless the agent exists and belongs to this user.
    * Other services (like MemoryService) call this before touching an agent's data.
    */
-  checkOwnership(userId: string, agentId: string) {
-    this.findOwnAgent(userId, agentId)
+  async checkOwnership(userId: string, agentId: string) {
+    await this.findOwnAgent(userId, agentId)
   }
 
   /** The agent's row, if it exists and belongs to this user. */
-  private findOwnAgent(userId: string, agentId: string) {
-    const row = this.db
-      .select()
-      .from(table)
-      .where(and(eq(table.id, agentId), eq(table.userId, userId)))
-      .get()
+  private async findOwnAgent(userId: string, agentId: string) {
+    const row = (
+      await this.db
+        .select()
+        .from(table)
+        .where(and(eq(table.id, agentId), eq(table.userId, userId)))
+        .limit(1)
+    )[0]
 
     if (!row) {
       throw new NotFoundError("Agent not found")
@@ -184,8 +182,8 @@ export class AgentService {
   }
 
   /** Names are unique per user, ignoring upper/lower case: "researcher" clashes with "Researcher". */
-  private checkNameIsFree(userId: string, name: string) {
-    for (const agent of this.list(userId)) {
+  private async checkNameIsFree(userId: string, name: string) {
+    for (const agent of await this.list(userId)) {
       if (agent.name.toLowerCase() === name.toLowerCase()) {
         throw new ConflictError(`You already have an agent called ${agent.name}`)
       }
@@ -266,14 +264,15 @@ function toAgentInfo(row: typeof table.$inferSelect): AgentInfo {
 }
 
 /**
- * Did SQLite refuse an insert because of the unique (user_id, name) index?
+ * Did Postgres refuse an insert because of the unique (user_id, name) index?
  * Drizzle wraps database errors, so the original may be in `cause`.
  */
 function isUniqueNameViolation(error: unknown): boolean {
   let current: unknown = error
   while (current instanceof Error) {
-    const isSqliteUniqueError = "code" in current && current.code === "SQLITE_CONSTRAINT_UNIQUE"
-    if (isSqliteUniqueError && current.message.includes("agent.user_id, agent.name")) {
+    // 23505 is Postgres's "unique violation"; it names the index.
+    const isUniqueError = "code" in current && current.code === "23505"
+    if (isUniqueError && "constraint" in current && current.constraint === "agent_user_name") {
       return true
     }
     current = current.cause
