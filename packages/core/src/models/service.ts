@@ -79,9 +79,9 @@ export class ModelsService {
   }
 
   /** The credentials this user has saved: provider, kind and hint only. */
-  saved(userId: string): SavedCredential[] {
+  async saved(userId: string): Promise<SavedCredential[]> {
     const table = schema.providerCredential
-    return this.db
+    return await this.db
       .select({
         provider: table.provider,
         kind: table.kind,
@@ -90,7 +90,6 @@ export class ModelsService {
       })
       .from(table)
       .where(eq(table.userId, userId))
-      .all()
   }
 
   async saveApiKey(userId: string, providerId: string, key: string) {
