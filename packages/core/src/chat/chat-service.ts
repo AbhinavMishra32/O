@@ -13,7 +13,7 @@
  * Used by: chat/run-service.ts (checkOwnership), server routes/chats.ts
  * Built:   3.2
  */
-import type { DB } from "@app/db"
+import type { DB, Tx } from "@app/db"
 import { schema } from "@app/db"
 import type { ChatInfo, Message } from "@app/protocol"
 import { and, desc, eq } from "drizzle-orm"
@@ -41,26 +41,25 @@ export class ChatService {
   }
 
   /** A new, empty chat with one of the user's agents. */
-  create(userId: string, agentId: string): ChatInfo {
-    this.agents.checkOwnership(userId, agentId)
+  async create(userId: string, agentId: string): Promise<ChatInfo> {
+    await this.agents.checkOwnership(userId, agentId)
 
     const chatId = uuidv7()
-    this.db.insert(table).values({ id: chatId, userId, agentId, title: NEW_CHAT_TITLE }).run()
+    await this.db.insert(table).values({ id: chatId, userId, agentId, title: NEW_CHAT_TITLE })
 
-    return this.get(userId, chatId)
+    return await this.get(userId, chatId)
   }
 
   /** The agent's chats, most recently used first. */
-  list(userId: string, agentId: string): ChatInfo[] {
+  async list(userId: string, agentId: string): Promise<ChatInfo[]> {
     // Someone else's agent is "not found", not an empty list.
-    this.agents.checkOwnership(userId, agentId)
+    await this.agents.checkOwnership(userId, agentId)
 
-    const rows = this.db
+    const rows = await this.db
       .select()
       .from(table)
       .where(and(eq(table.agentId, agentId), eq(table.userId, userId)))
       .orderBy(desc(table.updatedAt), desc(table.id))
-      .all()
 
     const chats: ChatInfo[] = []
     for (const row of rows) {
@@ -69,52 +68,54 @@ export class ChatService {
     return chats
   }
 
-  get(userId: string, chatId: string): ChatInfo {
-    const row = this.findOwnChat(userId, chatId)
+  async get(userId: string, chatId: string): Promise<ChatInfo> {
+    const row = await this.findOwnChat(userId, chatId)
     return toChatInfo(row)
   }
 
-  rename(userId: string, chatId: string, title: string): ChatInfo {
-    this.findOwnChat(userId, chatId)
+  async rename(userId: string, chatId: string, title: string): Promise<ChatInfo> {
+    await this.findOwnChat(userId, chatId)
     const cleanTitle = cleanChatTitle(title)
 
-    this.db.update(table).set({ title: cleanTitle, updatedAt: new Date() }).where(eq(table.id, chatId)).run()
+    await this.db.update(table).set({ title: cleanTitle, updatedAt: new Date() }).where(eq(table.id, chatId))
 
-    return this.get(userId, chatId)
+    return await this.get(userId, chatId)
   }
 
   /** Deletes the chat. Its runs and events go with it (3.3: the foreign keys cascade). */
-  remove(userId: string, chatId: string): void {
-    this.findOwnChat(userId, chatId)
-    this.db.delete(table).where(eq(table.id, chatId)).run()
+  async remove(userId: string, chatId: string): Promise<void> {
+    await this.findOwnChat(userId, chatId)
+    await this.db.delete(table).where(eq(table.id, chatId))
   }
 
   /** Everything said in the chat, oldest first. */
-  messages(userId: string, chatId: string): Message[] {
-    this.findOwnChat(userId, chatId)
-    return this.events.messages(chatId)
+  async messages(userId: string, chatId: string): Promise<Message[]> {
+    await this.findOwnChat(userId, chatId)
+    return await this.events.messages(chatId)
   }
 
   /** Marks the chat as just used, so it lists first. RunService calls this when you send a message. */
-  touch(chatId: string): void {
-    this.db.update(table).set({ updatedAt: new Date() }).where(eq(table.id, chatId)).run()
+  async touch(chatId: string, tx: DB | Tx = this.db): Promise<void> {
+    await tx.update(table).set({ updatedAt: new Date() }).where(eq(table.id, chatId))
   }
 
   /**
    * Throws "not found" unless the chat exists and belongs to this user.
    * RunService calls this before queueing a message.
    */
-  checkOwnership(userId: string, chatId: string): ChatInfo {
-    return this.get(userId, chatId)
+  async checkOwnership(userId: string, chatId: string): Promise<ChatInfo> {
+    return await this.get(userId, chatId)
   }
 
   /** The chat's row, if it exists and belongs to this user. */
-  private findOwnChat(userId: string, chatId: string) {
-    const row = this.db
-      .select()
-      .from(table)
-      .where(and(eq(table.id, chatId), eq(table.userId, userId)))
-      .get()
+  private async findOwnChat(userId: string, chatId: string) {
+    const row = (
+      await this.db
+        .select()
+        .from(table)
+        .where(and(eq(table.id, chatId), eq(table.userId, userId)))
+        .limit(1)
+    )[0]
 
     if (!row) {
       throw new NotFoundError("Chat not found")
