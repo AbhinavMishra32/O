@@ -283,7 +283,7 @@ export class CoreDocsPart implements MemoryPart {
       }
 
       const content = row.content.replace(oldText, () => newText)
-      docs.edit(row, content, change)
+      await docs.edit(row, content, change)
     })
   }
 
@@ -301,7 +301,7 @@ export class CoreDocsPart implements MemoryPart {
 
       const newLines = text.split("\n")
       lines.splice(line, 0, ...newLines)
-      docs.edit(row, lines.join("\n"), change)
+      await docs.edit(row, lines.join("\n"), change)
     })
   }
 
@@ -381,7 +381,7 @@ export class CoreDocsPart implements MemoryPart {
         )
       }
 
-      docs.edit(row, content, BY_YOU)
+      await docs.edit(row, content, BY_YOU)
     })
   }
 
