@@ -34,26 +34,25 @@ export class BrowserCookieService {
     this.cipher = cipher
   }
 
-  load(userId: string): BrowserCookie[] {
-    const row = this.db.select().from(table).where(eq(table.userId, userId)).get()
+  async load(userId: string): Promise<BrowserCookie[]> {
+    const row = (await this.db.select().from(table).where(eq(table.userId, userId)).limit(1))[0]
     if (row === undefined) {
       return []
     }
     return JSON.parse(this.cipher.decrypt(row.cookies))
   }
 
-  save(userId: string, cookies: BrowserCookie[]): void {
+  async save(userId: string, cookies: BrowserCookie[]): Promise<void> {
     const kept = cookies.slice(-MAX_COOKIES)
     const encrypted = this.cipher.encrypt(JSON.stringify(kept))
-    this.db
+    await this.db
       .insert(table)
       .values({ userId, cookies: encrypted, updatedAt: new Date() })
       .onConflictDoUpdate({ target: table.userId, set: { cookies: encrypted, updatedAt: new Date() } })
-      .run()
   }
 
   /** Signs every agent out of everything. */
-  clear(userId: string): void {
-    this.db.delete(table).where(eq(table.userId, userId)).run()
+  async clear(userId: string): Promise<void> {
+    await this.db.delete(table).where(eq(table.userId, userId))
   }
 }
