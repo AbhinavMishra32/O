@@ -120,7 +120,7 @@ export function createMemoryTool(coreDocs: CoreDocsPart): ToolDef<MemoryArgs> {
 
     async run(args, context) {
       try {
-        return runCommand(coreDocs, args, context)
+        return await runCommand(coreDocs, args, context)
       } catch (error) {
         // The model's mistakes come back as errors it reads; anything else is a bug.
         if (
@@ -136,7 +136,11 @@ export function createMemoryTool(coreDocs: CoreDocsPart): ToolDef<MemoryArgs> {
   }
 }
 
-function runCommand(coreDocs: CoreDocsPart, args: MemoryArgs, context: ToolContext): ToolResult {
+async function runCommand(
+  coreDocs: CoreDocsPart,
+  args: MemoryArgs,
+  context: ToolContext,
+): Promise<ToolResult> {
   const scope = { userId: context.userId, agentId: context.agentId }
   // Who made the change, and in which run: the history links back to this chat.
   const change = { agentId: context.agentId, runId: context.runId }
@@ -144,53 +148,53 @@ function runCommand(coreDocs: CoreDocsPart, args: MemoryArgs, context: ToolConte
   switch (args.command) {
     case "view": {
       const path = required(args.path, "path")
-      return { text: view(coreDocs, scope, path, args.view_range) }
+      return { text: await view(coreDocs, scope, path, args.view_range) }
     }
 
     case "create": {
       const path = required(args.path, "path")
-      coreDocs.create(scope, path, required(args.file_text, "file_text"), change)
+      await coreDocs.create(scope, path, required(args.file_text, "file_text"), change)
       return { text: `Created ${path}.` }
     }
 
     case "str_replace": {
       const path = required(args.path, "path")
       const oldText = required(args.old_str, "old_str")
-      coreDocs.strReplace(scope, path, oldText, args.new_str ?? "", change)
-      return { text: `Updated ${path} (version ${coreDocs.view(scope, path).version}).` }
+      await coreDocs.strReplace(scope, path, oldText, args.new_str ?? "", change)
+      return { text: `Updated ${path} (version ${(await coreDocs.view(scope, path)).version}).` }
     }
 
     case "insert": {
       const path = required(args.path, "path")
       const line = required(args.insert_line, "insert_line")
-      coreDocs.insert(scope, path, line, required(args.insert_text, "insert_text"), change)
-      return { text: `Updated ${path} (version ${coreDocs.view(scope, path).version}).` }
+      await coreDocs.insert(scope, path, line, required(args.insert_text, "insert_text"), change)
+      return { text: `Updated ${path} (version ${(await coreDocs.view(scope, path)).version}).` }
     }
 
     case "delete": {
       const path = required(args.path, "path")
-      coreDocs.delete(scope, path, change)
+      await coreDocs.delete(scope, path, change)
       return { text: `Deleted ${path}.` }
     }
 
     case "rename": {
       const from = required(args.old_path, "old_path")
       const to = required(args.new_path, "new_path")
-      coreDocs.rename(scope, from, to, change)
+      await coreDocs.rename(scope, from, to, change)
       return { text: `Moved ${from} to ${to}.` }
     }
   }
 }
 
 /** A document with line numbers, or a folder's documents with their sizes. */
-function view(
+async function view(
   coreDocs: CoreDocsPart,
   scope: { userId: string; agentId: string },
   path: string,
   range: number[] | undefined,
-): string {
+): Promise<string> {
   const folder = path.endsWith("/") ? path : `${path}/`
-  const inFolder = coreDocs.list(scope).filter((document) => document.path.startsWith(folder))
+  const inFolder = (await coreDocs.list(scope)).filter((document) => document.path.startsWith(folder))
 
   // A folder: /memories, /memories/PEOPLE…
   if (MEMORY_ROOT.startsWith(folder) || inFolder.length > 0) {
@@ -207,7 +211,7 @@ function view(
   // A document. One that isn't there yet isn't a mistake: memory starts empty.
   let content: string
   try {
-    content = coreDocs.view(scope, path).content
+    content = (await coreDocs.view(scope, path)).content
   } catch (error) {
     if (error instanceof DocumentNotFoundError) {
       return `${path} doesn't exist yet. Use create to start it.`
