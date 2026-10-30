@@ -61,7 +61,7 @@ export class CloudMachines {
 
   /** The user's cloud computer, connected and ready for requests. */
   async ensureRunning(userId: string): Promise<ComputerInfo> {
-    const cloud = this.computers.cloud(userId)
+    const cloud = await this.computers.cloud(userId)
     if (this.hub.isOnline(userId, cloud.id)) {
       return cloud
     }
@@ -69,7 +69,7 @@ export class CloudMachines {
     const already = this.starting.get(cloud.id)
     if (already !== undefined) {
       await already
-      return this.computers.get(userId, cloud.id)
+      return await this.computers.get(userId, cloud.id)
     }
 
     const boot = this.boot(userId, cloud.id)
@@ -79,7 +79,7 @@ export class CloudMachines {
     } finally {
       this.starting.delete(cloud.id)
     }
-    return this.computers.get(userId, cloud.id)
+    return await this.computers.get(userId, cloud.id)
   }
 
   /** Stops the user's cloud computer now, if it has a machine. Its disk stays. */
@@ -87,8 +87,8 @@ export class CloudMachines {
     if (this.setup === null) {
       return
     }
-    const cloud = this.computers.cloud(userId)
-    const machine = this.computers.machine(userId, cloud.id)
+    const cloud = await this.computers.cloud(userId)
+    const machine = await this.computers.machine(userId, cloud.id)
     if (machine.machineId !== null) {
       await this.setup.provider.stop(machine.machineId)
     }
@@ -100,8 +100,8 @@ export class CloudMachines {
       return
     }
     for (const online of this.hub.idle(IDLE_STOP_MS, now)) {
-      const computer = this.computers.get(online.userId, online.computerId)
-      const machine = this.computers.machine(online.userId, online.computerId)
+      const computer = await this.computers.get(online.userId, online.computerId)
+      const machine = await this.computers.machine(online.userId, online.computerId)
       if (computer.kind !== "cloud" || machine.machineId === null) {
         continue
       }
@@ -129,7 +129,7 @@ export class CloudMachines {
       throw new InvalidRequestError("This server has no cloud computers set up (COMPUTER_PROVIDER).")
     }
 
-    const machine = this.computers.machine(userId, computerId)
+    const machine = await this.computers.machine(userId, computerId)
     if (machine.machineId === null || machine.provider !== setup.provider.kind) {
       await this.create(userId, computerId, setup)
     } else {
@@ -147,11 +147,14 @@ export class CloudMachines {
 
   /** Boots a new machine for the cloud computer, with a fresh token. */
   private async create(userId: string, computerId: string, setup: CloudSetup): Promise<void> {
-    const token = this.computers.issueCloudToken(userId)
+    const token = await this.computers.issueCloudToken(userId)
     const machine = await setup.provider.create({
       name: `o-computer-${computerId}`,
       env: { O_SERVER_URL: setup.serverUrl, O_COMPUTER_TOKEN: token },
     })
-    this.computers.saveMachine(userId, computerId, { provider: setup.provider.kind, machineId: machine.id })
+    await this.computers.saveMachine(userId, computerId, {
+      provider: setup.provider.kind,
+      machineId: machine.id,
+    })
   }
 }
