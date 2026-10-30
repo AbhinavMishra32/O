@@ -98,11 +98,11 @@ export class MemoryService {
     this.runs = runs
   }
 
-  list(userId: string): MemoryDocumentInfo[] {
-    const names = this.agentNames(userId)
+  async list(userId: string): Promise<MemoryDocumentInfo[]> {
+    const names = await this.agentNames(userId)
 
     const documents: MemoryDocumentInfo[] = []
-    for (const listing of this.coreDocs.listAll(userId)) {
+    for (const listing of await this.coreDocs.listAll(userId)) {
       let agentName: string | null = null
       if (listing.agentId !== null) {
         agentName = names.get(listing.agentId) ?? null
@@ -120,9 +120,9 @@ export class MemoryService {
     return documents
   }
 
-  read(userId: string, place: MemoryPlace): MemoryDocument {
-    const scope = this.scopeFor(userId, place)
-    const document = this.coreDocs.view(scope, place.path)
+  async read(userId: string, place: MemoryPlace): Promise<MemoryDocument> {
+    const scope = await this.scopeFor(userId, place)
+    const document = await this.coreDocs.view(scope, place.path)
     return {
       path: document.path,
       agentId: agentIdOf(place),
@@ -133,59 +133,59 @@ export class MemoryService {
   }
 
   /** A new document, written by you. */
-  create(userId: string, place: MemoryPlace, content: string): void {
-    this.coreDocs.create(this.scopeFor(userId, place), place.path, content, BY_YOU)
+  async create(userId: string, place: MemoryPlace, content: string): Promise<void> {
+    await this.coreDocs.create(await this.scopeFor(userId, place), place.path, content, BY_YOU)
   }
 
   /** Your edit. Refused if it changed since `expectedVersion` (an agent wrote meanwhile). */
-  save(userId: string, place: MemoryPlace, content: string, expectedVersion: number): void {
-    this.coreDocs.replace(this.scopeFor(userId, place), place.path, content, expectedVersion)
+  async save(userId: string, place: MemoryPlace, content: string, expectedVersion: number): Promise<void> {
+    await this.coreDocs.replace(await this.scopeFor(userId, place), place.path, content, expectedVersion)
   }
 
   /** Deletes it; its history stays, so it can be restored. */
-  remove(userId: string, place: MemoryPlace): void {
-    this.coreDocs.delete(this.scopeFor(userId, place), place.path, BY_YOU)
+  async remove(userId: string, place: MemoryPlace): Promise<void> {
+    await this.coreDocs.delete(await this.scopeFor(userId, place), place.path, BY_YOU)
   }
 
   /** Every change, newest first, with who made it and where. */
-  history(userId: string, place: MemoryPlace): MemoryChange[] {
-    const versions = this.coreDocs.history(this.scopeFor(userId, place), place.path)
-    const names = this.agentNames(userId)
+  async history(userId: string, place: MemoryPlace): Promise<MemoryChange[]> {
+    const versions = await this.coreDocs.history(await this.scopeFor(userId, place), place.path)
+    const names = await this.agentNames(userId)
 
     const changes: MemoryChange[] = []
     for (const version of versions) {
-      changes.push(this.toChange(userId, version, names))
+      changes.push(await this.toChange(userId, version, names))
     }
     return changes
   }
 
   /** Version `version` and the one before it (empty before the first). */
-  version(userId: string, place: MemoryPlace, version: number): MemoryVersionText {
-    const scope = this.scopeFor(userId, place)
-    const after = this.coreDocs.viewVersion(scope, place.path, version)
+  async version(userId: string, place: MemoryPlace, version: number): Promise<MemoryVersionText> {
+    const scope = await this.scopeFor(userId, place)
+    const after = await this.coreDocs.viewVersion(scope, place.path, version)
 
     let before = ""
     if (version > 1) {
-      before = this.coreDocs.viewVersion(scope, place.path, version - 1)
+      before = await this.coreDocs.viewVersion(scope, place.path, version - 1)
     }
     return { version, before, after }
   }
 
   /** Makes an earlier version the current one (as a new version). Brings back a deleted document. */
-  restore(userId: string, place: MemoryPlace, version: number): void {
-    this.coreDocs.restore(this.scopeFor(userId, place), place.path, version)
+  async restore(userId: string, place: MemoryPlace, version: number): Promise<void> {
+    await this.coreDocs.restore(await this.scopeFor(userId, place), place.path, version)
   }
 
   /** Takes `text` out of the document and every version of it. */
-  redact(userId: string, place: MemoryPlace, text: string): void {
-    this.coreDocs.redact(this.scopeFor(userId, place), place.path, text, BY_YOU)
+  async redact(userId: string, place: MemoryPlace, text: string): Promise<void> {
+    await this.coreDocs.redact(await this.scopeFor(userId, place), place.path, text, BY_YOU)
   }
 
   /**
    * The scope a document is reached with. An agent's own document needs that
    * agent, and it has to be yours; a shared one needs no agent.
    */
-  private scopeFor(userId: string, place: MemoryPlace): Scope {
+  private async scopeFor(userId: string, place: MemoryPlace): Promise<Scope> {
     const isPrivate = place.path.startsWith(PRIVATE_ROOT)
     if (isPrivate && place.agentId === undefined) {
       throw new InvalidRequestError(`Say whose ${place.path} it is: it's one agent's own`)
@@ -193,20 +193,24 @@ export class MemoryService {
     if (place.agentId === undefined) {
       return { userId, agentId: "" }
     }
-    this.agents.checkOwnership(userId, place.agentId)
+    await this.agents.checkOwnership(userId, place.agentId)
     return { userId, agentId: place.agentId }
   }
 
   /** Your agents' names, by id. */
-  private agentNames(userId: string): Map<string, string> {
+  private async agentNames(userId: string): Promise<Map<string, string>> {
     const names = new Map<string, string>()
-    for (const agent of this.agents.list(userId)) {
+    for (const agent of await this.agents.list(userId)) {
       names.set(agent.id, agent.name)
     }
     return names
   }
 
-  private toChange(userId: string, version: DocumentVersion, names: Map<string, string>): MemoryChange {
+  private async toChange(
+    userId: string,
+    version: DocumentVersion,
+    names: Map<string, string>,
+  ): Promise<MemoryChange> {
     let agentName: string | null = null
     if (version.agentId !== null) {
       agentName = names.get(version.agentId) ?? null
@@ -218,7 +222,7 @@ export class MemoryService {
       path: version.path,
       agentId: version.agentId,
       agentName,
-      chatId: this.chatOf(userId, version.runId),
+      chatId: await this.chatOf(userId, version.runId),
       reason: version.reason,
       added: version.added,
       removed: version.removed,
@@ -227,12 +231,12 @@ export class MemoryService {
   }
 
   /** The chat a run was in. Null for your own edits, or once the chat is deleted (its runs go with it). */
-  private chatOf(userId: string, runId: string | null): string | null {
+  private async chatOf(userId: string, runId: string | null): Promise<string | null> {
     if (runId === null) {
       return null
     }
     try {
-      return this.runs.get(userId, runId).chatId
+      return (await this.runs.get(userId, runId)).chatId
     } catch (error) {
       if (error instanceof NotFoundError) {
         return null
