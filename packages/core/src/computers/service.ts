@@ -77,33 +77,32 @@ export class ComputerService {
   }
 
   /** The cloud computer first, then desktops by name. */
-  list(userId: string): ComputerInfo[] {
-    const rows = this.db.select().from(table).where(eq(table.userId, userId)).orderBy(asc(table.name)).all()
+  async list(userId: string): Promise<ComputerInfo[]> {
+    const rows = await this.db.select().from(table).where(eq(table.userId, userId)).orderBy(asc(table.name))
 
     const cloud = rows.filter((row) => row.kind === "cloud")
     const desktops = rows.filter((row) => row.kind === "desktop")
     return [...cloud, ...desktops].map(toInfo)
   }
 
-  get(userId: string, computerId: string): ComputerInfo {
-    return toInfo(this.row(userId, computerId))
+  async get(userId: string, computerId: string): Promise<ComputerInfo> {
+    return toInfo(await this.row(userId, computerId))
   }
 
   /** The user's cloud computer. The row is made the first time it's asked for; the machine is booted later (5.4). */
-  cloud(userId: string): ComputerInfo {
-    const existing = this.cloudRow(userId)
+  async cloud(userId: string): Promise<ComputerInfo> {
+    const existing = await this.cloudRow(userId)
     if (existing !== undefined) {
       return toInfo(existing)
     }
 
     // Two requests at once could both get here; the unique index lets only
     // one row in, and the other request reads it back.
-    this.db
+    await this.db
       .insert(table)
       .values({ id: uuidv7(), userId, kind: "cloud", name: CLOUD_COMPUTER_NAME })
       .onConflictDoNothing()
-      .run()
-    const created = this.cloudRow(userId)
+    const created = await this.cloudRow(userId)
     if (created === undefined) {
       throw new Error("The cloud computer wasn't saved.")
     }
@@ -114,49 +113,49 @@ export class ComputerService {
    * A new token for the user's cloud computer, handed to its machine when
    * it's booted. Only its hash is kept, and the previous token stops working.
    */
-  issueCloudToken(userId: string): string {
-    const cloud = this.cloud(userId)
+  async issueCloudToken(userId: string): Promise<string> {
+    const cloud = await this.cloud(userId)
     const token = randomBytes(32).toString("base64url")
-    this.db
+    await this.db
       .update(table)
       .set({ tokenHash: hashToken(token) })
       .where(eq(table.id, cloud.id))
-      .run()
     return token
   }
 
   /** Which provider machine this cloud computer runs on. */
-  machine(userId: string, computerId: string): MachineRecord {
-    const row = this.row(userId, computerId)
+  async machine(userId: string, computerId: string): Promise<MachineRecord> {
+    const row = await this.row(userId, computerId)
     return { provider: row.provider, machineId: row.machineId }
   }
 
-  saveMachine(userId: string, computerId: string, machine: MachineRecord): void {
-    const row = this.row(userId, computerId)
-    this.db
+  async saveMachine(userId: string, computerId: string, machine: MachineRecord): Promise<void> {
+    const row = await this.row(userId, computerId)
+    await this.db
       .update(table)
       .set({ provider: machine.provider, machineId: machine.machineId })
       .where(eq(table.id, row.id))
-      .run()
   }
 
   /** A computer just connected: remember its OS and when. Returns its name, for the welcome. */
-  connected(identity: ComputerIdentity, os: string): string {
-    const row = this.row(identity.userId, identity.computerId)
-    this.db.update(table).set({ os, lastSeenAt: new Date() }).where(eq(table.id, row.id)).run()
+  async connected(identity: ComputerIdentity, os: string): Promise<string> {
+    const row = await this.row(identity.userId, identity.computerId)
+    await this.db.update(table).set({ os, lastSeenAt: new Date() }).where(eq(table.id, row.id))
     return row.name
   }
 
   /** The computer this token belongs to, or null if none does. */
-  authenticate(token: string): ComputerIdentity | null {
+  async authenticate(token: string): Promise<ComputerIdentity | null> {
     if (token === "") {
       return null
     }
-    const row = this.db
-      .select()
-      .from(table)
-      .where(eq(table.tokenHash, hashToken(token)))
-      .get()
+    const row = (
+      await this.db
+        .select()
+        .from(table)
+        .where(eq(table.tokenHash, hashToken(token)))
+        .limit(1)
+    )[0]
     if (row === undefined) {
       return null
     }
@@ -169,7 +168,7 @@ export class ComputerService {
    * command); after that it's found by its device id and its name and OS are
    * brought up to date.
    */
-  registerDesktop(userId: string, hello: DesktopHello): ComputerInfo {
+  async registerDesktop(userId: string, hello: DesktopHello): Promise<ComputerInfo> {
     const deviceId = hello.deviceId.trim()
     const name = hello.name.trim()
     if (deviceId === "") {
@@ -180,7 +179,7 @@ export class ComputerService {
     }
 
     const now = new Date()
-    this.db
+    await this.db
       .insert(table)
       .values({
         id: uuidv7(),
@@ -196,13 +195,14 @@ export class ComputerService {
         target: [table.userId, table.deviceId],
         set: { name, os: hello.os, lastSeenAt: now },
       })
-      .run()
 
-    const row = this.db
-      .select()
-      .from(table)
-      .where(and(eq(table.userId, userId), eq(table.deviceId, deviceId)))
-      .get()
+    const row = (
+      await this.db
+        .select()
+        .from(table)
+        .where(and(eq(table.userId, userId), eq(table.deviceId, deviceId)))
+        .limit(1)
+    )[0]
     if (row === undefined) {
       throw new Error("The desktop wasn't saved.")
     }
@@ -210,42 +210,46 @@ export class ComputerService {
   }
 
   /** What a desktop may do without asking. The cloud computer has no policy: it's the sandbox. */
-  setPolicy(userId: string, computerId: string, policy: DesktopPolicy): ComputerInfo {
-    const row = this.row(userId, computerId)
+  async setPolicy(userId: string, computerId: string, policy: DesktopPolicy): Promise<ComputerInfo> {
+    const row = await this.row(userId, computerId)
     if (row.kind !== "desktop") {
       throw new InvalidRequestError("Only a desktop has a policy.")
     }
-    this.db.update(table).set({ policy }).where(eq(table.id, computerId)).run()
-    return this.get(userId, computerId)
+    await this.db.update(table).set({ policy }).where(eq(table.id, computerId))
+    return await this.get(userId, computerId)
   }
 
   /** Forget a desktop. It's made again if the desktop app connects again. */
-  removeDesktop(userId: string, computerId: string): void {
-    const row = this.row(userId, computerId)
+  async removeDesktop(userId: string, computerId: string): Promise<void> {
+    const row = await this.row(userId, computerId)
     if (row.kind !== "desktop") {
       throw new InvalidRequestError("The cloud computer can't be removed this way.")
     }
-    this.db.delete(table).where(eq(table.id, computerId)).run()
+    await this.db.delete(table).where(eq(table.id, computerId))
   }
 
-  private row(userId: string, computerId: string): typeof table.$inferSelect {
-    const row = this.db
-      .select()
-      .from(table)
-      .where(and(eq(table.userId, userId), eq(table.id, computerId)))
-      .get()
+  private async row(userId: string, computerId: string): Promise<typeof table.$inferSelect> {
+    const row = (
+      await this.db
+        .select()
+        .from(table)
+        .where(and(eq(table.userId, userId), eq(table.id, computerId)))
+        .limit(1)
+    )[0]
     if (row === undefined) {
       throw new NotFoundError("Computer not found.")
     }
     return row
   }
 
-  private cloudRow(userId: string): typeof table.$inferSelect | undefined {
-    return this.db
-      .select()
-      .from(table)
-      .where(and(eq(table.userId, userId), eq(table.kind, "cloud")))
-      .get()
+  private async cloudRow(userId: string): Promise<typeof table.$inferSelect | undefined> {
+    return (
+      await this.db
+        .select()
+        .from(table)
+        .where(and(eq(table.userId, userId), eq(table.kind, "cloud")))
+        .limit(1)
+    )[0]
   }
 }
 
