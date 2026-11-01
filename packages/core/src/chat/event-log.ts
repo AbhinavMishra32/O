@@ -27,17 +27,19 @@
  * Built:   save, after, messages in 3.3 · the live half in 3.4
  */
 import { EventType } from "@ag-ui/core"
-import type { DB } from "@app/db"
-import { schema } from "@app/db"
-import type {
-  LiveEvent,
-  LiveEventData,
-  Message,
-  SavedEvent,
-  SavedEventData,
-  StreamEvent,
+import type { DB, Tx } from "@app/db"
+import { schema, storable } from "@app/db"
+import {
+  type ChatQueueEvent,
+  type LiveEvent,
+  type LiveEventData,
+  type Message,
+  type SavedEvent,
+  type SavedEventData,
+  STEER_CUT_EVENT,
+  type StreamEvent,
 } from "@app/protocol"
-import { and, asc, eq, gt, lte } from "drizzle-orm"
+import { and, asc, eq, gt, lte, sql } from "drizzle-orm"
 
 export type StreamListener = (event: StreamEvent) => void
 
@@ -63,8 +65,8 @@ export class EventLog {
   }
 
   /** Stores the event, then pushes it to the user's streams. */
-  save(userId: string, chatId: string, runId: string, data: SavedEventData): SavedEvent {
-    const event = this.store(userId, chatId, runId, data)
+  async save(userId: string, chatId: string, runId: string, data: SavedEventData): Promise<SavedEvent> {
+    const event = await this.store(userId, chatId, runId, data)
     this.publish(userId, event)
     return event
   }
@@ -74,12 +76,21 @@ export class EventLog {
    * caller pushes the events with publish() once the transaction is
    * committed, so nobody hears about something that was then rolled back.
    */
-  store(userId: string, chatId: string, runId: string, data: SavedEventData): SavedEvent {
-    const row = this.db
+  async store(
+    userId: string,
+    chatId: string,
+    runId: string,
+    data: SavedEventData,
+    tx: DB | Tx = this.db,
+  ): Promise<SavedEvent> {
+    const rows = await tx
       .insert(table)
-      .values({ userId, chatId, runId, type: data.type, data })
+      .values({ userId, chatId, runId, type: data.type, data: storable(data) })
       .returning()
-      .get()
+    const row = rows[0]
+    if (row === undefined) {
+      throw new Error("The event wasn't saved.")
+    }
     return toSavedEvent(row)
   }
 
@@ -93,13 +104,12 @@ export class EventLog {
   }
 
   /** The user's saved events with an id above `lastId`, oldest first. */
-  after(userId: string, lastId: number): SavedEvent[] {
-    const rows = this.db
+  async after(userId: string, lastId: number): Promise<SavedEvent[]> {
+    const rows = await this.db
       .select()
       .from(table)
       .where(and(eq(table.userId, userId), gt(table.id, lastId)))
       .orderBy(asc(table.id))
-      .all()
 
     const events: SavedEvent[] = []
     for (const row of rows) {
@@ -121,18 +131,17 @@ export class EventLog {
    * With `upToRunId`, only the messages of that run and the runs before it:
    * the history a run answers from, without messages still waiting after it.
    */
-  messages(chatId: string, upToRunId?: string): Message[] {
+  async messages(chatId: string, upToRunId?: string): Promise<Message[]> {
     const conditions = [eq(table.chatId, chatId), eq(table.type, "message.completed")]
     if (upToRunId !== undefined) {
       conditions.push(lte(table.runId, upToRunId))
     }
 
-    const rows = this.db
+    const rows = await this.db
       .select()
       .from(table)
       .where(and(...conditions))
       .orderBy(asc(table.runId), asc(table.id))
-      .all()
 
     const messages: Message[] = []
     for (const row of rows) {
@@ -157,9 +166,48 @@ export class EventLog {
       run = { userId, events: [] }
       this.runsInProgress.set(runId, run)
     }
-    run.events.push(event)
+    if (event.type === EventType.CUSTOM && event.name === STEER_CUT_EVENT) {
+      // What the cut reply was still writing is gone, for devices that connect later too.
+      const cut = new Set(event.value.ids)
+      run.events = run.events.filter((kept) => !cut.has(blockIdOf(kept)))
+    } else {
+      if (event.type === EventType.CUSTOM && event.name === "tool.output") {
+        // Each output is the whole text so far, so it replaces the one before.
+        const toolCallId = event.value.toolCallId
+        run.events = run.events.filter(
+          (kept) =>
+            !(
+              kept.type === EventType.CUSTOM &&
+              kept.name === "tool.output" &&
+              kept.value.toolCallId === toolCallId
+            ),
+        )
+      }
+      run.events.push(event)
+    }
 
     this.push(userId, event)
+  }
+
+  /** Tells the user's apps what's waiting for the agent in a chat. Not saved. */
+  queueChanged(userId: string, event: ChatQueueEvent): void {
+    this.push(userId, event)
+  }
+
+  /** The run a message was saved in, by the id the app gave it. Null if it isn't in the chat. */
+  async runOfClientMessage(chatId: string, clientMessageId: string): Promise<string | null> {
+    const rows = await this.db
+      .select({ runId: table.runId })
+      .from(table)
+      .where(
+        and(
+          eq(table.chatId, chatId),
+          eq(table.type, "message.completed"),
+          sql`${table.data}->'message'->'metadata'->>'clientMessageId' = ${clientMessageId}`,
+        ),
+      )
+      .limit(1)
+    return rows[0]?.runId ?? null
   }
 
   /** Forgets a finished run's live events. */
@@ -204,8 +252,8 @@ export class EventLog {
    *   2. the live events of replies still being written (from their START)
    *   3. every new event, as it happens
    *
-   * It starts listening *before* reading 1 and 2. All three happen in the
-   * same synchronous step, so no event can fall in between.
+   * It starts listening *before* reading 1, so nothing is missed while the
+   * database answers; what was heard meanwhile is then sent once, not twice.
    */
   async *follow(userId: string, lastId: number | null, signal: AbortSignal): AsyncIterable<StreamEvent> {
     const waiting: StreamEvent[] = []
@@ -224,17 +272,25 @@ export class EventLog {
     }
     signal.addEventListener("abort", onClose)
 
-    let missed: SavedEvent[] = []
-    if (lastId !== null) {
-      missed = this.after(userId, lastId)
-    }
-    const inProgress = this.liveSoFar(userId)
-
     try {
-      for (const event of missed) {
-        yield event
+      let missed: SavedEvent[] = []
+      if (lastId !== null) {
+        missed = await this.after(userId, lastId)
       }
-      for (const event of inProgress) {
+
+      // From here to the first yield is one synchronous step. Live events heard
+      // so far are in liveSoFar already (or were replaced by a saved message).
+      const sent = new Set(missed.map((event) => event.id))
+      const heard = waiting.splice(0).filter((event) => !isLive(event))
+      const catchUp: StreamEvent[] = [...missed]
+      for (const event of heard) {
+        if (!("id" in event && sent.has(event.id))) {
+          catchUp.push(event)
+        }
+      }
+      catchUp.push(...this.liveSoFar(userId))
+
+      for (const event of catchUp) {
         yield event
       }
 
@@ -296,10 +352,7 @@ export class EventLog {
       if ("messageId" in event && event.messageId === message.id) {
         continue
       }
-      if ("toolCallId" in event && toolCallIds.has(event.toolCallId)) {
-        continue
-      }
-      if (event.type === EventType.CUSTOM && toolCallIds.has(event.value.toolCallId)) {
+      if (toolCallIds.has(blockIdOf(event))) {
         continue
       }
       kept.push(event)
@@ -317,4 +370,17 @@ function toSavedEvent(row: typeof table.$inferSelect): SavedEvent {
     runId: row.runId,
     createdAt: row.createdAt.getTime(),
   }
+}
+
+/** Live events are the ones that are never saved: they have a run, and no id. */
+function isLive(event: StreamEvent): event is LiveEvent {
+  return "runId" in event && !("id" in event)
+}
+
+/** The message or tool call a live event belongs to. */
+function blockIdOf(event: LiveEvent): string {
+  if (event.type === EventType.CUSTOM) {
+    return "toolCallId" in event.value ? event.value.toolCallId : ""
+  }
+  return "toolCallId" in event ? event.toolCallId : event.messageId
 }
