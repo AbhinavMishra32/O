@@ -11,7 +11,7 @@
  * Uses:    @app/protocol (Message, AssistantMessage, ReasoningMessage, ToolMessage, LiveEventData, StopReason),
  *          tools/tool.ts
  * Used by: chat/runner.ts
- * Built:   3.1 · tools 4.1
+ * Built:   3.1 · tools 4.1 · steering 5.10
  */
 import type {
   AssistantMessage,
@@ -20,8 +20,10 @@ import type {
   ReasoningMessage,
   StopReason,
   ToolMessage,
+  UserMessage,
 } from "@app/protocol"
 import type { ToolContext, ToolDef } from "../tools/tool.ts"
+import type { SteerWaiting } from "./steer-cut.ts"
 
 /** Everything one turn needs. */
 export interface RunInput {
@@ -37,6 +39,16 @@ export interface RunInput {
   tools: ToolDef<unknown>[]
   /** Handed to every tool call, together with the run's signal and a way to show progress. */
   toolContext: Omit<ToolContext, "signal" | "progress">
+  /** How hard a model that can think thinks. Left out: the usual. */
+  thinking?: "low"
+  /** What you say while the agent works. Left out: nobody can steer this turn. */
+  steering?: Steering
+}
+
+/** How your messages reach a turn that's already going. */
+export interface Steering extends SteerWaiting {
+  /** The messages waiting now. Each is handed over once; it comes back as message.completed when the model reads it. */
+  take(): Promise<UserMessage[]>
 }
 
 /**
@@ -45,12 +57,13 @@ export interface RunInput {
  * The live events (AG-UI's TEXT_MESSAGE_*, REASONING_MESSAGE_* and
  * TOOL_CALL_*) are the same ones the apps receive. Each time one of the
  * reply's messages ends, `message.completed` carries it in full: its
- * thinking, its text, a tool call, or a tool's result.
+ * thinking, its text, a tool call, or a tool's result. So does each message you
+ * steered with, at the point where the model read it.
  * `finished` is always the last event.
  */
 export type RuntimeEvent =
   | LiveEventData
-  | { type: "message.completed"; message: AssistantMessage | ReasoningMessage | ToolMessage }
+  | { type: "message.completed"; message: AssistantMessage | ReasoningMessage | ToolMessage | UserMessage }
   | { type: "finished"; stopReason: StopReason }
 
 export interface AgentRuntime {
