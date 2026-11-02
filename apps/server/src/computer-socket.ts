@@ -59,16 +59,28 @@ export function acceptComputers(server: Server): ComputerSockets {
       socket.destroy()
       return
     }
-    const identity = core.computers.authenticate(bearerToken(request))
-    sockets.handleUpgrade(request, socket, head, (ws) => {
-      if (identity === null) {
-        ws.close(COMPUTER_CLOSE_UNAUTHORIZED, "Unknown computer token.")
-        return
-      }
-      alive.add(ws)
-      ws.on("pong", () => alive.add(ws))
-      greet(ws, identity)
-    })
+    // The connection can break while the token is looked up; handleUpgrade takes over from there.
+    const cutOff = () => socket.destroy()
+    socket.on("error", cutOff)
+    core.computers.authenticate(bearerToken(request)).then(
+      (identity) => {
+        socket.off("error", cutOff)
+        sockets.handleUpgrade(request, socket, head, (ws) => {
+          if (identity === null) {
+            ws.close(COMPUTER_CLOSE_UNAUTHORIZED, "Unknown computer token.")
+            return
+          }
+          alive.add(ws)
+          ws.on("pong", () => alive.add(ws))
+          greet(ws, identity)
+        })
+      },
+      (error: unknown) => {
+        // The database didn't answer. The computer dials again by itself.
+        console.error("Computers: couldn't check a token", error)
+        socket.destroy()
+      },
+    )
   })
 
   const pinger = setInterval(() => {
@@ -103,7 +115,21 @@ function greet(ws: WebSocket, identity: ComputerIdentity): void {
     ws.close(CLOSE_BAD_HELLO, "No hello.")
   }, HELLO_TIMEOUT_MS)
 
+  // One message at a time, in the order they came: the hello waits for the database.
+  let turn: Promise<void> = Promise.resolve()
   ws.on("message", (data: RawData, isBinary: boolean) => {
+    turn = turn
+      .then(() => receive(data, isBinary))
+      .catch((error: unknown) => {
+        console.error(`Computers: a message from ${identity.computerId} failed`, error)
+        // Without its hello handled it would wait forever; closed, it dials again.
+        if (attached === null) {
+          ws.close(1011, "Something went wrong.")
+        }
+      })
+  })
+
+  async function receive(data: RawData, isBinary: boolean): Promise<void> {
     const message = isBinary ? null : parse(data)
     if (message === null) {
       return
@@ -112,7 +138,7 @@ function greet(ws: WebSocket, identity: ComputerIdentity): void {
     if (attached !== null) {
       if (message.type === "cookies") {
         if (hasBrowser && Array.isArray(message.cookies)) {
-          core.browserCookies.save(identity.userId, message.cookies)
+          await core.browserCookies.save(identity.userId, message.cookies)
         }
         return
       }
@@ -134,16 +160,21 @@ function greet(ws: WebSocket, identity: ComputerIdentity): void {
       return
     }
 
-    const name = core.computers.connected(identity, message.os)
-    attached = core.hub.attach(identity, message, linkTo(ws))
+    const name = await core.computers.connected(identity, message.os)
     hasBrowser = message.capabilities.includes("browser")
 
     const welcome: ComputerWelcome = { type: "welcome", computerId: identity.computerId, name }
     if (hasBrowser) {
-      welcome.cookies = core.browserCookies.load(identity.userId)
+      welcome.cookies = await core.browserCookies.load(identity.userId)
     }
+    // It may have gone while the database answered.
+    if (ws.readyState !== ws.OPEN) {
+      return
+    }
+    // Together: the hub may send requests the moment it's attached, and welcome comes first.
     ws.send(JSON.stringify(welcome))
-  })
+    attached = core.hub.attach(identity, message, linkTo(ws))
+  }
 
   ws.on("close", () => {
     clearTimeout(helloTimer)
