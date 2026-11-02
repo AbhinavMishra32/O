@@ -25,22 +25,31 @@
  *   pi toolcall_end    (index 2) → TOOL_CALL_END           + message.completed (a2, with toolCalls and words)
  *   the tool shows progress      → CUSTOM tool.output       { toolCallId: t1, output: "10\n9" }
  *   pi runs the tool             → message.completed       { role: "tool", toolCallId: t1, content }
+ *   you steered                  → CUSTOM steer.cut for what was still being written,
+ *                                  message.completed { role: "user" } once it's in
  *   loop ends                    → finished
  *
  * We use pi's low-level `agentLoopContinue`, not its `Agent` class: the chat
  * history lives in our database, so each turn we hand pi the whole
  * conversation and pi keeps nothing between turns.
  *
- * How a tool call streams, words included, is in pi-tool-calls.ts.
+ * How a tool call streams, words included, is in pi-tool-calls.ts. Around every
+ * model request sit withRetries (a busy provider is asked again) and, when you
+ * can steer the turn, cutForSteers.
  *
- * Uses:    runtime/agent-runtime.ts, runtime/pi-tools.ts, runtime/pi-tool-calls.ts, models/service.ts (forUser),
+ * Uses:    runtime/agent-runtime.ts, runtime/pi-tools.ts, runtime/pi-tool-calls.ts, runtime/retry.ts, runtime/steer-cut.ts, models/service.ts (forUser),
  *          pi-agent-core, pi-ai, @ag-ui/core
  * Used by: index.ts (created once), chat/runner.ts (through AgentRuntime)
- * Built:   3.1 · tools 4.1 · a call's words, live tool output 4.2
+ * Built:   3.1 · tools 4.1 · a call's words, live tool output 4.2 · retries, steering 5.10
  */
 import { EventType } from "@ag-ui/core"
-import type { StopReason, ToolMessage, UserMessage } from "@app/protocol"
-import { type AgentLoopConfig, type AgentTool, agentLoopContinue } from "@earendil-works/pi-agent-core"
+import { STEER_CUT_EVENT, type StopReason, type ToolMessage, type UserMessage } from "@app/protocol"
+import {
+  type AgentLoopConfig,
+  type AgentMessage,
+  type AgentTool,
+  agentLoopContinue,
+} from "@earendil-works/pi-agent-core"
 import type {
   Api,
   AssistantMessageEvent,
@@ -57,6 +66,8 @@ import type { ModelsService } from "../models/service.ts"
 import type { AgentRuntime, RunInput, RuntimeEvent } from "./agent-runtime.ts"
 import { continueToolCall, finishToolCall, startToolCall, type ToolsByName } from "./pi-tool-calls.ts"
 import { toPiTool } from "./pi-tools.ts"
+import { withRetries } from "./retry.ts"
+import { type CutReplies, cutForSteers } from "./steer-cut.ts"
 
 /** All PiRuntime needs from ModelsService. Tests hand in pi's fake models instead. */
 export type ModelsForUser = Pick<ModelsService, "forUser">
@@ -105,17 +116,40 @@ export class PiRuntime implements AgentRuntime {
       toolsByName.set(tool.name, tool)
     }
     const context = { messages: toPiMessages(input, model), tools }
+    /** Replies cut short because you steered. */
+    const cut: CutReplies = new WeakSet()
+    /** The messages you steered with, by the pi message each became. */
+    const steered = new Map<AgentMessage, UserMessage>()
     const config: AgentLoopConfig = {
       model,
-      // Our messages are already plain model messages; nothing to filter.
-      convertToLlm: (messages) => messages,
+      // Our messages are already plain model messages. Only a reply cut short
+      // before it said anything is left out: providers refuse an empty one.
+      convertToLlm: (messages) => (messages as PiMessage[]).filter((message) => !saidNothing(message, cut)),
+    }
+    // What you say meanwhile: pi asks after each step, and once more before it would stop.
+    const steering = input.steering
+    if (steering !== undefined) {
+      const takeSteers = async (): Promise<AgentMessage[]> => {
+        const taken: AgentMessage[] = []
+        for (const message of await steering.take()) {
+          const piMessage = toPiUserMessage(message)
+          steered.set(piMessage, message)
+          taken.push(piMessage)
+        }
+        return taken
+      }
+      config.getSteeringMessages = takeSteers
+      config.getFollowUpMessages = takeSteers
     }
     // pi doesn't ask the model to think unless told to. Models that can think
     // do, at a medium effort, until agents get their own effort setting.
     if (model.reasoning) {
-      config.reasoning = DEFAULT_REASONING
+      config.reasoning = input.thinking ?? DEFAULT_REASONING
     }
-    const streamFn = models.streamSimple.bind(models)
+    let streamFn = withRetries(models.streamSimple.bind(models))
+    if (steering !== undefined) {
+      streamFn = cutForSteers(streamFn, steering, cut)
+    }
     const piEvents = agentLoopContinue(context, config, signal, streamFn)
 
     // 4. Translate, keeping track of the blocks pi has open, by contentIndex.
@@ -151,14 +185,32 @@ export class PiRuntime implements AgentRuntime {
         continue
       }
 
+      // A message you steered with is in: saved here, where the model reads it.
+      if (event.type === "message_end" && event.message.role === "user") {
+        const message = steered.get(event.message)
+        if (message !== undefined) {
+          yield { type: "message.completed", message }
+        }
+        continue
+      }
+
       if (event.type === "message_end" && event.message.role === "assistant") {
         const reply = event.message
-        if (reply.stopReason === "error") {
-          throw new Error(reply.errorMessage ?? "The model returned an error")
-        }
-        stopReason = toStopReason(reply)
 
-        // Stop can cut a block off before pi ends it. Close those with what was written.
+        // Cut short because you steered: take away what was still being written.
+        if (cut.has(reply)) {
+          const ids: string[] = []
+          for (const block of openBlocks.values()) {
+            ids.push(block.toolCallId ?? block.messageId)
+          }
+          openBlocks.clear()
+          if (ids.length > 0) {
+            yield { type: EventType.CUSTOM, name: STEER_CUT_EVENT, value: { ids } }
+          }
+          continue
+        }
+
+        // Stop, or an error, can cut a block off before pi ends it. Close those with what was written.
         for (const [index, block] of openBlocks) {
           const written = writtenSoFar(reply, index)
           for (const ourEvent of closeBlock(block, written)) {
@@ -166,6 +218,11 @@ export class PiRuntime implements AgentRuntime {
           }
         }
         openBlocks.clear()
+
+        if (reply.stopReason === "error") {
+          throw new Error(reply.errorMessage ?? "The model returned an error")
+        }
+        stopReason = toStopReason(reply)
       }
     }
 
@@ -308,6 +365,18 @@ function resultTextOf(result: { content?: (TextContent | ImageContent)[] }): str
   return text
 }
 
+function toPiUserMessage(message: UserMessage): PiMessage {
+  return { role: "user", content: textOf(message.content), timestamp: Date.now() }
+}
+
+/** A reply cut short with nothing in it but thinking, or nothing at all. */
+function saidNothing(message: PiMessage, cut: CutReplies): boolean {
+  if (message.role !== "assistant" || !cut.has(message)) {
+    return false
+  }
+  return message.content.every((block) => block.type === "thinking")
+}
+
 /** The text of block `index` in pi's (possibly cut-off) reply. */
 function writtenSoFar(reply: PiAssistantMessage, index: number): string {
   const block = reply.content[index]
@@ -342,7 +411,7 @@ function toPiMessages(input: RunInput, model: Model<Api>): PiMessage[] {
 
   for (const message of input.history) {
     if (message.role === "user") {
-      messages.push({ role: "user", content: textOf(message.content), timestamp: Date.now() })
+      messages.push(toPiUserMessage(message))
       continue
     }
 
