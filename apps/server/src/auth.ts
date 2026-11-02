@@ -26,7 +26,7 @@ export const auth = betterAuth({
 
   // Better Auth stores users and sessions in our database, through Drizzle.
   database: drizzleAdapter(core.db, {
-    provider: "sqlite",
+    provider: "pg",
     schema: {
       user: schema.user,
       session: schema.session,
