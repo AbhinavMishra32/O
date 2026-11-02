@@ -8,6 +8,8 @@
  *   core.runs       one turn each: the queue, and every run's status
  *   core.events     the record of every chat, and the live push to the apps
  *   core.runner     answers messages: queues runs, runs the agent loop, Stop
+ *   core.queue      messages waiting for an agent that's working
+ *   core.jobs       work due later, kept in the database
  *   core.computers  each user's computers: their cloud computer and desktops
  *   core.browserCookies  the browser sign-ins a user's agents share
  *   core.hub        the computers connected now, and requests to them
@@ -21,7 +23,9 @@ import { type DB, openDb } from "@app/db"
 import { CoreDocsPart } from "@app/memory"
 import { AgentService } from "./agents/service.ts"
 import { ChatService } from "./chat/chat-service.ts"
+import { ChatCompaction } from "./chat/compaction.ts"
 import { EventLog } from "./chat/event-log.ts"
+import { MessageQueue } from "./chat/message-queue.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
 import { BrowserCookieService } from "./computers/browser-cookies.ts"
@@ -29,6 +33,7 @@ import { CloudMachines, type CloudSetup } from "./computers/cloud-machines.ts"
 import { ComputerHub } from "./computers/hub.ts"
 import { ComputerService } from "./computers/service.ts"
 import { readOrCreateDeviceId } from "./device-id.ts"
+import { Jobs } from "./jobs/jobs.ts"
 import { createMemory, DEFAULT_MEMORY_CONFIG, type MemoryConfig } from "./memory/create-memory.ts"
 import { MemoryService } from "./memory/memory-service.ts"
 import { LoginService } from "./models/logins.ts"
@@ -45,8 +50,10 @@ import type { ToolDef } from "./tools/tool.ts"
 import { Cipher } from "./vault/cipher.ts"
 
 export interface CoreOptions {
-  /** Folder for the database and other data, e.g. ~/.o */
+  /** Folder for O's data, e.g. ~/.o. The database is in it too, unless there's a databaseUrl. */
   dataDir: string
+  /** A Postgres server to use instead (hosting), or "memory:" (tests). */
+  databaseUrl?: string
   /** Encrypts saved credentials. Must be at least 32 characters. */
   secretKey: string
   /** Which memory parts are on. Every built one, unless told otherwise (the evals compare configurations). */
@@ -64,6 +71,8 @@ export interface Core {
   runs: RunService
   events: EventLog
   runner: Runner
+  queue: MessageQueue
+  jobs: Jobs
   computers: ComputerService
   /** The browser's sign-ins, shared by a user's agents (5.6). */
   browserCookies: BrowserCookieService
@@ -74,9 +83,9 @@ export interface Core {
   settings: SettingsService
 }
 
-export function createCore(options: CoreOptions): Core {
+export async function createCore(options: CoreOptions): Promise<Core> {
   const dataDir = resolve(options.dataDir)
-  const db = openDb(dataDir)
+  const db = await openDb({ dataDir, ...(options.databaseUrl ? { url: options.databaseUrl } : {}) })
   const cipher = new Cipher(options.secretKey)
 
   const models = new ModelsService(db, cipher)
@@ -90,6 +99,8 @@ export function createCore(options: CoreOptions): Core {
   const events = new EventLog(db)
   const chats = new ChatService(db, agents, events)
   const runs = new RunService(db, chats, events)
+  const queue = new MessageQueue(db, chats, events)
+  const jobs = new Jobs(db, options.databaseUrl)
   // The Memory page works on the documents even when agents don't use them (memory off).
   const memory = new MemoryService(agentMemory.coreDocs ?? new CoreDocsPart(db), agents, runs)
   const runtime = new PiRuntime(models)
@@ -114,7 +125,19 @@ export function createCore(options: CoreOptions): Core {
     tools.push(createBrowserTool(cloudComputer))
   }
   tools.push(createCountdownTool())
-  const runner = new Runner(runs, events, agents, runtime, tools, agentMemory)
+  const runner = new Runner({
+    runs,
+    events,
+    agents,
+    queue,
+    runtime,
+    jobs,
+    tools,
+    memory: agentMemory,
+    compaction: new ChatCompaction(db, runtime),
+    contextWindowOf: (userId, provider, model) =>
+      models.forUser(userId).getModel(provider, model)?.contextWindow,
+  })
 
   return {
     dataDir,
@@ -125,6 +148,8 @@ export function createCore(options: CoreOptions): Core {
     runs,
     events,
     runner,
+    queue,
+    jobs,
     computers,
     browserCookies,
     hub,
