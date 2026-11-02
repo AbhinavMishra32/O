@@ -10,8 +10,9 @@ import { type CloudSetup, createCore } from "@app/core"
 import { DockerProvider, E2BProvider } from "@app/machines"
 import { config } from "./config.ts"
 
-export const core = createCore({
+export const core = await createCore({
   dataDir: config.dataDir,
+  databaseUrl: config.databaseUrl,
   secretKey: config.secretKey,
   computers: cloudSetup(),
 })

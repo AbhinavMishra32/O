@@ -13,7 +13,7 @@ import { brand } from "@app/brand"
 const repoRoot = resolve(import.meta.dirname, "../../..")
 loadEnvFiles()
 
-/** Where the database and generated secrets live. Default: ~/.o */
+/** Where the generated secrets live, and the database unless DATABASE_URL is set. Default: ~/.o */
 const dataDir = process.env.DATA_DIR
   ? resolve(repoRoot, process.env.DATA_DIR)
   : resolve(homedir(), brand.dataDirName)
@@ -23,6 +23,9 @@ const port = Number(process.env.PORT ?? 3000)
 export const config = {
   dataDir,
   port,
+
+  /** A Postgres server, for hosting. Left out: Postgres inside this process, kept in dataDir. */
+  databaseUrl: process.env.DATABASE_URL || undefined,
 
   /** 127.0.0.1 = only this computer can connect. Set HOST=0.0.0.0 to expose it deliberately. */
   host: process.env.HOST ?? "127.0.0.1",
