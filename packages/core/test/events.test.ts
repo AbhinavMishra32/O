@@ -8,10 +8,10 @@ import { describe, expect, it } from "vitest"
 import { createTestCore } from "./helpers.ts"
 
 async function setup() {
-  const core = createTestCore()
+  const core = await createTestCore()
   const agent = await core.agents.create("alice", { name: "Researcher" })
-  const chat = core.chats.create("alice", agent.id)
-  const run = core.runs.enqueue("alice", chat.id, "hi", "client-1")
+  const chat = await core.chats.create("alice", agent.id)
+  const run = await core.runs.enqueue("alice", chat.id, "hi", "client-1")
   return { core, chatId: chat.id, runId: run.id }
 }
 
@@ -46,7 +46,7 @@ describe("pushing events", () => {
       messageId: "a1",
       role: "assistant",
     })
-    core.events.save("alice", chatId, runId, {
+    await core.events.save("alice", chatId, runId, {
       type: "message.completed",
       message: { id: "a1", role: "assistant", content: "Hello!" },
     })
@@ -65,7 +65,7 @@ describe("pushing events", () => {
       messageId: "a1",
       role: "assistant",
     })
-    core.runs.enqueue("alice", chatId, "another", "client-2")
+    await core.runs.enqueue("alice", chatId, "another", "client-2")
 
     expect(bobHeard).toEqual([])
   })
@@ -119,7 +119,7 @@ describe("replies still being written", () => {
       delta: "Hmm.",
     })
     core.events.live("alice", chatId, runId, { type: EventType.REASONING_MESSAGE_END, messageId: "r1" })
-    core.events.save("alice", chatId, runId, {
+    await core.events.save("alice", chatId, runId, {
       type: "message.completed",
       message: { id: "r1", role: "reasoning", content: "Hmm." },
     })
@@ -160,7 +160,7 @@ describe("replies still being written", () => {
     core.events.live("alice", chatId, runId, { type: EventType.TOOL_CALL_END, toolCallId: "t1" })
     expect(core.events.liveSoFar("alice")).toHaveLength(3)
 
-    core.events.save("alice", chatId, runId, {
+    await core.events.save("alice", chatId, runId, {
       type: "message.completed",
       message: {
         id: "a1",
@@ -185,7 +185,7 @@ describe("replies still being written", () => {
       value: { toolCallId: "t2", activity: "Reading notes" },
     })
 
-    core.events.save("alice", chatId, runId, {
+    await core.events.save("alice", chatId, runId, {
       type: "message.completed",
       message: {
         id: "a1",
@@ -215,7 +215,7 @@ describe("replies still being written", () => {
       value: { toolCallId: "t2", output: "Working" },
     })
 
-    core.events.save("alice", chatId, runId, {
+    await core.events.save("alice", chatId, runId, {
       type: "message.completed",
       message: { id: "m1", role: "tool", toolCallId: "t1", content: "3\n2\n1\nDone." },
     })
@@ -229,7 +229,7 @@ describe("replies still being written", () => {
   it("keeps a message's own metadata when reading a chat back", async () => {
     const { core, chatId, runId } = await setup()
 
-    core.events.save("alice", chatId, runId, {
+    await core.events.save("alice", chatId, runId, {
       type: "message.completed",
       message: {
         id: "a1",
@@ -239,7 +239,7 @@ describe("replies still being written", () => {
       },
     })
 
-    const saved = core.events.messages(chatId).find((message) => message.id === "a1")
+    const saved = (await core.events.messages(chatId)).find((message) => message.id === "a1")
     expect(saved?.metadata).toEqual({ toolActivity: { t1: { activity: "Finding your files" } }, runId })
   })
 })

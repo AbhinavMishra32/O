@@ -3,7 +3,7 @@ import { createTestCore } from "./helpers.ts"
 
 /** A test core where alice has an Anthropic key, so she has models to choose from. */
 async function setup() {
-  const core = createTestCore()
+  const core = await createTestCore()
   await core.models.saveApiKey("alice", "anthropic", "sk-ant-test-12345678")
   const model = (await core.models.available("alice"))[0]
   if (!model) {
@@ -77,7 +77,7 @@ describe("creating agents", () => {
     expect(created).toHaveLength(1)
     expect(refused).toHaveLength(1)
     expect(String(refused[0]?.reason)).toContain("already have an agent called Twin")
-    expect(core.agents.list("alice")).toHaveLength(1)
+    expect(await core.agents.list("alice")).toHaveLength(1)
   })
 
   it("refuses a model the user can't use", async () => {
@@ -98,16 +98,16 @@ describe("one user's agents are invisible to another", () => {
     const alices = await core.agents.create("alice", { name: "Researcher" })
     await core.agents.create("bob", { name: "Writer" })
 
-    expect(core.agents.list("alice").map((agent) => agent.name)).toEqual(["Researcher"])
-    expect(core.agents.list("bob").map((agent) => agent.name)).toEqual(["Writer"])
+    expect((await core.agents.list("alice")).map((agent) => agent.name)).toEqual(["Researcher"])
+    expect((await core.agents.list("bob")).map((agent) => agent.name)).toEqual(["Writer"])
 
-    expect(() => core.agents.get("bob", alices.id)).toThrow("Agent not found")
+    await expect(core.agents.get("bob", alices.id)).rejects.toThrow("Agent not found")
     await expect(core.agents.update("bob", alices.id, { name: "Mine now" })).rejects.toThrow(
       "Agent not found",
     )
-    expect(() => core.agents.remove("bob", alices.id)).toThrow("Agent not found")
+    await expect(core.agents.remove("bob", alices.id)).rejects.toThrow("Agent not found")
 
-    expect(core.agents.get("alice", alices.id).name).toBe("Researcher")
+    expect((await core.agents.get("alice", alices.id)).name).toBe("Researcher")
   })
 })
 
@@ -140,8 +140,8 @@ describe("changing and deleting agents", () => {
     const { core } = await setup()
     const agent = await core.agents.create("alice", { name: "Researcher" })
 
-    core.agents.remove("alice", agent.id)
+    await core.agents.remove("alice", agent.id)
 
-    expect(core.agents.list("alice")).toEqual([])
+    expect(await core.agents.list("alice")).toEqual([])
   })
 })
