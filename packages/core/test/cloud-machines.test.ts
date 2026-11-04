@@ -63,12 +63,12 @@ class FakeProvider implements MachineProvider {
   }
 }
 
-function setup() {
-  const core = createTestCore()
+async function setup() {
+  const core = await createTestCore()
   const hub = new ComputerHub()
   const detachers: (() => void)[] = []
-  const provider = new FakeProvider((token) => {
-    const identity = core.computers.authenticate(token)
+  const provider = new FakeProvider(async (token) => {
+    const identity = await core.computers.authenticate(token)
     if (identity === null) {
       throw new Error("The machine was given a token that doesn't work.")
     }
@@ -87,19 +87,19 @@ function setup() {
 
 describe("the cloud computer's machine", () => {
   it("is created the first time, with a token that lets it in", async () => {
-    const { core, hub, provider, machines } = setup()
+    const { core, hub, provider, machines } = await setup()
     const cloud = await machines.ensureRunning("alice")
 
     expect(provider.calls).toEqual([`create o-computer-${cloud.id}`])
     expect(hub.isOnline("alice", cloud.id)).toBe(true)
-    expect(core.computers.machine("alice", cloud.id)).toEqual({
+    expect(await core.computers.machine("alice", cloud.id)).toEqual({
       provider: "fake",
       machineId: `o-computer-${cloud.id}`,
     })
   })
 
   it("isn't touched when it's already connected", async () => {
-    const { provider, machines } = setup()
+    const { provider, machines } = await setup()
     await machines.ensureRunning("alice")
     await machines.ensureRunning("alice")
 
@@ -107,7 +107,7 @@ describe("the cloud computer's machine", () => {
   })
 
   it("is started again when it was stopped, not made again", async () => {
-    const { provider, machines, goOffline } = setup()
+    const { provider, machines, goOffline } = await setup()
     const cloud = await machines.ensureRunning("alice")
     await machines.stop("alice")
     goOffline()
@@ -121,7 +121,7 @@ describe("the cloud computer's machine", () => {
   })
 
   it("is made again if the provider lost it", async () => {
-    const { provider, machines, goOffline } = setup()
+    const { provider, machines, goOffline } = await setup()
     await machines.ensureRunning("alice")
     goOffline()
     provider.state = "gone"
@@ -131,7 +131,7 @@ describe("the cloud computer's machine", () => {
   })
 
   it("boots once when two calls need it at the same time", async () => {
-    const { provider, machines } = setup()
+    const { provider, machines } = await setup()
     const [first, second] = await Promise.all([
       machines.ensureRunning("alice"),
       machines.ensureRunning("alice"),
@@ -142,13 +142,13 @@ describe("the cloud computer's machine", () => {
   })
 
   it("can't start without a provider set up", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
     const machines = new CloudMachines(core.computers, new ComputerHub(), null)
     await expect(machines.ensureRunning("alice")).rejects.toThrow(InvalidRequestError)
   })
 
   it("is stopped after sitting idle, but not while something runs or before its time", async () => {
-    const { hub, provider, machines } = setup()
+    const { hub, provider, machines } = await setup()
     const cloud = await machines.ensureRunning("alice")
     const now = Date.now()
 
@@ -163,7 +163,7 @@ describe("the cloud computer's machine", () => {
   })
 
   it("stops an idle one", async () => {
-    const { provider, machines } = setup()
+    const { provider, machines } = await setup()
     const cloud = await machines.ensureRunning("alice")
     await machines.stopIdle(Date.now() + IDLE_STOP_MS)
 

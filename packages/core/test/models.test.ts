@@ -5,8 +5,8 @@ import { UserCredentialStore } from "../src/vault/credential-store.ts"
 import { createTestCore, TEST_SECRET_KEY } from "./helpers.ts"
 
 describe("models", () => {
-  it("lists providers with the featured ones first", () => {
-    const core = createTestCore()
+  it("lists providers with the featured ones first", async () => {
+    const core = await createTestCore()
 
     const ids = core.models.providers().map((provider) => provider.id)
 
@@ -16,11 +16,11 @@ describe("models", () => {
   })
 
   it("saves an API key encrypted, and only that user can use it", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
 
     await core.models.saveApiKey("alice", "anthropic", "  sk-ant-abcdefgh1234  ")
 
-    const row = core.db.select().from(schema.providerCredential).get()
+    const row = (await core.db.select().from(schema.providerCredential).limit(1))[0]
     expect(row?.secret).not.toContain("sk-ant")
     expect(row?.hint).toBe("…1234")
 
@@ -35,14 +35,14 @@ describe("models", () => {
   })
 
   it("rejects unknown providers and empty keys", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
 
     await expect(core.models.saveApiKey("alice", "nope", "abc")).rejects.toThrow("Unknown provider")
     await expect(core.models.saveApiKey("alice", "anthropic", "   ")).rejects.toThrow("empty")
   })
 
   it("only lists the OpenAI models a ChatGPT sign-in can run", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
     const aliceStore = new UserCredentialStore(core.db, new Cipher(TEST_SECRET_KEY), "alice")
     const oneHourFromNow = Date.now() + 60 * 60 * 1000
     await aliceStore.modify("openai", async () => {
@@ -58,7 +58,7 @@ describe("models", () => {
   })
 
   it("lists every OpenAI model with an API key", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
     await core.models.saveApiKey("alice", "openai", "sk-openai-xyz98765")
 
     const models = await core.models.available("alice")
@@ -70,23 +70,23 @@ describe("models", () => {
   })
 
   it("removes a key", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
     await core.models.saveApiKey("alice", "openai", "sk-openai-xyz98765")
 
     await core.models.remove("alice", "openai")
 
-    expect(core.models.saved("alice")).toEqual([])
+    expect(await core.models.saved("alice")).toEqual([])
   })
 })
 
 describe("settings", () => {
-  it("stores the default model per user", () => {
-    const core = createTestCore()
+  it("stores the default model per user", async () => {
+    const core = await createTestCore()
 
-    core.settings.setDefaultModel("alice", "anthropic", "claude-sonnet-4-6")
-    core.settings.setDefaultModel("alice", "openai", "gpt-5")
+    await core.settings.setDefaultModel("alice", "anthropic", "claude-sonnet-4-6")
+    await core.settings.setDefaultModel("alice", "openai", "gpt-5")
 
-    expect(core.settings.get("alice")).toEqual({ defaultProvider: "openai", defaultModel: "gpt-5" })
-    expect(core.settings.get("bob")).toEqual({ defaultProvider: null, defaultModel: null })
+    expect(await core.settings.get("alice")).toEqual({ defaultProvider: "openai", defaultModel: "gpt-5" })
+    expect(await core.settings.get("bob")).toEqual({ defaultProvider: null, defaultModel: null })
   })
 })

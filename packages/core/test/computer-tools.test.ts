@@ -42,15 +42,15 @@ class InProcessProvider implements MachineProvider {
   }
 }
 
-function setup() {
-  const core = createTestCore()
+async function setup() {
+  const core = await createTestCore()
   const hub = new ComputerHub()
   const home = mkdtempSync(join(tmpdir(), "tools-home-"))
   const handlers = computerHandlers({ home, runAs: null, browser: null })
   const running = new Map<number, AbortController>()
 
-  const provider = new InProcessProvider((token) => {
-    const identity = core.computers.authenticate(token)
+  const provider = new InProcessProvider(async (token) => {
+    const identity = await core.computers.authenticate(token)
     if (identity === null) {
       throw new Error("bad token")
     }
@@ -136,7 +136,7 @@ function makeContext(signal = new AbortController().signal) {
 
 describe("the shell tool", () => {
   it("starts the cloud computer the first time, shows output live, and returns it with the exit code", async () => {
-    const { provider, shell } = setup()
+    const { provider, shell } = await setup()
     const { context, progress } = makeContext()
     const result = await shell.run({ command: "echo hello; echo world" }, context)
 
@@ -146,21 +146,21 @@ describe("the shell tool", () => {
   })
 
   it("marks a failing command as an error, with its output", async () => {
-    const { shell } = setup()
+    const { shell } = await setup()
     const result = await shell.run({ command: "echo nope >&2; exit 2" }, makeContext().context)
 
     expect(result).toEqual({ text: "nope\n[exit code 2]", isError: true })
   })
 
   it("stops after its timeout", async () => {
-    const { shell } = setup()
+    const { shell } = await setup()
     const result = await shell.run({ command: "sleep 30", timeout_seconds: 1 }, makeContext().context)
 
     expect(result).toEqual({ text: "[stopped after 1 s]", isError: true })
   })
 
   it("stops when the turn is stopped", async () => {
-    const { shell } = setup()
+    const { shell } = await setup()
     const stop = new AbortController()
     const running = shell.run({ command: "echo started; sleep 30" }, makeContext(stop.signal).context)
     setTimeout(() => stop.abort(), 300)
@@ -171,7 +171,7 @@ describe("the shell tool", () => {
 
 describe("the file tools", () => {
   it("write, read with line numbers, list", async () => {
-    const { writeFile, readFile, listDir } = setup()
+    const { writeFile, readFile, listDir } = await setup()
     const { context } = makeContext()
 
     expect(
@@ -187,7 +187,7 @@ describe("the file tools", () => {
   })
 
   it("edits, and hands mistakes back for the model to fix", async () => {
-    const { writeFile, editFile, readFile } = setup()
+    const { writeFile, editFile, readFile } = await setup()
     const { context } = makeContext()
     await writeFile.run({ path: "a.txt", content: "one two two" }, context)
 
@@ -204,8 +204,8 @@ describe("the file tools", () => {
     })
   })
 
-  it("say what they do, in words", () => {
-    const { readFile, writeFile, editFile, listDir } = setup()
+  it("say what they do, in words", async () => {
+    const { readFile, writeFile, editFile, listDir } = await setup()
 
     expect(readFile.activity?.({ path: "site/index.html" })).toEqual({
       activity: "Reading index.html",

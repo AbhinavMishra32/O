@@ -31,7 +31,7 @@ describe("cipher", () => {
 
 describe("credential store", () => {
   it("only sees its own user's credentials", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
     const cipher = new Cipher(TEST_SECRET_KEY)
     const aliceStore = new UserCredentialStore(core.db, cipher, "alice")
     const bobStore = new UserCredentialStore(core.db, cipher, "bob")
@@ -46,7 +46,7 @@ describe("credential store", () => {
   })
 
   it("leaves the credential as it is when modify's change returns undefined", async () => {
-    const core = createTestCore()
+    const core = await createTestCore()
     const store = new UserCredentialStore(core.db, new Cipher(TEST_SECRET_KEY), "alice")
     await store.modify("anthropic", async () => {
       return { type: "api_key", key: "sk-alice-123456" }
