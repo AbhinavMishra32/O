@@ -1,6 +1,6 @@
 /**
  * Shared setup for API tests: the real app (real routes, real Better Auth)
- * on a throwaway SQLite database in a temporary folder.
+ * on a throwaway Postgres in memory.
  */
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -9,6 +9,7 @@ import { expect } from "vitest"
 
 // Config is read when the app is imported, so point it at a temporary folder first.
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "server-test-"))
+process.env.DATABASE_URL = "memory:"
 process.env.SECRET_KEY = "test-secret-key-that-is-long-enough-123"
 process.env.BETTER_AUTH_SECRET = "test-auth-secret-that-is-long-enough-123"
 
