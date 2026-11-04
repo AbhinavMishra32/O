@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest"
 import { createTestCore } from "./helpers.ts"
 
 async function setup() {
-  const core = createTestCore()
+  const core = await createTestCore()
   const agent = await core.agents.create("alice", { name: "Assistant" })
   const coreDocs = new CoreDocsPart(core.db)
   const memory = new Memory({ coreDocs })
@@ -39,7 +39,7 @@ describe("recalling core documents", () => {
       "/memories/PEOPLE/Sam.md",
       "/memories/agent/notes.md",
     ]) {
-      coreDocs.create(scope, path, `about ${path}`, BY_YOU)
+      await coreDocs.create(scope, path, `about ${path}`, BY_YOU)
     }
 
     const recalled = await memory.recall(scope, { text: "hi", tokenBudget: 8000 })
@@ -56,8 +56,8 @@ describe("recalling core documents", () => {
 
   it("lists a document that doesn't fit the budget instead of pinning it", async () => {
     const { coreDocs, memory, scope } = await setup()
-    coreDocs.create(scope, "/memories/USER.md", "short", BY_YOU)
-    coreDocs.create(scope, "/memories/PROJECTS.md", "x".repeat(4000), BY_YOU)
+    await coreDocs.create(scope, "/memories/USER.md", "short", BY_YOU)
+    await coreDocs.create(scope, "/memories/PROJECTS.md", "x".repeat(4000), BY_YOU)
 
     const recalled = await memory.recall(scope, { text: "hi", tokenBudget: 100 })
 

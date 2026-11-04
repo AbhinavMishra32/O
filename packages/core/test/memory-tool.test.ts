@@ -9,7 +9,7 @@ import type { ToolContext } from "../src/tools/tool.ts"
 import { createTestCore } from "./helpers.ts"
 
 async function setup() {
-  const core = createTestCore()
+  const core = await createTestCore()
   const agent = await core.agents.create("alice", { name: "Assistant" })
   const coreDocs = new CoreDocsPart(core.db)
   const tool = createMemoryTool(coreDocs)
@@ -44,7 +44,11 @@ describe("the memory tool", () => {
     expect(read.text).toBe(
       "/memories/USER.md, lines 1 to 3 of 3:\n     1\t## Preferences\n     2\t- Very short answers.\n     3\t- No emoji.",
     )
-    expect(coreDocs.history(scope, path)[0]).toMatchObject({ operation: "edit", agentId, runId: "run-1" })
+    expect((await coreDocs.history(scope, path))[0]).toMatchObject({
+      operation: "edit",
+      agentId,
+      runId: "run-1",
+    })
   })
 
   it("views part of a document", async () => {
@@ -86,7 +90,7 @@ describe("the memory tool", () => {
     expect((await call({ command: "delete", path: "/memories/NOTES.md" })).text).toBe(
       "Deleted /memories/NOTES.md.",
     )
-    expect(coreDocs.list(scope)).toEqual([])
+    expect(await coreDocs.list(scope)).toEqual([])
   })
 
   it("answers mistakes with errors the model can fix", async () => {
