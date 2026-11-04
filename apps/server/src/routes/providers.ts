@@ -16,9 +16,9 @@ import { jsonBody } from "../http/validate.ts"
 
 export const providerRoutes = new Hono<AppEnv>()
 
-providerRoutes.get("/", (c) => {
+providerRoutes.get("/", async (c) => {
   const userId = c.get("userId")
-  const saved = core.models.saved(userId).map((credential) => ({
+  const saved = (await core.models.saved(userId)).map((credential) => ({
     ...credential,
     createdAt: credential.createdAt.getTime(),
   }))

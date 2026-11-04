@@ -19,8 +19,8 @@ import { jsonBody } from "../http/validate.ts"
 
 export const agentRoutes = new Hono<AppEnv>()
 
-agentRoutes.get("/", (c) => {
-  const agents = core.agents.list(c.get("userId"))
+agentRoutes.get("/", async (c) => {
+  const agents = await core.agents.list(c.get("userId"))
   return c.json({ agents: agents.map(agentJson) })
 })
 
@@ -39,8 +39,8 @@ agentRoutes.post("/", jsonBody(createBody), async (c) => {
   return c.json(agentJson(agent), 201)
 })
 
-agentRoutes.get("/:id", (c) => {
-  const agent = core.agents.get(c.get("userId"), c.req.param("id"))
+agentRoutes.get("/:id", async (c) => {
+  const agent = await core.agents.get(c.get("userId"), c.req.param("id"))
   return c.json(agentJson(agent))
 })
 
@@ -58,8 +58,8 @@ agentRoutes.patch("/:id", jsonBody(changeBody), async (c) => {
   return c.json(agentJson(agent))
 })
 
-agentRoutes.delete("/:id", (c) => {
-  core.agents.remove(c.get("userId"), c.req.param("id"))
+agentRoutes.delete("/:id", async (c) => {
+  await core.agents.remove(c.get("userId"), c.req.param("id"))
   return c.body(null, 204)
 })
 

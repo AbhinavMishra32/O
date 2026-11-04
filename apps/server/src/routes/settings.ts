@@ -12,8 +12,8 @@ import { jsonBody } from "../http/validate.ts"
 
 export const settingsRoutes = new Hono<AppEnv>()
 
-settingsRoutes.get("/", (c) => {
-  return c.json(core.settings.get(c.get("userId")))
+settingsRoutes.get("/", async (c) => {
+  return c.json(await core.settings.get(c.get("userId")))
 })
 
 const defaultModelBody = z.object({
@@ -21,8 +21,8 @@ const defaultModelBody = z.object({
   model: z.string().min(1, "model is required"),
 })
 
-settingsRoutes.put("/default-model", jsonBody(defaultModelBody), (c) => {
+settingsRoutes.put("/default-model", jsonBody(defaultModelBody), async (c) => {
   const { provider, model } = c.req.valid("json")
-  core.settings.setDefaultModel(c.get("userId"), provider, model)
+  await core.settings.setDefaultModel(c.get("userId"), provider, model)
   return c.body(null, 204)
 })
