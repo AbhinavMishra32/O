@@ -225,11 +225,11 @@ describe("PiRuntime", () => {
   })
 
   it("turns an error from the model into a failure", async () => {
-    faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "Overloaded" })])
+    faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "Invalid request" })])
 
     const run = runtime.run(input([userMessage("hi")]), new AbortController().signal)
 
-    await expect(collect(run)).rejects.toThrow("Overloaded")
+    await expect(collect(run)).rejects.toThrow("Invalid request")
   })
 })
 
