@@ -30,59 +30,63 @@ const place = {
   agentId: z.string().min(1).optional(),
 }
 
-memoryRoutes.get("/", (c) => {
-  const documents = core.memory.list(c.get("userId"))
+memoryRoutes.get("/", async (c) => {
+  const documents = await core.memory.list(c.get("userId"))
   return c.json({ documents: documents.map(documentInfoJson) })
 })
 
-memoryRoutes.get("/document", (c) => {
-  const document = core.memory.read(c.get("userId"), placeFromQuery(c))
+memoryRoutes.get("/document", async (c) => {
+  const document = await core.memory.read(c.get("userId"), placeFromQuery(c))
   return c.json(documentJson(document))
 })
 
-memoryRoutes.post("/document", jsonBody(z.object({ ...place, content: z.string() })), (c) => {
+memoryRoutes.post("/document", jsonBody(z.object({ ...place, content: z.string() })), async (c) => {
   const { content, ...where } = c.req.valid("json")
-  core.memory.create(c.get("userId"), where, content)
+  await core.memory.create(c.get("userId"), where, content)
   return c.body(null, 204)
 })
 
 memoryRoutes.put(
   "/document",
   jsonBody(z.object({ ...place, content: z.string(), version: z.number().int().positive() })),
-  (c) => {
+  async (c) => {
     const { content, version, ...where } = c.req.valid("json")
-    core.memory.save(c.get("userId"), where, content, version)
+    await core.memory.save(c.get("userId"), where, content, version)
     return c.body(null, 204)
   },
 )
 
-memoryRoutes.delete("/document", (c) => {
-  core.memory.remove(c.get("userId"), placeFromQuery(c))
+memoryRoutes.delete("/document", async (c) => {
+  await core.memory.remove(c.get("userId"), placeFromQuery(c))
   return c.body(null, 204)
 })
 
-memoryRoutes.get("/history", (c) => {
-  const changes = core.memory.history(c.get("userId"), placeFromQuery(c))
+memoryRoutes.get("/history", async (c) => {
+  const changes = await core.memory.history(c.get("userId"), placeFromQuery(c))
   return c.json({ changes: changes.map(changeJson) })
 })
 
-memoryRoutes.get("/version", (c) => {
+memoryRoutes.get("/version", async (c) => {
   const version = Number(c.req.query("version"))
   if (!Number.isInteger(version) || version < 1) {
     throw new HTTPException(400, { message: "version must be a whole number from 1" })
   }
-  return c.json(core.memory.version(c.get("userId"), placeFromQuery(c), version))
+  return c.json(await core.memory.version(c.get("userId"), placeFromQuery(c), version))
 })
 
-memoryRoutes.post("/restore", jsonBody(z.object({ ...place, version: z.number().int().positive() })), (c) => {
-  const { version, ...where } = c.req.valid("json")
-  core.memory.restore(c.get("userId"), where, version)
-  return c.body(null, 204)
-})
+memoryRoutes.post(
+  "/restore",
+  jsonBody(z.object({ ...place, version: z.number().int().positive() })),
+  async (c) => {
+    const { version, ...where } = c.req.valid("json")
+    await core.memory.restore(c.get("userId"), where, version)
+    return c.body(null, 204)
+  },
+)
 
-memoryRoutes.post("/redact", jsonBody(z.object({ ...place, text: z.string().min(1) })), (c) => {
+memoryRoutes.post("/redact", jsonBody(z.object({ ...place, text: z.string().min(1) })), async (c) => {
   const { text, ...where } = c.req.valid("json")
-  core.memory.redact(c.get("userId"), where, text)
+  await core.memory.redact(c.get("userId"), where, text)
   return c.body(null, 204)
 })
 

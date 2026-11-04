@@ -28,10 +28,10 @@ const KEEP_ALIVE_MS = 20_000
 
 export const computerRoutes = new Hono<AppEnv>()
 
-computerRoutes.get("/", (c) => {
+computerRoutes.get("/", async (c) => {
   const userId = c.get("userId")
   const computers = []
-  for (const computer of core.computers.list(userId)) {
+  for (const computer of await core.computers.list(userId)) {
     computers.push({ ...computer, online: core.hub.isOnline(userId, computer.id) })
   }
   return c.json(computers)
@@ -48,12 +48,12 @@ computerRoutes.post("/cloud/stop", async (c) => {
   return c.body(null, 204)
 })
 
-computerRoutes.get("/cloud/browser/:agentId/view", (c) => {
+computerRoutes.get("/cloud/browser/:agentId/view", async (c) => {
   const userId = c.get("userId")
   const agentId = c.req.param("agentId")
-  core.agents.checkOwnership(userId, agentId)
+  await core.agents.checkOwnership(userId, agentId)
 
-  const cloud = core.computers.cloud(userId)
+  const cloud = await core.computers.cloud(userId)
   if (!core.hub.isOnline(userId, cloud.id)) {
     throw new ConflictError("Your cloud computer is off.")
   }
