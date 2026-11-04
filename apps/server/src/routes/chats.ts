@@ -6,13 +6,17 @@
  *   PATCH  /api/chats/:id                rename it        { title }
  *   DELETE /api/chats/:id                delete it
  *   GET    /api/chats/:id/messages       everything said so far
- *   POST   /api/chats/:id/messages       send a message   { text, clientMessageId }
- *                                        → 202 + the queued run; the reply arrives on /api/stream
+ *   POST   /api/chats/:id/messages       send a message   { text, clientMessageId, delivery? }
+ *                                        → 202 { run }: the reply arrives on /api/stream
+ *                                        → 202 { queued }: the agent is working; it waits (steer or follow_up)
+ *   GET    /api/chats/:id/queue          what's waiting for the agent
+ *   PATCH  /api/chats/:id/queue/:message change it, or send it now    { text?, delivery? }
+ *   DELETE /api/chats/:id/queue/:message take it back
  *
  * Someone else's agent or chat answers 404.
  *
- * Uses:    core.chats, core.runner
- * Built:   3.2 (sending in 3.5)
+ * Uses:    core.chats, core.runner, core.queue
+ * Built:   3.2 (sending in 3.5) · waiting messages 5.10
  */
 import { Hono } from "hono"
 import { z } from "zod"
@@ -23,13 +27,13 @@ import { jsonBody } from "../http/validate.ts"
 /** Mounted at /api/agents/:agentId/chats */
 export const agentChatRoutes = new Hono<AppEnv>()
 
-agentChatRoutes.get("/", (c) => {
-  const chats = core.chats.list(c.get("userId"), agentIdOf(c.req.param()))
+agentChatRoutes.get("/", async (c) => {
+  const chats = await core.chats.list(c.get("userId"), agentIdOf(c.req.param()))
   return c.json({ chats })
 })
 
-agentChatRoutes.post("/", (c) => {
-  const chat = core.chats.create(c.get("userId"), agentIdOf(c.req.param()))
+agentChatRoutes.post("/", async (c) => {
+  const chat = await core.chats.create(c.get("userId"), agentIdOf(c.req.param()))
   return c.json(chat, 201)
 })
 
@@ -40,31 +44,53 @@ const renameBody = z.object({
   title: z.string(),
 })
 
-chatRoutes.patch("/:id", jsonBody(renameBody), (c) => {
+chatRoutes.patch("/:id", jsonBody(renameBody), async (c) => {
   const { title } = c.req.valid("json")
-  const chat = core.chats.rename(c.get("userId"), c.req.param("id"), title)
+  const chat = await core.chats.rename(c.get("userId"), c.req.param("id"), title)
   return c.json(chat)
 })
 
-chatRoutes.delete("/:id", (c) => {
-  core.chats.remove(c.get("userId"), c.req.param("id"))
+chatRoutes.delete("/:id", async (c) => {
+  await core.chats.remove(c.get("userId"), c.req.param("id"))
   return c.body(null, 204)
 })
 
-chatRoutes.get("/:id/messages", (c) => {
-  const messages = core.chats.messages(c.get("userId"), c.req.param("id"))
+chatRoutes.get("/:id/messages", async (c) => {
+  const messages = await core.chats.messages(c.get("userId"), c.req.param("id"))
   return c.json({ messages })
 })
 
 const sendBody = z.object({
   text: z.string(),
-  clientMessageId: z.string(),
+  clientMessageId: z.string().min(1),
+  delivery: z.enum(["steer", "follow_up"]).optional(),
 })
 
-chatRoutes.post("/:id/messages", jsonBody(sendBody), (c) => {
-  const { text, clientMessageId } = c.req.valid("json")
-  const run = core.runner.send(c.get("userId"), c.req.param("id"), text, clientMessageId)
-  return c.json(run, 202)
+chatRoutes.post("/:id/messages", jsonBody(sendBody), async (c) => {
+  const { text, clientMessageId, delivery } = c.req.valid("json")
+  const sent = await core.runner.send(c.get("userId"), c.req.param("id"), text, clientMessageId, delivery)
+  return c.json(sent, 202)
+})
+
+chatRoutes.get("/:id/queue", async (c) => {
+  const queued = await core.queue.ofChat(c.get("userId"), c.req.param("id"))
+  return c.json({ queued })
+})
+
+const queueBody = z.object({
+  text: z.string().optional(),
+  delivery: z.enum(["steer", "follow_up"]).optional(),
+})
+
+chatRoutes.patch("/:id/queue/:message", jsonBody(queueBody), async (c) => {
+  const changes = c.req.valid("json")
+  const queued = await core.queue.update(c.get("userId"), c.req.param("id"), c.req.param("message"), changes)
+  return c.json(queued)
+})
+
+chatRoutes.delete("/:id/queue/:message", async (c) => {
+  await core.queue.remove(c.get("userId"), c.req.param("id"), c.req.param("message"))
+  return c.body(null, 204)
 })
 
 /** The :agentId from the mount path in app.ts. */
