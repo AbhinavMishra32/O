@@ -7,7 +7,16 @@
  * Every request carries the user's bearer token. After signing in, the server
  * sends a new token in the `set-auth-token` header, and we save it.
  */
-import type { ChatInfo, Message, RunInfo } from "@app/protocol"
+import type {
+  CancelRunResult,
+  ChatInfo,
+  Message,
+  QueuedDelivery,
+  QueuedMessageChanges,
+  QueuedMessageInfo,
+  RunInfo,
+  SendMessageResult,
+} from "@app/protocol"
 import { createAuthClient } from "better-auth/react"
 import type { ClientConfig, TokenStore } from "../config.tsx"
 import type {
@@ -151,10 +160,31 @@ export class ApiClient {
     return body.messages
   }
 
-  /** Queues the message; the reply arrives on the live stream. */
-  async sendMessage(chatId: string, text: string, clientMessageId: string): Promise<RunInfo> {
-    const response = await this.send("POST", `${chatPath(chatId)}/messages`, { text, clientMessageId })
+  /** Starts a reply, which arrives on the live stream. While the agent works, the message waits for it. */
+  async sendMessage(
+    chatId: string,
+    text: string,
+    clientMessageId: string,
+    delivery?: QueuedDelivery,
+  ): Promise<SendMessageResult> {
+    const body = { text, clientMessageId, delivery }
+    const response = await this.send("POST", `${chatPath(chatId)}/messages`, body)
     return response.json()
+  }
+
+  /** Your messages the agent hasn't read yet. */
+  async queuedMessages(chatId: string): Promise<QueuedMessageInfo[]> {
+    const response = await this.send("GET", `${chatPath(chatId)}/queue`)
+    const body = await response.json()
+    return body.queued
+  }
+
+  async changeQueuedMessage(chatId: string, messageId: string, changes: QueuedMessageChanges) {
+    await this.send("PATCH", queuedPath(chatId, messageId), changes)
+  }
+
+  async takeBackMessage(chatId: string, messageId: string) {
+    await this.send("DELETE", queuedPath(chatId, messageId))
   }
 
   /** Your runs still queued or running, in every chat. */
@@ -164,8 +194,10 @@ export class ApiClient {
     return body.runs
   }
 
-  async cancelRun(runId: string) {
-    await this.send("POST", `/api/runs/${encodeURIComponent(runId)}/cancel`)
+  /** Stop. Messages the agent hadn't read come back. */
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    const response = await this.send("POST", `/api/runs/${encodeURIComponent(runId)}/cancel`)
+    return response.json()
   }
 
   /**
@@ -284,6 +316,10 @@ function agentPath(agentId: string): string {
 
 function chatPath(chatId: string): string {
   return `/api/chats/${encodeURIComponent(chatId)}`
+}
+
+function queuedPath(chatId: string, messageId: string): string {
+  return `${chatPath(chatId)}/queue/${encodeURIComponent(messageId)}`
 }
 
 /** ?path=…&agentId=… for a memory document. */
