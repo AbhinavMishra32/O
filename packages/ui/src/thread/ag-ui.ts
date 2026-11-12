@@ -42,6 +42,14 @@
  *
  *   { role: "tool", toolCallId, content: "Stopped at 20.", metadata: { stopped: true } }
  *
+ * A reply cut short because you steered it. What it was still writing is never
+ * saved, so those blocks go (messages and tool calls, by id):
+ *
+ *   CUSTOM { name: "steer.cut", value: { ids: ["m4", "t2"] } }
+ *
+ * Your message then arrives with the same run's id, and the run carries on: the
+ * turn ends above your message and a new one opens below it.
+ *
  * The thread draws one run as one assistant turn whose parts are those
  * blocks. Every delta finds its part by id, so blocks can stream at the
  * same time and still land in the right place.
@@ -122,6 +130,9 @@ export type AGUIToolOutput = {
 /** The CUSTOM event name for a running tool's output. */
 export const TOOL_OUTPUT_EVENT = "tool.output"
 
+/** The CUSTOM event name for a reply cut short by a message of yours. */
+export const STEER_CUT_EVENT = "steer.cut"
+
 /** Any other event (steps, state, custom): passed in freely, ignored. */
 export type OtherAGUIEvent = { type: string; [key: string]: unknown }
 
@@ -156,7 +167,7 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
           return closed
         }
         return upsertPart(closed, { type: "text", id: known.messageId, text: "" })
-      })
+      }, known.messageId)
 
     case "TEXT_MESSAGE_CONTENT":
       return updateTurn(messages, runId, (turn) => {
@@ -166,7 +177,7 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
           text = part.text + known.delta
         }
         return upsertPart(turn, { type: "text", id: known.messageId, text })
-      })
+      }, known.messageId)
 
     case "REASONING_MESSAGE_START":
       return updateTurn(messages, runId, (turn) => {
@@ -174,7 +185,7 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
           return turn
         }
         return upsertPart(turn, { type: "reasoning", id: known.messageId, text: "", streaming: true, startedAt: time })
-      })
+      }, known.messageId)
 
     case "REASONING_MESSAGE_CONTENT":
       return updateTurn(messages, runId, (turn) => {
@@ -183,7 +194,7 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
           return upsertPart(turn, { ...part, text: part.text + known.delta })
         }
         return upsertPart(turn, { type: "reasoning", id: known.messageId, text: known.delta, streaming: true, startedAt: time })
-      })
+      }, known.messageId)
 
     case "REASONING_MESSAGE_END":
       return updateTurn(messages, runId, (turn) => {
@@ -192,7 +203,7 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
           return turn
         }
         return upsertPart(turn, { ...part, streaming: false, endedAt: time })
-      })
+      }, known.messageId)
 
     case "TOOL_CALL_START":
       return updateTurn(messages, runId, (turn) => {
@@ -201,7 +212,7 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
           return closed
         }
         return upsertPart(closed, { type: "tool", id: known.toolCallId, name: known.toolCallName, status: "running", startedAt: time })
-      })
+      }, known.toolCallId)
 
     case "TOOL_CALL_ARGS":
       // The arguments arrive as pieces of a JSON string; they're kept as a
@@ -235,6 +246,9 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
         }
         return updateTool(messages, runId, live.toolCallId, (part) => withLiveOutput(part, live.output))
       }
+      if (known.name === STEER_CUT_EVENT) {
+        return withoutParts(messages, cutIdsOf(known.value))
+      }
       if (known.name !== TOOL_ACTIVITY_EVENT) {
         return messages
       }
@@ -263,7 +277,10 @@ export function applyAGUIMessage(messages: ThreadMessage[], message: AGUIMessage
         return messages
       }
       const user: UserMessage = { id: message.id, role: "user", text: userText(message.content) }
-      return [...messages, user]
+      if (runId === undefined) {
+        return [...messages, user]
+      }
+      return addToRun(messages, { ...user, runId })
     }
 
     case "reasoning":
@@ -273,7 +290,7 @@ export function applyAGUIMessage(messages: ThreadMessage[], message: AGUIMessage
           return upsertPart(turn, { ...part, text: message.content, streaming: false })
         }
         return upsertPart(turn, { type: "reasoning", id: message.id, text: message.content })
-      })
+      }, message.id)
 
     case "assistant":
       return updateTurn(messages, runId, (turn) => {
@@ -300,7 +317,7 @@ export function applyAGUIMessage(messages: ThreadMessage[], message: AGUIMessage
           next = upsertPart(next, words ? withActivity(settled, words) : settled)
         }
         return next
-      })
+      }, message.id, ...(message.toolCalls ?? []).map((call) => call.id))
 
     case "tool":
       return updateTool(messages, runId, message.toolCallId, (part) => {
@@ -334,7 +351,7 @@ export function messagesFromAGUI(history: AGUIMessage[]): ThreadMessage[] {
     const runId = runIdOf(message)
 
     if (message.role === "user") {
-      messages = applyAGUIMessage(messages, message)
+      messages = applyAGUIMessage(messages, message, runId)
       turnId = runId ?? `${message.id}:reply`
       continue
     }
@@ -380,23 +397,61 @@ export function useAGUIThread(initial: ThreadMessage[] = []) {
   return { messages, setMessages, apply, applyMessage, load }
 }
 
-/** Changes one turn, making it first if it isn't there yet. */
+/**
+ * A message of yours, in the run that read it. Usually it starts the run. When
+ * the run was already going (you steered it), its turn ends here and what it
+ * writes next opens a new one below. A turn with nothing in it yet just moves below.
+ */
+function addToRun(messages: ThreadMessage[], user: UserMessage): ThreadMessage[] {
+  const next = [...messages]
+  const index = findTurn(messages, user.runId)
+  if (index !== -1) {
+    const turn = messages[index] as AssistantMessage
+    if (turn.parts.length === 0) {
+      next.splice(index, 0, user)
+      return next
+    }
+    if (turn.status === "streaming") {
+      const time = Date.now()
+      next[index] = { ...closeTools(closeReasoning(turn, time), time), status: "done", ...durationOf(turn, time) }
+    }
+  }
+  const steering = messages.some((message) => isTurnOf(message, user.runId))
+  next.splice(steering ? newTurnPlace(messages) : messages.length, 0, user)
+  return next
+}
+
+/** Changes one turn, making it first if it isn't there yet. `partIds`: the blocks it's about. */
 function updateTurn(
   messages: ThreadMessage[],
   runId: string | undefined,
   change: (turn: AssistantMessage) => AssistantMessage,
+  ...partIds: string[]
 ): ThreadMessage[] {
   const next = [...messages]
-  let index = findTurn(messages, runId)
+  let index = findTurn(messages, runId, partIds)
 
   if (index === -1) {
-    const turn: AssistantMessage = { id: runId ?? crypto.randomUUID(), role: "assistant", parts: [], status: "streaming" }
+    const turn: AssistantMessage = { id: newTurnId(messages, runId), role: "assistant", parts: [], status: "streaming" }
     index = newTurnPlace(messages)
     next.splice(index, 0, turn)
   }
 
   next[index] = change(next[index] as AssistantMessage)
   return next
+}
+
+/** Takes blocks out of the thread. */
+function withoutParts(messages: ThreadMessage[], ids: Set<string>): ThreadMessage[] {
+  if (ids.size === 0) {
+    return messages
+  }
+  return messages.map((message) => {
+    if (message.role !== "assistant" || !message.parts.some((part) => ids.has(part.id))) {
+      return message
+    }
+    return { ...message, parts: message.parts.filter((part) => !ids.has(part.id)) }
+  })
 }
 
 /** Changes one tool call. Nothing happens if the call isn't in the thread. */
@@ -406,7 +461,7 @@ function updateTool(
   toolCallId: string,
   change: (part: ToolPart) => ToolPart,
 ): ThreadMessage[] {
-  const index = findTurn(messages, runId)
+  const index = findTurn(messages, runId, [toolCallId])
   if (index === -1) {
     return messages
   }
@@ -422,12 +477,45 @@ function updateTool(
   return next
 }
 
-/** Where the event's turn is: by run id, else the last turn still streaming. -1 if none. */
-function findTurn(messages: ThreadMessage[], runId: string | undefined): number {
-  if (runId !== undefined) {
-    return messages.findIndex((message) => message.role === "assistant" && message.id === runId)
+/**
+ * Where the event's turn is: the run's turn that has the block already, else
+ * the run's last one, unless a message of yours came after it. Without a run
+ * id: the last turn still streaming. -1 if none.
+ */
+function findTurn(messages: ThreadMessage[], runId: string | undefined, partIds: string[] = []): number {
+  if (runId === undefined) {
+    return messages.findLastIndex((message) => message.role === "assistant" && message.status === "streaming")
   }
-  return messages.findLastIndex((message) => message.role === "assistant" && message.status === "streaming")
+  let last = -1
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "user") {
+      if (message.runId === runId) {
+        last = -1
+      }
+    } else if (isTurnOf(message, runId)) {
+      if (partIds.some((id) => findPart(message, id))) {
+        return index
+      }
+      last = index
+    }
+  }
+  return last
+}
+
+/** A run's first turn has the run's id; the ones after a steer add your message's. */
+function newTurnId(messages: ThreadMessage[], runId: string | undefined): string {
+  if (runId === undefined) {
+    return crypto.randomUUID()
+  }
+  if (!messages.some((message) => isTurnOf(message, runId))) {
+    return runId
+  }
+  const steer = messages.findLast((message) => message.role === "user" && message.runId === runId)
+  return `${runId}#${steer?.id}`
+}
+
+function isTurnOf(message: ThreadMessage, runId: string | undefined): message is AssistantMessage {
+  return message.role === "assistant" && (message.id === runId || message.id.startsWith(`${runId}#`))
 }
 
 /** A new turn goes at the end, but above messages still waiting for their answer. */
@@ -525,6 +613,17 @@ function withActivity(part: ToolPart, words: Omit<AGUIToolActivity, "toolCallId"
     next.labelKeys = words.labelKeys
   }
   return next
+}
+
+/** A CUSTOM "steer.cut" event's ids, if it has any. */
+function cutIdsOf(value: unknown): Set<string> {
+  const ids = new Set<string>()
+  if (isRecord(value) && Array.isArray(value.ids)) {
+    for (const id of value.ids) {
+      ids.add(String(id))
+    }
+  }
+  return ids
 }
 
 /** A CUSTOM "tool.activity" event's value, if it is one. */

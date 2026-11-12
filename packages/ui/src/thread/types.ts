@@ -153,6 +153,8 @@ export type UserMessage = {
   createdAt?: number | string
   /** Sent but not yet seen by the agent (queued mid-turn). Drawn dimmed. */
   pending?: boolean
+  /** The run that read it, when the host says. What that run writes afterwards goes below it. */
+  runId?: string
 }
 
 export type AssistantMessage = {
