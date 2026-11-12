@@ -352,3 +352,60 @@ describe("a stopped tool call", () => {
     expect(part).not.toHaveProperty("error")
   })
 })
+
+describe("steering", () => {
+  const history: AGUIMessage[] = [
+    { id: "u1", role: "user", content: "look into it", metadata: { runId: "run-1" } },
+    { id: "a1", role: "assistant", toolCalls: [{ id: "t1", function: { name: "read", arguments: "{}" } }], metadata: { runId: "run-1" } },
+    { id: "o1", role: "tool", toolCallId: "t1", content: "found", metadata: { runId: "run-1" } },
+    { id: "u2", role: "user", content: "only the first page", metadata: { runId: "run-1" } },
+    { id: "a2", role: "assistant", content: "Page one says…", metadata: { runId: "run-1" } },
+  ]
+  const shape = (messages: ThreadMessage[]) =>
+    messages.map((message) => [message.role, message.id, message.role === "assistant" ? message.parts.map((part) => part.id) : message.text])
+
+  it("ends the turn at your message and goes on below it, live and read back alike", () => {
+    let live = applyAGUIMessage([], history[0] as AGUIMessage, "run-1")
+    live = applyAll([{ type: "RUN_STARTED", runId: "run-1", timestamp: 1000 }], "run-1", live)
+    live = applyAGUIMessage(live, history[1] as AGUIMessage, "run-1")
+    live = applyAGUIMessage(live, history[2] as AGUIMessage, "run-1")
+    live = applyAll([{ type: "TEXT_MESSAGE_CONTENT", messageId: "cut", delta: "All ten pa" }], "run-1", live)
+    live = applyAll([{ type: "CUSTOM", name: "steer.cut", value: { ids: ["cut"] } }], "run-1", live)
+    live = applyAGUIMessage(live, history[3] as AGUIMessage, "run-1")
+    live = applyAll([{ type: "TEXT_MESSAGE_CONTENT", messageId: "a2", delta: "Page" }], "run-1", live)
+    expect(live.at(-1)).toMatchObject({ status: "streaming" })
+    live = applyAGUIMessage(live, history[4] as AGUIMessage, "run-1")
+    live = applyAll([{ type: "RUN_FINISHED", runId: "run-1" }], "run-1", live)
+
+    expect(shape(live)).toEqual([
+      ["user", "u1", "look into it"],
+      ["assistant", "run-1", ["t1"]],
+      ["user", "u2", "only the first page"],
+      ["assistant", "run-1#u2", ["a2"]],
+    ])
+    expect(shape(messagesFromAGUI(history))).toEqual(shape(live))
+    for (const message of live) {
+      if (message.role === "assistant") {
+        expect(message.status).toBe("done")
+      }
+    }
+  })
+
+  it("changes nothing when a message arrives twice", () => {
+    let messages = messagesFromAGUI(history)
+    for (const message of history) {
+      messages = applyAGUIMessage(messages, message, "run-1")
+    }
+    expect(shape(messages)).toEqual(shape(messagesFromAGUI(history)))
+  })
+
+  it("leaves no empty turn behind when all of the reply was cut", () => {
+    let messages = applyAll([
+      { type: "RUN_STARTED", runId: "run-1" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "cut", delta: "One, two" },
+      { type: "CUSTOM", name: "steer.cut", value: { ids: ["cut"] } },
+    ], "run-1")
+    messages = applyAGUIMessage(messages, { id: "u2", role: "user", content: "letters" }, "run-1")
+    expect(shape(messages)).toEqual([["user", "u2", "letters"], ["assistant", "run-1", []]])
+  })
+})
