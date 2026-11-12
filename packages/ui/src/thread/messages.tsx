@@ -231,7 +231,11 @@ export const AssistantMessage = React.memo(function AssistantMessage({ message, 
   const waiting = live && replyStartedAt === undefined && !work.some(isLive)
   const shows = waiting || work.length > 0 || deferred
   const ready = useReplyReady(replyStartedAt, work.length > 0 && config.fold !== "none", live)
-  const arrival = live && !config.reduced ? { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { type: "spring" as const, visualDuration: 0.45, bounce: 0 } } : {}
+  /* Decided once: a reply shorter than its entrance would otherwise lose the
+     animation halfway and stay faded. */
+  const [arrival] = React.useState(() =>
+    live && !config.reduced ? { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { type: "spring" as const, visualDuration: 0.45, bounce: 0 } } : {},
+  )
 
   const steps = (
     <>
