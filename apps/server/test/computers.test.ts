@@ -40,8 +40,8 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}${COMPUTER_PATH}`
 
-  core.db.insert(schema.user).values({ id: "dana", name: "Dana", email: "dana@example.com" }).run()
-  core.db.insert(schema.user).values({ id: "eve", name: "Eve", email: "eve@example.com" }).run()
+  await core.db.insert(schema.user).values({ id: "dana", name: "Dana", email: "dana@example.com" })
+  await core.db.insert(schema.user).values({ id: "eve", name: "Eve", email: "eve@example.com" })
 })
 
 afterEach(() => {
@@ -94,12 +94,12 @@ function start(token: string, handlers = echo, cookies?: ServerCookies): Promise
 
 describe("computers dialling in", () => {
   it("connects with its token, and runs a request sent through the hub", async () => {
-    const cloud = core.computers.cloud("dana")
-    const token = core.computers.issueCloudToken("dana")
+    const cloud = await core.computers.cloud("dana")
+    const token = await core.computers.issueCloudToken("dana")
 
     expect(await start(token)).toBe("connected")
     expect(core.hub.isOnline("dana", cloud.id)).toBe(true)
-    expect(core.computers.get("dana", cloud.id).lastSeenAt).not.toBeNull()
+    expect((await core.computers.get("dana", cloud.id)).lastSeenAt).not.toBeNull()
 
     const chunks: string[] = []
     const result = await core.hub.request(
@@ -116,8 +116,8 @@ describe("computers dialling in", () => {
   })
 
   it("is only reachable by its own user", async () => {
-    const cloud = core.computers.cloud("dana")
-    await start(core.computers.issueCloudToken("dana"))
+    const cloud = await core.computers.cloud("dana")
+    await start(await core.computers.issueCloudToken("dana"))
 
     await expect(core.hub.request("eve", cloud.id, "shell.run", { command: "ls" })).rejects.toMatchObject({
       code: "offline",
@@ -129,17 +129,17 @@ describe("computers dialling in", () => {
   })
 
   it("goes offline when it disconnects", async () => {
-    const cloud = core.computers.cloud("dana")
-    await start(core.computers.issueCloudToken("dana"))
+    const cloud = await core.computers.cloud("dana")
+    await start(await core.computers.issueCloudToken("dana"))
     computer?.close()
 
     await expect.poll(() => core.hub.isOnline("dana", cloud.id)).toBe(false)
   })
 
   it("gets the user's browser cookies in welcome, and the server keeps the ones it sends", async () => {
-    core.browserCookies.save("dana", SIGNED_IN)
+    await core.browserCookies.save("dana", SIGNED_IN)
     const cookies = new ServerCookies()
-    await start(core.computers.issueCloudToken("dana"), withBrowser, cookies)
+    await start(await core.computers.issueCloudToken("dana"), withBrowser, cookies)
     expect(await cookies.load()).toEqual(SIGNED_IN)
 
     cookies.save([])
@@ -147,14 +147,14 @@ describe("computers dialling in", () => {
   })
 
   it("keeps cookies from a computer that didn't say it has a browser out", async () => {
-    core.browserCookies.save("dana", SIGNED_IN)
+    await core.browserCookies.save("dana", SIGNED_IN)
     const cookies = new ServerCookies()
-    await start(core.computers.issueCloudToken("dana"), echo, cookies)
+    await start(await core.computers.issueCloudToken("dana"), echo, cookies)
     // Its welcome had no cookies.
     expect(await cookies.load()).toEqual([])
 
     cookies.save([])
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(core.browserCookies.load("dana")).toEqual(SIGNED_IN)
+    expect(await core.browserCookies.load("dana")).toEqual(SIGNED_IN)
   })
 })

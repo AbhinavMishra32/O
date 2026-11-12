@@ -62,7 +62,7 @@ async function userWithAgent(email: string) {
 
 /** Connects the user's cloud computer, the way a booted machine would. */
 async function connectCloud(userId: string): Promise<void> {
-  const token = core.computers.issueCloudToken(userId)
+  const token = await core.computers.issueCloudToken(userId)
   await new Promise<void>((resolve) => {
     computer = serveComputer({
       url,

@@ -6,7 +6,7 @@
  * tested against a fake model in packages/core/test/runner.test.ts.
  */
 import { describe, expect, it } from "vitest"
-import { signUp } from "./helpers.ts"
+import { core, signUp } from "./helpers.ts"
 
 async function userWithChat(email: string) {
   const caller = await signUp(email)
@@ -25,7 +25,7 @@ describe("sending a message", () => {
     })
 
     expect(response.status).toBe(202)
-    const run = await response.json()
+    const { run } = await response.json()
     expect(run).toMatchObject({ chatId: alice.chatId })
     expect(run).not.toHaveProperty("userId")
 
@@ -59,10 +59,10 @@ describe("active runs", () => {
 })
 
 describe("stopping a run", () => {
-  it("answers 204, and only the owner can stop it", async () => {
+  it("answers with what was taken back, and only the owner can stop it", async () => {
     const alice = await userWithChat("alice-stop@example.com")
     const bob = await signUp("bob-stop@example.com")
-    const run = await (
+    const { run } = await (
       await alice.caller("POST", `/api/chats/${alice.chatId}/messages`, {
         text: "hi",
         clientMessageId: "client-1",
@@ -73,6 +73,28 @@ describe("stopping a run", () => {
     expect(
       (await bob("POST", `/api/chats/${alice.chatId}/messages`, { text: "x", clientMessageId: "c" })).status,
     ).toBe(404)
-    expect((await alice.caller("POST", `/api/runs/${run.id}/cancel`)).status).toBe(204)
+    const stopped = await alice.caller("POST", `/api/runs/${run.id}/cancel`)
+    expect(stopped.status).toBe(200)
+    expect(await stopped.json()).toEqual({ takenBack: [] })
+  })
+})
+
+describe("messages waiting for the agent", () => {
+  it("lists, changes and takes back your own", async () => {
+    const alice = await userWithChat("alice-queue@example.com")
+    const bob = await signUp("bob-queue@example.com")
+    const { user } = await (await alice.caller("GET", "/api/auth/get-session")).json()
+    const waiting = await core.queue.add(user.id, alice.chatId, "later", "client-1", "follow_up")
+    const queue = `/api/chats/${alice.chatId}/queue`
+
+    expect(await (await alice.caller("GET", queue)).json()).toMatchObject({ queued: [{ text: "later" }] })
+    expect((await bob("GET", queue)).status).toBe(404)
+    expect((await bob("DELETE", `${queue}/${waiting.id}`)).status).toBe(404)
+
+    const changed = await alice.caller("PATCH", `${queue}/${waiting.id}`, { text: "now", delivery: "steer" })
+    expect(await changed.json()).toMatchObject({ text: "now", delivery: "steer" })
+
+    expect((await alice.caller("DELETE", `${queue}/${waiting.id}`)).status).toBe(204)
+    expect((await alice.caller("DELETE", `${queue}/${waiting.id}`)).status).toBe(404)
   })
 })

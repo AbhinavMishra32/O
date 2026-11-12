@@ -96,7 +96,7 @@ describe("the live stream", () => {
     expect(stream.headers.get("content-type")).toContain("text/event-stream")
 
     const reading = readMessages(stream, 2)
-    core.runs.enqueue(alice.userId, alice.chatId, "hi", "client-1")
+    await core.runs.enqueue(alice.userId, alice.chatId, "hi", "client-1")
     const messages = await reading
 
     expect(typesOf(messages)).toEqual(["message.completed", "run.queued"])
@@ -107,9 +107,9 @@ describe("the live stream", () => {
 
   it("catches a reconnecting device up from Last-Event-ID", async () => {
     const alice = await userWithChat("alice-reconnect@example.com")
-    core.runs.enqueue(alice.userId, alice.chatId, "one", "client-1")
-    core.runs.enqueue(alice.userId, alice.chatId, "two", "client-2")
-    const firstEvent = core.events.after(alice.userId, 0)[0]
+    await core.runs.enqueue(alice.userId, alice.chatId, "one", "client-1")
+    await core.runs.enqueue(alice.userId, alice.chatId, "two", "client-2")
+    const firstEvent = (await core.events.after(alice.userId, 0))[0]
     const lastSeen = String(firstEvent?.id)
 
     const stream = await alice.caller("GET", "/api/stream", undefined, { "Last-Event-ID": lastSeen })
@@ -128,8 +128,8 @@ describe("the live stream", () => {
 
     const bobStream = await bob.caller("GET", "/api/stream")
     const reading = readMessages(bobStream, 2)
-    core.runs.enqueue(alice.userId, alice.chatId, "private", "client-1")
-    core.runs.enqueue(bob.userId, bob.chatId, "hello", "client-1")
+    await core.runs.enqueue(alice.userId, alice.chatId, "private", "client-1")
+    await core.runs.enqueue(bob.userId, bob.chatId, "hello", "client-1")
     const messages = await reading
 
     for (const message of messages) {
