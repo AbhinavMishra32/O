@@ -13,6 +13,9 @@
  *
  * When the connection drops it reconnects (1s, 2s, 4s … up to 30s) and sends
  * Last-Event-ID, so the server sends the saved events this device missed.
+ * A connection can also die without saying so (the laptop slept, the network
+ * changed). The server sends a keep-alive comment every 20 seconds, so when
+ * nothing at all has come for a while, it counts as dropped.
  * After a reconnect the server sends the replies in progress again from their
  * START, so the kept live events are cleared first.
  *
@@ -20,7 +23,7 @@
  * Used by: App.tsx (LiveProvider), screens/chat/use-chat-thread.ts
  * Built:   3.6
  */
-import type { LiveEvent, StreamEvent } from "@app/protocol"
+import { type LiveEvent, STEER_CUT_EVENT, type StreamEvent } from "@app/protocol"
 import { useQueryClient } from "@tanstack/react-query"
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react"
 import { type ApiClient, ApiError } from "./client.ts"
@@ -30,6 +33,8 @@ type Listener = (event: StreamEvent) => void
 
 const FIRST_RETRY_MS = 1_000
 const LAST_RETRY_MS = 30_000
+/** Two keep-alives missed, and a little more. */
+const SILENT_FOR_MS = 45_000
 
 export class LiveStream {
   private client: ApiClient
@@ -78,16 +83,26 @@ export class LiveStream {
     let retryMs = FIRST_RETRY_MS
 
     while (!signal.aborted) {
+      const silent = new AbortController()
+      let silence = setTimeout(() => silent.abort(), SILENT_FOR_MS)
+      const heard = () => {
+        clearTimeout(silence)
+        silence = setTimeout(() => silent.abort(), SILENT_FOR_MS)
+      }
+
       try {
-        const response = await this.client.openStream(this.lastEventId, signal)
+        const connection = AbortSignal.any([signal, silent.signal])
+        const response = await this.client.openStream(this.lastEventId, connection)
         retryMs = FIRST_RETRY_MS
         this.connected()
-        await readMessages(response, (id, data) => this.receive(id, data))
+        await readMessages(response, (id, data) => this.receive(id, data), heard)
       } catch (error) {
         // Signed out: there's nothing to follow.
         if (error instanceof ApiError && error.status === 401) {
           return
         }
+      } finally {
+        clearTimeout(silence)
       }
 
       if (signal.aborted) {
@@ -135,7 +150,7 @@ export class LiveStream {
       return
     }
 
-    if (event.type === "run.queued" || event.type === "run.started") {
+    if (event.type === "run.queued" || event.type === "run.started" || event.type === "chat.queue") {
       return
     }
 
@@ -144,18 +159,43 @@ export class LiveStream {
       runEvents = []
       this.runsInProgress.set(event.runId, runEvents)
     }
+
+    // You steered: what was still being written never gets saved.
+    if (event.type === "CUSTOM" && event.name === STEER_CUT_EVENT) {
+      const cut = new Set(event.value.ids)
+      this.runsInProgress.set(
+        event.runId,
+        runEvents.filter((item) => !cut.has(blockOf(item))),
+      )
+      return
+    }
     runEvents.push(event)
   }
+}
+
+/** The message or tool call a live event writes to, by id. */
+function blockOf(event: LiveEvent): string {
+  if ("messageId" in event && typeof event.messageId === "string") {
+    return event.messageId
+  }
+  if ("toolCallId" in event && typeof event.toolCallId === "string") {
+    return event.toolCallId
+  }
+  if (event.type === "CUSTOM" && "toolCallId" in event.value) {
+    return event.value.toolCallId
+  }
+  return ""
 }
 
 /**
  * Reads Server-Sent Events off the response until it ends. Each message is
  * lines of `id: …` and `data: …`, ended by a blank line; lines starting with
- * `:` are keep-alive comments.
+ * `:` are keep-alive comments. `onBytes` hears those too.
  */
 export async function readMessages(
   response: Response,
   onMessage: (id: string | null, data: string) => void,
+  onBytes?: () => void,
 ): Promise<void> {
   if (!response.body) {
     return
@@ -168,6 +208,7 @@ export async function readMessages(
     if (done) {
       return
     }
+    onBytes?.()
     buffer += value
 
     let end = buffer.indexOf("\n\n")
