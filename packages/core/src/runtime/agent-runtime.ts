@@ -11,7 +11,7 @@
  * Uses:    @app/protocol (Message, AssistantMessage, ReasoningMessage, ToolMessage, LiveEventData, StopReason),
  *          tools/tool.ts
  * Used by: chat/runner.ts
- * Built:   3.1 · tools 4.1 · steering 5.10
+ * Built:   3.1 · tools 4.1 · steering 3.7
  */
 import type {
   AssistantMessage,

@@ -40,7 +40,7 @@
  * Memory never blocks a reply: if recall fails, the agent answers without
  * it and the error is logged.
  *
- * Built:   3.5 · tools 4.1 · memory 4.4 · steering, going on, summaries 5.10
+ * Built:   3.5 · tools 4.1 · memory 4.4 · steering, going on, summaries 3.7
  */
 import { Memory, type Recalled } from "@app/memory"
 import type {

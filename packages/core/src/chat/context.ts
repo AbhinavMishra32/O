@@ -17,7 +17,7 @@
  * Uses:    runtime/agent-runtime.ts (RunInput), agents (AgentInfo), chat/run-service.ts (RunRecord),
  *          tools/tool.ts, @app/memory (formatPinned), @app/protocol
  * Used by: chat/runner.ts
- * Built:   3.5 · tools 4.1 · memory 4.4 · going on 5.10
+ * Built:   3.5 · tools 4.1 · memory 4.4 · going on 3.7
  */
 import { formatPinned, type Recalled } from "@app/memory"
 import type { Message } from "@app/protocol"

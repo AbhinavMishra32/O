@@ -11,7 +11,7 @@
  *
  * Uses:    pi-agent-core (StreamFn), pi-ai
  * Used by: runtime/pi-runtime.ts · isTransient: chat/runner.ts
- * Built:   5.10
+ * Built:   3.7
  */
 import type { StreamFn } from "@earendil-works/pi-agent-core"
 import { type AssistantMessageEvent, createAssistantMessageEventStream } from "@earendil-works/pi-ai"

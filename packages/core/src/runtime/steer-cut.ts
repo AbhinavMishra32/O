@@ -14,7 +14,7 @@
  *
  * Uses:    pi's StreamFn and event stream
  * Used by: runtime/pi-runtime.ts (around every model request)
- * Built:   5.10
+ * Built:   3.7
  */
 import type { StreamFn } from "@earendil-works/pi-agent-core"
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai"

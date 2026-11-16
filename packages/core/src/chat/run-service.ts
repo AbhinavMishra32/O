@@ -16,7 +16,7 @@
  * Uses:    @app/protocol (RunInfo, RunStatus, StopReason), chat/chat-service.ts
  *          (checkOwnership), chat/event-log.ts (message + run events), db `run` table
  * Used by: chat/runner.ts
- * Built:   3.3 (failInterrupted in 3.5, active in 3.6) · Postgres, going on after a cut 5.10
+ * Built:   3.3 (failInterrupted in 3.5, active in 3.6) · Postgres, going on after a cut 3.7
  */
 import type { DB, Tx } from "@app/db"
 import { schema, storable } from "@app/db"

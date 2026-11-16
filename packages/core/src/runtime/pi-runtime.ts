@@ -40,7 +40,7 @@
  * Uses:    runtime/agent-runtime.ts, runtime/pi-tools.ts, runtime/pi-tool-calls.ts, runtime/retry.ts, runtime/steer-cut.ts, models/service.ts (forUser),
  *          pi-agent-core, pi-ai, @ag-ui/core
  * Used by: index.ts (created once), chat/runner.ts (through AgentRuntime)
- * Built:   3.1 · tools 4.1 · a call's words, live tool output 4.2 · retries, steering 5.10
+ * Built:   3.1 · tools 4.1 · a call's words, live tool output 4.2 · retries, steering 3.7
  */
 import { EventType } from "@ag-ui/core"
 import { STEER_CUT_EVENT, type StopReason, type ToolMessage, type UserMessage } from "@app/protocol"

@@ -17,7 +17,7 @@
  *
  * Uses:    pg-boss, @app/db (its URL, or the PGlite in this process)
  * Used by: index.ts (core.jobs), chat/runner.ts, apps/server index.ts (start, stop)
- * Built:   5.10
+ * Built:   3.7
  */
 import type { DB } from "@app/db"
 import { MEMORY } from "@app/db"

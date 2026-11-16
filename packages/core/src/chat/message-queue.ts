@@ -15,7 +15,7 @@
  *
  * Uses:    db `queued_message`, chat/chat-service.ts, chat/event-log.ts, chat/run-service.ts
  * Used by: chat/runner.ts, server routes/chats.ts
- * Built:   5.10
+ * Built:   3.7
  */
 import type { DB, Tx } from "@app/db"
 import { schema, storable } from "@app/db"

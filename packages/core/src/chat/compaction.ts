@@ -16,7 +16,7 @@
  *
  * Uses:    db `chat_summary`, runtime/agent-runtime.ts
  * Used by: chat/runner.ts
- * Built:   5.10
+ * Built:   3.7
  */
 import type { DB } from "@app/db"
 import { schema, storable } from "@app/db"
