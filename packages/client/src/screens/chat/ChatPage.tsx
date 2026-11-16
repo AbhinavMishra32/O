@@ -14,11 +14,24 @@
  * While the agent works with a browser open, a small live window of it sits
  * under the reply (5.7); clicking it opens it big.
  *
- * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts,
+ * What you send while the agent works waits in the composer until it reads it:
+ * at its next step, or after this reply (5.10). Stop puts it back in the field.
+ *
+ * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts, WaitingMessages.tsx,
  *          @app/ui/thread (AgentThread), @app/ui (BrowserWindow, Dialog)
- * Built:   3.6 · the live browser 5.7
+ * Built:   3.6 · the live browser 5.7 · waiting messages 5.10
  */
-import { Alert, AlertDescription, BrowserWindow, cn, Dialog, DialogContent, DialogTitle } from "@app/ui"
+import type { QueuedDelivery, QueuedMessageInfo } from "@app/protocol"
+import {
+  Alert,
+  AlertDescription,
+  BrowserWindow,
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@app/ui"
 import { AgentThread } from "@app/ui/thread"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { useState } from "react"
@@ -27,6 +40,7 @@ import { useAgent } from "../agent/use-agent.ts"
 import { useBrowserView } from "./use-browser-view.ts"
 import { useChatThread } from "./use-chat-thread.ts"
 import { useActiveRuns, useChats } from "./use-chats.ts"
+import { WaitingMessages } from "./WaitingMessages.tsx"
 
 export function ChatPage() {
   const params = useParams({ strict: false })
@@ -100,20 +114,82 @@ function ChatList({ agentId, selectedChatId }: { agentId: string; selectedChatId
 
 function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
   const chat = useChatThread(chatId)
+  const [draft, setDraft] = useState("")
+  /** While the agent works: does what you send reach it now, or after this reply? */
+  const [delivery, setDelivery] = useState<QueuedDelivery>("steer")
+
+  /** Words that come back to the composer go above what's being typed. */
+  function putBack(texts: string[]) {
+    setDraft((current) => [...texts, current].filter((text) => text.trim() !== "").join("\n\n"))
+  }
+
+  async function send(text: string) {
+    const sent = await chat.send(text, delivery)
+    if (!sent) {
+      putBack([text])
+    }
+  }
+
+  async function edit(message: QueuedMessageInfo) {
+    if (await chat.takeBack(message.id)) {
+      putBack([message.text])
+    }
+  }
 
   return (
     <AgentThread
       className="h-full"
       messages={chat.messages}
-      onSend={(text) => chat.send(text)}
-      onStop={chat.stop}
+      onSend={send}
+      onStop={async () => putBack(await chat.stop())}
+      composer={{
+        value: draft,
+        onValueChange: setDraft,
+        header: (
+          <WaitingMessages
+            queued={chat.queued}
+            onSendNow={(message) => chat.sendNow(message.id)}
+            onEdit={edit}
+            onRemove={(message) => chat.takeBack(message.id)}
+          />
+        ),
+        leading: chat.working && <DeliveryPicker delivery={delivery} onChange={setDelivery} />,
+        hint: chat.working && draft.trim() !== "" ? DELIVERY_HINTS[delivery] : undefined,
+      }}
       footer={
         <>
           <LiveBrowser agentId={agentId} working={chat.working} />
+          {chat.cutOff && <p className="text-ui text-muted-foreground">{chat.cutOff}</p>}
           {chat.error && <ErrorNote message={chat.error} />}
         </>
       }
     />
+  )
+}
+
+const DELIVERY_HINTS: Record<QueuedDelivery, string> = {
+  steer: "The agent reads this at its next step",
+  follow_up: "The agent reads this when it's done",
+}
+
+/** Under the composer while the agent works: when does it read what you send? */
+function DeliveryPicker({
+  delivery,
+  onChange,
+}: {
+  delivery: QueuedDelivery
+  onChange: (delivery: QueuedDelivery) => void
+}) {
+  const other = delivery === "steer" ? "follow_up" : "steer"
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      title={`Change to: ${DELIVERY_HINTS[other].toLowerCase()}`}
+      onClick={() => onChange(other)}
+    >
+      {delivery === "steer" ? "Next step" : "After this"}
+    </Button>
   )
 }
 
