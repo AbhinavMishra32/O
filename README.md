@@ -8,7 +8,7 @@ AI agent platform: every user gets their own team of agents. "O" is a code name.
 
 ## Run it
 
-Needs Node 26+ and pnpm. UI components come from [Opaline UI](../opaline-ui), linked from `../opaline-ui/packages/ui` (build it once with `npm run build -w @opaline/ui` there).
+Needs Node 26+ and pnpm. UI components are Opaline, in [`packages/ui`](packages/ui).
 
 ```bash
 pnpm install
@@ -18,7 +18,7 @@ pnpm dev:web      # server (:3000) + web app (:5173)
 
 Create an account on the sign-in screen (anyone can). Then, under **Providers**, sign in with a ChatGPT, Claude or GitHub Copilot subscription, or add an API key.
 
-Data lives in `~/.o` (SQLite + generated secrets). Set `DATA_DIR` in `.env` to put it elsewhere — see `.env.example`.
+Data lives in `~/.o`: a Postgres database that runs inside the server (nothing to install) and generated secrets. In `.env`, `DATA_DIR` puts it elsewhere and `DATABASE_URL` uses a Postgres server instead. See `.env.example`.
 
 ## Checks
 
