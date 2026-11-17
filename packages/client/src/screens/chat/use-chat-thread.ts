@@ -25,7 +25,7 @@
  *
  * Uses:    lib/live.tsx, lib/client.ts, @app/ui/thread (useAGUIThread)
  * Used by: screens/chat/ChatPage.tsx
- * Built:   3.6 · waiting messages and steering 5.10
+ * Built:   3.6 · waiting messages and steering 3.7
  */
 import type { QueuedDelivery, QueuedMessageInfo, RunInfo, SavedEvent, StreamEvent } from "@app/protocol"
 import { type ThreadMessage, useAGUIThread } from "@app/ui/thread"

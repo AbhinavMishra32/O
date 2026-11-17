@@ -15,11 +15,11 @@
  * under the reply (5.7); clicking it opens it big.
  *
  * What you send while the agent works waits in the composer until it reads it:
- * at its next step, or after this reply (5.10). Stop puts it back in the field.
+ * at its next step, or after this reply (3.7). Stop puts it back in the field.
  *
  * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts, WaitingMessages.tsx,
  *          @app/ui/thread (AgentThread), @app/ui (BrowserWindow, Dialog)
- * Built:   3.6 · the live browser 5.7 · waiting messages 5.10
+ * Built:   3.6 · the live browser 5.7 · waiting messages 3.7
  */
 import type { QueuedDelivery, QueuedMessageInfo } from "@app/protocol"
 import {

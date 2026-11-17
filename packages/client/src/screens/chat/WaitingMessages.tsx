@@ -10,7 +10,7 @@
  * ↑ sends a follow-up now · ✎ takes it back into the composer · ✕ takes it back.
  *
  * Used by: screens/chat/ChatPage.tsx
- * Built:   5.10
+ * Built:   3.7
  */
 import type { QueuedMessageInfo } from "@app/protocol"
 import { Button } from "@app/ui"

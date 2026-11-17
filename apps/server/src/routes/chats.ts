@@ -16,7 +16,7 @@
  * Someone else's agent or chat answers 404.
  *
  * Uses:    core.chats, core.runner, core.queue
- * Built:   3.2 (sending in 3.5) · waiting messages 5.10
+ * Built:   3.2 (sending in 3.5) · waiting messages 3.7
  */
 import { Hono } from "hono"
 import { z } from "zod"
