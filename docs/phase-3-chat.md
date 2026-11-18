@@ -13,6 +13,7 @@ After this phase you can talk to any of your agents. The reply streams in word b
 | 3.4 | [Live stream](#34--live-stream) | live deltas, `GET /api/stream` (SSE), reconnects |
 | 3.5 | [Runner](#35--runner) | runs the queue: context → pi → events → status, Stop. **First real reply.** |
 | 3.6 | Chat UI | chat list, thread, live text and thinking, Stop |
+| 3.7 | [Keeps going](#37--keeps-going) | restarts, busy models, long chats, writing while the agent works |
 
 ---
 
@@ -68,7 +69,7 @@ flowchart LR
     ModelsService["models/ModelsService<br/>(Phase 1)"]
   end
 
-  DB[("SQLite<br/>chat · run · event")]
+  DB[("Postgres<br/>chat · run · event · queue")]
   Model["Model API<br/>(Anthropic, OpenAI…)"]
 
   UI -- "POST" --> ChatsRoute
@@ -496,11 +497,11 @@ messages(chatId)                    this chat's message.completed events, in ord
 
 **The run table is the queue.** No separate queue to keep in sync: "what's waiting" is `WHERE status = 'queued'`, "what's busy" is `WHERE status = 'running'`. If the server restarts, the queue is still there. When runners move to their own processes (Phase 9), they read the same table.
 
-**Idempotency key.** The app makes an id for every message it sends (`clientMessageId`). If a request is retried (flaky network, double click), the server sees the same id and returns the run it already made. The unique index on `(chat_id, client_message_id)` makes the database refuse a duplicate even if the check were ever bypassed. `enqueue` is fully synchronous (better-sqlite3), so within one process nothing can slip between the check and the insert.
+**Idempotency key.** The app makes an id for every message it sends (`clientMessageId`). If a request is retried (flaky network, double click), the server sees the same id and returns the run it already made. The unique index on `(chat_id, client_message_id)` makes the database refuse a duplicate even if the check were ever bypassed. Two requests at the same instant can both miss the check; the index lets one in, and the other answers with that run.
 
 **A transaction: all or nothing.** The run, your message and `run.queued` are written together. If any write failed, none of them would stay: never a run without its message, or a message nobody will answer.
 
-**An id that only goes up.** `event.id` is SQLite's auto-increment. A device remembers the last id it saw; `after(lastId)` is then one indexed query (`event_user_id` on `(user_id, id)`) that returns exactly what it missed, in order. This is what 3.4's stream sends on reconnect.
+**An id that only goes up.** `event.id` is the database's own counter. A device remembers the last id it saw; `after(lastId)` is then one indexed query (`event_user_id` on `(user_id, id)`) that returns exactly what it missed, in order. This is what 3.4's stream sends on reconnect.
 
 **History is read from the log.** A chat's messages are its `message.completed` events, in order: your message, then each of the agent's AG-UI messages (thinking, text). There's no second copy of the conversation to drift out of sync.
 
@@ -554,7 +555,7 @@ When a message is saved (`message.completed`), the live events that wrote it are
 1. subscribe                     start collecting new events in a waiting list
 2. after(lastId)                 the saved events it missed (skipped on a first connect)
 3. liveSoFar()                   blocks still being written, from their START
-   (1–3 run in one synchronous step: no event can fall in between)
+   (it listens first, then reads what was missed, and skips ids it has already sent: no event is lost or doubled)
 4. yield 2, then 3
 5. loop: yield the next waiting event, or sleep until one arrives or the connection closes
 6. finally: stop listening
@@ -640,7 +641,7 @@ cancel(userId, runId)     POST /api/runs/:id/cancel → 204
   finished → nothing
 
 start()                   once, when the server starts (apps/server/src/index.ts)
-  runs.failInterrupted()  "running" runs from before → failed: "The server restarted…"
+  runs.failInterrupted()  "running" runs from before → interrupted: "The server restarted…" (since 3.7 they go on)
   wake()                  the waiting ones start
 ```
 
@@ -652,13 +653,13 @@ start()                   once, when the server starts (apps/server/src/index.ts
 
 **Fire and forget, safely.** `execute()` isn't awaited, so `send()` returns at once and runs go on side by side. `execute()` catches its own errors; a `.catch` on the call is only a last net, because an unhandled promise rejection would crash Node.
 
-**One run per chat, decided synchronously.** `wake()` marks each run `running` before looking at the next, so the same run can't be started twice, and a second run of a busy chat stays queued.
+**One run per chat, decided by the database.** `wake()` marks each run `running` in one step that only succeeds if the run was still queued and its chat was free, so the same run can't be started twice, and a second run of a busy chat stays queued.
 
 **Messages are ordered by run, not by when they were saved.** If you send "two" while "one" is still being answered, "two" is saved first. Read in save order, the chat would be `one, two, First answer`, and run 2's history would end with the agent's reply, leaving nothing to answer. So [`events.messages`](../packages/core/src/chat/event-log.ts) orders by **run, then event**: each run's messages stay together, runs in the order they were queued (run ids are UUIDv7, which sort by creation time). The chat reads `one, First answer, two, Second answer`, and a run's history stops at its own run (`upToRunId`): never a message still waiting after it. Found by a test, fixed here.
 
 **`finally` cleans up, whatever happened.** Completed, failed, stopped, or something unexpected (say, the chat was deleted mid-run): the model request is aborted if it's still going, the run's live events are dropped, and the next waiting run starts.
 
-**Restarts.** A run's model request lives in the server process. If the process dies, the request dies with it, so at startup any run still marked `running` is marked failed with a clear reason. What it had finished is saved. Resuming long runs after a restart comes with workers and leases (Phase 9).
+**Restarts.** A run's model request lives in the server process. If the process dies, the request dies with it, so at startup any run still marked `running` is marked failed with a clear reason. What it had finished is saved. Resuming long runs after a restart comes with workers and leases (Phase 9). Since [3.7](#37--keeps-going) the chat then goes on by itself.
 
 **No memory in the context yet.** The agent's memory documents join in Phase 4, with the tools to open them: a list of documents it couldn't read would only confuse it.
 
@@ -725,3 +726,63 @@ Phase 3 is complete: an agent has chats, answers in them with the model, streams
 
 ### What's next
 **Phase 4:** memory and tools. The agent reads and writes its memory documents, and tool calls stream into the thread (the adapter already draws them).
+
+---
+
+## 3.7 — Keeps going
+
+### What it does
+Four things used to end an agent's work or get in its way. Now:
+
+| What happens | What the agent does |
+|---|---|
+| The server restarts mid-reply | goes on from what was saved, by itself |
+| The model is busy or the network drops | asks again after 2, 8 and 20 seconds; still busy, goes on a minute later |
+| The chat gets too long for the model | reads a summary of the older part |
+| You write while it works | reads it at its next step, or when it's done: your choice |
+
+### How it works: going on
+A run that was `running` when the server stopped has nobody working on it. At startup [`RunService.failInterrupted`](../packages/core/src/chat/run-service.ts) ends it with the stop reason `interrupted`, and the [runner](../packages/core/src/chat/runner.ts) starts a new run in the same chat **without a message of yours**. [`context.ts`](../packages/core/src/chat/context.ts) adds a note only the model sees: carry on from where it stopped.
+
+```
+run A   running ──✗ restart ──▶ failed, "interrupted"
+run B                           queued ──▶ running ──▶ completed
+```
+
+After three in a row it stops trying: a chat that takes the server down must not do it for ever.
+
+**A tool can run twice.** If the server dies between a tool's work and saving its result, the model doesn't know the tool ran. It's told it was cut off, and can look before repeating.
+
+**One server picks up the work.** With `DATABASE_URL`, a new server can start while the old one still finishes. [`holdLock`](../packages/db/src/lock.ts) makes it wait until the old one is gone; until then those runs are alive.
+
+### How it works: a busy model
+[`retry.ts`](../packages/core/src/runtime/retry.ts) wraps every model request. It only asks again when nothing of the reply has shown yet, and only for errors that pass (overloaded, rate limits, a dropped connection), never for a wrong key or an empty account. When it gives up, the run ends `interrupted` and a **job** goes on with it a minute later.
+
+Jobs ([`jobs.ts`](../packages/core/src/jobs/jobs.ts)) are work due later, kept by pg-boss in our own Postgres, so they survive a restart too. There's one kind today, `go-on`, with the chat as its key. A job checks that there's still something to do, so running twice does no harm.
+
+### How it works: long chats
+[`compaction.ts`](../packages/core/src/chat/compaction.ts) runs before each turn. When the history passes about 300,000 characters (less for a model with a small context), it has the agent's own model summarize the older runs, and saves that in `chat_summary`. The next turn sends summary + recent runs. The next summary includes the last one, so nothing is read twice. **You always see the whole chat**: only what the model reads is shorter.
+
+### How it works: writing while it works
+A message to a busy agent goes in `queued_message`, not in the chat ([`message-queue.ts`](../packages/core/src/chat/message-queue.ts)). It's in the chat once the agent has read it, in one transaction, so it's never in both or neither.
+
+- **Next step** (`steer`): if the model is writing, the reply is cut ([`steer-cut.ts`](../packages/core/src/runtime/steer-cut.ts)) and it answers your message instead. If a tool is running, the tool finishes first. Same run.
+- **After this** (`follow_up`): gets a run of its own when this one ends.
+
+Until then you can edit it, take it back, or send a follow-up now. **Stop** puts whatever is still waiting back in the composer.
+
+On the stream there are two new events, neither of them saved: `chat.queue` (what's waiting, the whole list each time) and AG-UI's `CUSTOM` `steer.cut` (the ids of the blocks that were cut, which the apps drop).
+
+```
+POST   /api/chats/:id/messages       { text, clientMessageId, delivery? } → 202 { run } or { queued }
+GET    /api/chats/:id/queue
+PATCH  /api/chats/:id/queue/:message { text?, delivery? }
+DELETE /api/chats/:id/queue/:message
+POST   /api/runs/:id/cancel          → { takenBack }
+```
+
+### On screen
+[`WaitingMessages.tsx`](../packages/client/src/screens/chat/WaitingMessages.tsx) shows them inside the composer. When a message steers, the turn above it ends and the reply goes on below ([`ag-ui.ts`](../packages/ui/src/thread/ag-ui.ts)). A cut-off reply shows a quiet line, not an error. The [live stream](../packages/client/src/lib/live.tsx) also reconnects when nothing, not even a keep-alive, has come for 45 seconds.
+
+### Tests
+`runner`, `message-queue`, `compaction`, `retry` and `jobs` in [`packages/core/test`](../packages/core/test); the API in [`apps/server/test/runs.test.ts`](../apps/server/test/runs.test.ts); the split turn in [`packages/ui/test/ag-ui.test.ts`](../packages/ui/test/ag-ui.test.ts).
