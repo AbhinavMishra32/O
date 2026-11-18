@@ -11,7 +11,7 @@ Each substep below has the same four parts: **what it does**, **how it works** (
 | # | Substep | One line |
 |---|---|---|
 | 1.1 | [Monorepo](#11--monorepo) | one repo, many packages, one-way dependencies |
-| 1.2 | [Database](#12--database) | SQLite file + Drizzle tables + migrations |
+| 1.2 | [Database](#12--database) | Postgres + Drizzle tables + migrations |
 | 1.3 | [Accounts](#13--accounts) | sign up, sign in, bearer tokens, users kept apart |
 | 1.4 | [Server](#14--server) | how a request travels through the HTTP API |
 | 1.5 | [Vault & API keys](#15--vault--api-keys) | encrypting keys, and handing them to pi safely |
@@ -36,7 +36,7 @@ When you run `pnpm dev`, **three programs** start:
 │  packages/client     │                           │  settings (and soon agents)  │
 └──────────▲───────────┘                           │            │                 │
            │ loads the UI from                     │            ▼                 │
-┌──────────┴───────────┐                           │  ~/.o/data.db  (SQLite)      │
+┌──────────┴───────────┐                           │  ~/.o/postgres  (Postgres)   │
 │  Vite dev server     │                           └──────────────────────────────┘
 │  (:5174), dev only   │
 └──────────────────────┘
@@ -118,11 +118,11 @@ A place to store data → **1.2 Database**.
 ## 1.2 — Database
 
 ### What it does
-Stores everything (users, sessions, encrypted keys, settings) in **one SQLite file**: `~/.o/data.db`.
+Stores everything (users, sessions, encrypted keys, settings) in **one Postgres database**. By default it runs inside the server and keeps its files in `~/.o/postgres`; set `DATABASE_URL` to use a Postgres server. (It was a SQLite file until [3.7](phase-3-chat.md#37--keeps-going).)
 
 ### How it works
 
-**SQLite** is a full SQL database that lives in a single file, with no database server to run. **Drizzle** lets us describe tables in TypeScript and write typed queries.
+**Postgres** is the SQL database most servers use. **PGlite** is Postgres compiled to WebAssembly, so it runs inside our process with nothing to install. Both speak the same SQL, so the code doesn't care which one it has. **Drizzle** lets us describe tables in TypeScript and write typed queries.
 
 Tables are defined in [`packages/db/src/schema/`](../packages/db/src/schema):
 - [`auth.ts`](../packages/db/src/schema/auth.ts): what Better Auth needs (`user`, `session`, `account` where password hashes live, `verification`, `passkey`).
@@ -132,14 +132,12 @@ Tables are defined in [`packages/db/src/schema/`](../packages/db/src/schema):
 
 Notice that **both of our tables start with `userId`** and reference `user.id` with `onDelete: "cascade"`. Delete a user and their rows go too. That's the multi-user rule at the database level.
 
-[`openDb(dataDir)`](../packages/db/src/client.ts) runs at server start:
-1. Opens (or creates) `data.db`.
-2. `journal_mode = WAL`: readers don't wait for writers. Good when many users hit the server at once.
-3. `foreign_keys = ON`: SQLite ignores `references(...)` unless you turn this on.
-4. **Migrations:** SQL files in [`packages/db/drizzle/`](../packages/db/drizzle) that create or change tables. Drizzle records which ones have run, so each runs exactly once. Change the schema → run drizzle-kit → a new numbered SQL file appears.
+[`openDb({ url, dataDir })`](../packages/db/src/client.ts) runs at server start:
+1. With a `url`, connects to that server. Without one, claims the data folder (a second server on it refuses to start) and opens Postgres there.
+2. **Migrations:** SQL files in [`packages/db/drizzle/`](../packages/db/drizzle) that create or change tables. Drizzle records which ones have run, so each runs exactly once. Change the schema → run drizzle-kit → a new numbered SQL file appears.
 
 ### How it fits
-Every phase adds tables here: `agents` (Phase 2), `chats` + `events` + `inbox_items` (3), `computers` (5), `approvals` (7), `routines` (8). They all carry `userId`. If the server ever serves many users, Phase 9 can switch to Postgres, mostly a config change with Drizzle.
+Every phase adds tables here: `agents` (Phase 2), `chats` + `events` + `inbox_items` (3), `computers` (5), `approvals` (7), `routines` (8). They all carry `userId`.
 
 ### What's next
 Tables exist, so now we need people in them → **1.3 Accounts**.
@@ -228,7 +226,7 @@ apps/server/src/
 ```
 
 **Boot order.** `index.ts` imports `app.ts` → `auth.ts` + `core.ts` → `config.ts`. So:
-1. [`config.ts`](../apps/server/src/config.ts) reads `.env` (optional) and picks the data folder (`~/.o`). The server needs two secrets, one to encrypt keys (1.5) and one to sign sessions. If they're not set, it generates random ones **once** and saves them to `~/.o/secrets.json`, readable only by you. ⚠️ Lose that file and saved keys can't be decrypted. Back it up together with `data.db`.
+1. [`config.ts`](../apps/server/src/config.ts) reads `.env` (optional) and picks the data folder (`~/.o`). The server needs two secrets, one to encrypt keys (1.5) and one to sign sessions. If they're not set, it generates random ones **once** and saves them to `~/.o/secrets.json`, readable only by you. ⚠️ Lose that file and saved keys can't be decrypted. Back it up together with the database.
 2. [`core.ts`](../apps/server/src/core.ts) → `createCore()` opens the database (1.2) and builds the services.
 3. [`auth.ts`](../apps/server/src/auth.ts) sets up Better Auth.
 4. [`app.ts`](../apps/server/src/app.ts) wires the routes.
@@ -274,7 +272,7 @@ Anything else is a bug: the server logs it and answers `500 "Something went wron
 
 **CORS.** Browsers have a rule: a page from origin A can't read responses from origin B unless B allows it. (An origin is protocol + host + port; `http://localhost:5174` and `http://localhost:3000` are different origins.) The desktop app's UI calls the server from another origin, so the server lists the allowed ones (`clientOrigins` in config). A random website you visit can't use your session to call the API.
 
-**Tests.** [`test/api.test.ts`](../apps/server/test/api.test.ts) runs the real app (real auth, a real temporary SQLite database) with `app.request(...)`, without starting a network server. It's fast enough to run on every change.
+**Tests.** [`test/api.test.ts`](../apps/server/test/api.test.ts) runs the real app (real auth, a real Postgres, in memory) with `app.request(...)`, without starting a network server. It's fast enough to run on every change.
 
 ### How it fits
 Every phase adds route files here (`routes/agents.ts` in Phase 2, `routes/chats.ts` with SSE streaming in 3, a WebSocket for computers in 5), always the same pattern: validate, call core with `userId`, return JSON.
@@ -336,7 +334,7 @@ interface CredentialStore {
 }
 ```
 
-The class `UserCredentialStore implements CredentialStore` does exactly that, on SQLite + the cipher. pi talks to the interface; we decide what's behind it. This is the same trick that will make the agent runtime swappable in Phase 3.
+The class `UserCredentialStore implements CredentialStore` does exactly that, on the database + the cipher. pi talks to the interface; we decide what's behind it. This is the same trick that will make the agent runtime swappable in Phase 3.
 
 ```ts
 async read(providerId) {
@@ -610,9 +608,8 @@ Phase 1 is done. **Phase 2 — Agents:** each user creates their own named agent
 | **Monorepo / workspace** | Many packages in one repo, importing each other by name. |
 | **Turborepo** | Runs a script in every package, in order, with caching. |
 | **Type stripping** | Node 26 runs `.ts` by deleting the types. |
-| **SQLite / Drizzle** | A database in one file / TypeScript tables and typed queries. |
+| **Postgres / PGlite / Drizzle** | The database / the same one, inside our process / TypeScript tables and typed queries. |
 | **Migration** | A SQL file that changes tables, run once, in order. |
-| **WAL** | SQLite mode where readers don't wait for writers. |
 | **Hashing (scrypt)** | One-way scrambling for passwords; checked by hashing again. |
 | **Session / bearer token** | "Token X is user Y until Z" / sending that token in a header. |
 | **Middleware** | A function that runs before routes; can stop a request or add info. |
@@ -638,14 +635,14 @@ Phase 1 is done. **Phase 2 — Agents:** each user creates their own named agent
 
 **Two users, two worlds.** Create an account, add a key, sign out, create a second account. The second one has no keys and no models.
 
-**Look inside the database.** Can you find an API key?
+**Look inside the database** (with `DATABASE_URL` set; the built-in one has no outside connection). Can you find an API key?
 ```bash
-sqlite3 ~/.o/data.db "select user_id, provider, kind, hint, substr(secret, 1, 30) from provider_credential;"
+psql "$DATABASE_URL" -c "select user_id, provider, kind, hint, substr(secret, 1, 30) from provider_credential;"
 ```
 
 **See that passwords are hashed:**
 ```bash
-sqlite3 ~/.o/data.db "select substr(password, 1, 30) from account;"
+psql "$DATABASE_URL" -c "select substr(password, 1, 30) from account;"
 ```
 
 **Call the API without signing in.** You should get a 401:
