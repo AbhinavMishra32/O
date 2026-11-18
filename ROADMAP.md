@@ -89,7 +89,7 @@ This is also a learning project, so the code has to read like an explanation.
 - **The same shape for every feature:** `schema (db) → service (core) → route (server) → screen (client)`. Once you've read one feature, you can read them all.
 - **`userId` comes first.** Every core function that touches user data takes `userId` as its first argument, and every query filters by it.
 - **Tests read like specs:** `it("does not let one user see another user's sign-in")`.
-- **UI is Opaline only.** If a component is missing, it gets added to Opaline UI (`~/solin/opaline-ui`) first, then used here.
+- **UI is Opaline only.** If a component is missing, it gets added to Opaline (`packages/ui`) first, then used here.
 
 ---
 
@@ -102,7 +102,7 @@ Anyone can create an account, sign in from the desktop or web app, connect provi
 | Substep | What |
 |---|---|
 | 1.1 Monorepo | pnpm workspaces, Turborepo, TypeScript, Biome, Vitest |
-| 1.2 Database | SQLite + Drizzle, migrations on startup |
+| 1.2 Database | Drizzle, migrations on startup. SQLite at first, Postgres since 3.7 |
 | 1.3 Accounts | Better Auth: open sign-up, bearer tokens, per-user isolation |
 | 1.4 Server | Hono: config, routes, `requireUser`, validation, errors |
 | 1.5 Vault & API keys | AES-256-GCM, pi's `CredentialStore`, one store per user |
@@ -162,6 +162,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 3.4 Live stream | `EventLog` pushes after saving; text and thinking deltas go live only, kept per running run so a reconnect mid-reply catches up. `GET /api/stream`: one **SSE** stream per device, resumes with `Last-Event-ID`. |
 | 3.5 Runner | Takes queued runs (one at a time per chat, many chats at once) → context (instructions + history; memory joins in Phase 4 with its tools) → `runtime.run()` → events → status. Stop aborts it all the way to the model request; the partial reply is kept. A run left `running` by a crash is marked failed at startup. **First real reply.** |
 | 3.6 Chat UI | `packages/protocol` types in the client, `useStream()`, chat list + `AgentThread`, live text and thinking, Stop, "Working…" on the agent's card. |
+| 3.7 Keeps going *(added after 5.7)* | Postgres (9.2, early). A run cut off by a restart goes on; a busy model is asked again, then later through a pg-boss job. Long chats are summarized. What you write while the agent works steers it, or waits for the reply to end; Stop gives it back. |
 
 **Decisions**
 - **Status lives on the run, never on the agent.** "Is this agent busy?" = does it have a running run. From Letta's `RunStatus` + `stop_reason`.
@@ -171,7 +172,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 - **SSE to clients, one stream per device.** Server → client is one direction; SSE is plain HTTP, reconnects by itself, and resumes from the last event id (LangGraph `Last-Event-ID`, Letta `seq_id`). Commands go the other way as normal `POST`s.
 - **The run keeps going if the app disconnects.** Only Stop cancels it (OpenAI `/cancel`, Vercel AI SDK's warning that aborting the request doesn't stop the work).
 - **AG-UI for messages and live events** (`@ag-ui/core`), the open standard for agent → UI streams: `TEXT_MESSAGE_*`, `REASONING_MESSAGE_*`, later `TOOL_CALL_*` and `RUN_FINISHED` with an interrupt for approvals. Each block of a reply is its own message with its own id. Shared through `packages/protocol`; pi stays behind `PiRuntime`, which speaks AG-UI.
-- **Kept simple on purpose, added when needed:** runner leases and separate worker processes (Aegra, Phase 9), Redis for the live push (Phase 9), agent versions (when runs need to record which definition ran), context compaction (Phase 4).
+- **Kept simple on purpose, added when needed:** runner leases and separate worker processes (Aegra, Phase 9), Redis for the live push (Phase 9), agent versions (when runs need to record which definition ran).
 
 **What you'll learn:** streaming (SSE vs WebSocket vs polling), async iterators, event logs, idempotency keys, queues, cancellation, how an LLM agent loop works, context windows.
 
@@ -330,12 +331,12 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | Substep | What gets coded |
 |---|---|
 | 9.1 Deploy the server | Dockerfile, HTTPS, secrets from env, backups. |
-| 9.2 Postgres | swap SQLite for Postgres when many users share one server; memory's tables and full-text search move with it. |
+| 9.2 Postgres | Done in 3.7: set `DATABASE_URL`. |
 | 9.3 Workers | runners in separate processes: runs claimed with a lease, dead runners' runs requeued (Aegra / LangGraph workers); Redis for the live push. |
 | 9.4 More providers | another cloud provider, or our own Firecracker machines, behind the same `MachineProvider`. |
 | 9.5 Limits | per-user quotas and rate limits. |
 
-**What you'll learn:** deployment, TLS, SQLite vs Postgres, queues and leases, backups, running a service for many users.
+**What you'll learn:** deployment, TLS, running Postgres, queues and leases, backups, running a service for many users.
 
 **Done when:** you can close your laptop and agents keep working, for every user on the server.
 
@@ -365,7 +366,7 @@ Polish and reach. Independent pieces, in any order; each becomes its own substep
 |---|---|---|
 | 11.0 Skeleton | The new parts, `MemoryWorker`, and O's side of `Journal` and `MemoryModel` (both declared in Phase 4). Phase doc ([phase-11-advanced-memory.md](docs/phase-11-advanced-memory.md)). | — |
 | 11.1 BEAM in the harness | The BEAM adapter in `apps/evals` (from 5.8): its official scorer at a pinned commit, the pinned judge. `importConversation`: BEAM's conversations become ordinary chats with their real timestamps, so the test goes through the same code you do. The **BEAM slice** (below). | first rows: none, long context, documents only (Phase 4) |
-| 11.2 Conversation recall | **The journal is the `event` table**, no new copy. `event_search`: a full-text index (SQLite FTS5) over message text, kept in step by triggers. The conversation part; `assemble` now fuses parts by rank. What's found goes next to your message for that turn only. `memory_search`, a tool to dig deeper. | **conversation only**: the line every later part must beat |
+| 11.2 Conversation recall | **The journal is the `event` table**, no new copy. `event_search`: a full-text index (Postgres `tsvector`) over message text, kept in step by the database. The conversation part; `assemble` now fuses parts by rank. What's found goes next to your message for that turn only. `memory_search`, a tool to dig deeper. | **conversation only**: the line every later part must beat |
 | 11.3 Memory worker | `MemoryWorker`: after every run, each part absorbs the events after its cursor (`memory_cursor`, one per user and part). A restart resumes from the cursor; a part switched on later back-fills from 0. `PiMemoryModel` for memory's LLM calls. Core documents now learn by themselves: extract → classify → resolve against what's known → update; corrections replace old facts, and the old version is kept. | knowledge update, contradiction resolution |
 | 11.4 Episodes | `episode` + its search index: what happened across chats, as summaries (goal, actions, outcome, lessons), linked to the events behind them. | multi-session reasoning, event ordering, summarization |
 | 11.5 Temporal graph | Graphiti's REST server + Neo4j (Docker Compose for development). The graph part: episodes in; facts out with `valid_at` / `invalid_at`; recall "as of" a date. Only our server talks to Graphiti, and it always sets the user's scope itself. | temporal reasoning, knowledge update, information extraction |
