@@ -111,7 +111,8 @@ Each user's LLM keys and subscription tokens (and later website logins) are encr
 5. Tool call → **Sentinel** check → **computer hub** → WebSocket → the **computer program** on one of your computers. Output streams back live.
 6. Repeat until done. The run ends as `completed`, `cancelled` or `failed`. The agent may update its memory along the way.
 7. Every step is **saved first, then streamed** over SSE to all open clients. Reconnects resume with `Last-Event-ID`.
-8. **Stop** / **steer** / **approve** go to the same runner mid-turn.
+8. **Stop** / **steer** / **approve** go to the same runner mid-turn. What you write while the agent works waits in the chat's queue until the agent reads it.
+9. A restart or a busy model doesn't end the work: the run goes on by itself ([3.7](docs/phase-3-chat.md#37--keeps-going)).
 
 ```
 api/chats/$id/messages ─▶ core/agents/inbox ─▶ core/agents/runner ─▶ runtime/pi
@@ -146,11 +147,12 @@ every step ─▶ core/bus ─▶ api/chats/$id/events (SSE) ─▶ useEventStre
 | Repo / tooling | pnpm + Turborepo, Vite 8, Vitest 5, Biome 2, tsdown, Playwright |
 | Server | Hono on Node (plain HTTP API, later SSE + WebSocket) |
 | Client UI | React 19.3, TanStack Router (hash history) + TanStack Query |
-| UI components | **Opaline UI only** (`~/solin/opaline-ui`, grown from Spar's UI). Nothing outside it. |
+| UI components | **Opaline only** (`packages/ui`, grown from Spar's UI). Nothing outside it. |
 | Desktop | Electron (Vite renderer, tsdown main/preload, sandboxed preload, `app://` protocol, token in OS keychain via `safeStorage`) |
 | Auth | Better Auth (email + password, open sign-up, bearer tokens for every client; passkeys later) |
 | Agent | `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai` |
-| Database | SQLite + Drizzle (Postgres when hosted) |
+| Database | Postgres + Drizzle: inside the server (PGlite) by default, a Postgres server with `DATABASE_URL` |
+| Work due later | pg-boss, in the same Postgres |
 | Schemas | TypeBox (tools / events), Zod 4 (forms) |
 | Live updates | SSE to clients, WebSocket to computers |
 | Computers | Docker / OrbStack locally → Daytona / E2B |
@@ -179,6 +181,7 @@ Runs on macOS, Windows and Linux (the server and the computer program are plain 
 │
 └─ packages/
    ├─ client/              the whole client UI (built only from Opaline UI)
+   ├─ ui/                  Opaline: components, the chat thread, the composer
    ├─ brand/               product name, CLI name, data folder name
    ├─ protocol/            every message shape that crosses a wire
    ├─ db/                  database schema + client
@@ -207,7 +210,7 @@ src/agent.ts        Agent definition shape; RunStatus (queued|running|completed|
 src/index.ts        re-exports
 ```
 
-### `packages/db` — Drizzle + SQLite
+### `packages/db` — Drizzle + Postgres
 ```
 src/schema/auth.ts          Better Auth tables (users, sessions, accounts, passkeys)
 src/schema/providers.ts     provider_credentials: userId, provider, encrypted blob, kind (apiKey|oauth)
@@ -220,8 +223,9 @@ src/schema/events.ts        events: id (sequence), sessionId, runId, type, paylo
 src/schema/inbox.ts         inbox_items: agentId, from (user|agent|routine), chatId, text, nonce, state
 src/schema/routines.ts      routines: agentId, trigger (cron|webhook|event), prompt, nextRunAt
 src/schema/approvals.ts     approvals: agentId, action JSON, state (pending|allowed|denied), decidedAt
-src/client.ts               opens the SQLite file in DATA_DIR, WAL mode
-src/migrate.ts              runs migrations on startup
+src/client.ts               openDb: a Postgres server (DATABASE_URL), or PGlite in DATA_DIR/postgres; runs migrations
+src/lock.ts                 one server at a time picks up work (holdLock), one per data folder (claimFolder)
+src/storable.ts             text and JSON Postgres can keep
 drizzle/                    generated migration SQL
 ```
 
@@ -328,7 +332,7 @@ src/routes/models.ts       GET /api/models
 src/routes/settings.ts     GET /api/settings · PUT /api/settings/default-model
 src/routes/logins.ts       POST /api/logins · GET /api/logins/:id · POST …/answer · DELETE
                            later: agents, chats + events (SSE), runs, approvals, computers (WebSocket)
-test/                      real routes + real auth + temp SQLite; proves users are isolated
+test/                      real routes + real auth + Postgres in memory; proves users are isolated
 ```
 
 ### `packages/client` — the client UI (Opaline UI only)
@@ -379,15 +383,17 @@ tsdown.config.ts    bundles the program into dist/main.mjs
 
 Server data folder (`~/.<brand>/` or a server volume):
 ```
-data.db         SQLite: everything. Users, sessions, keys, agents, agent files, chats, events…
-secrets.json    generated SECRET_KEY + auth secret (back it up with data.db)
+postgres/       the database: users, sessions, keys, agents, agent files, chats, events, jobs…
+                (not there with DATABASE_URL: then it's on that server)
+postgres.pid    which server has the folder open; a second one refuses to start
+secrets.json    generated SECRET_KEY + auth secret (back it up with the database)
 device-id       stable install ID (ChatGPT sign-in)
 ```
 **All user data is in the database.** An agent's definition is a row in `agent`, its memory documents are rows in `memory`; skills and shared memory will be too. So:
-- backing up the server means backing up `data.db` + `secrets.json`;
+- backing up the server means backing up the database + `secrets.json`;
 - creating an agent and its files is one database transaction;
 - nothing is ever read from a path built from user input;
-- the server can later run as several instances on Postgres, with no shared disk.
+- with `DATABASE_URL`, the server needs no disk of its own. A new one takes over from the old without losing a run; running several side by side comes with workers (9.3).
 
 On the cloud computer, a persistent disk:
 ```
