@@ -625,7 +625,7 @@ aborts the model request; what was written is saved, and `run.finished`
 
 ## 10. Opaline: events become the thread
 
-`~/solin/opaline-ui/packages/ui/src/thread/ag-ui.ts`. Plain functions: give
+`packages/ui/src/thread/ag-ui.ts`. Plain functions: give
 them the current messages and an event, they return the new messages. No
 network, no React (except the small `useAGUIThread` wrapper). This is why the
 thread UI isn't tied to O at all: any app that speaks AG-UI can drive it.

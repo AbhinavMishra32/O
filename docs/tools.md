@@ -359,7 +359,7 @@ user        "Thanks"                              user        "Thanks"
 
 ## 10. On screen
 
-The chat thread is Opaline's `AgentThread`, fed by its AG-UI adapter ([opaline-ui `thread/ag-ui.ts`](../../opaline-ui/packages/ui/src/thread/ag-ui.ts)) through [use-chat-thread.ts](../packages/client/src/screens/chat/use-chat-thread.ts). A call goes through these states:
+The chat thread is Opaline's `AgentThread`, fed by its AG-UI adapter ([Opaline `thread/ag-ui.ts`](../packages/ui/src/thread/ag-ui.ts)) through [use-chat-thread.ts](../packages/client/src/screens/chat/use-chat-thread.ts). A call goes through these states:
 
 | Event | What you see |
 |---|---|
@@ -373,7 +373,7 @@ The chat thread is Opaline's `AgentThread`, fed by its AG-UI adapter ([opaline-u
 
 Every step finds its row by `toolCallId`, so applying something twice changes nothing, and a reload shows exactly the same thing from the saved messages.
 
-Which title shows ([opaline-ui `thread/tools.tsx`](../../opaline-ui/packages/ui/src/thread/tools.tsx), `resolveTool`): `activityDone` once the call is done, `activity` before; without words, the tool's name in words.
+Which title shows ([Opaline `thread/tools.tsx`](../packages/ui/src/thread/tools.tsx), `resolveTool`): `activityDone` once the call is done, `activity` before; without words, the tool's name in words.
 
 ---
 
@@ -448,6 +448,6 @@ In every case **the run doesn't fail because of a tool**. A tool problem becomes
 | [packages/protocol/src/messages.ts](../packages/protocol/src/messages.ts) | `ToolMessage` (text only), `ToolActivityWords` |
 | [packages/protocol/src/events.ts](../packages/protocol/src/events.ts) | `TOOL_CALL_START / ARGS / END` and `tool.activity` as live events |
 | `pi-agent-core/dist/agent-loop.js` | pi's loop: prepare, validate, execute, results, ask again |
-| opaline-ui `thread/ag-ui.ts`, `thread/tools.tsx` | the tool row on screen, its words, stopped rows |
+| Opaline `thread/ag-ui.ts`, `thread/tools.tsx` | the tool row on screen, its words, stopped rows |
 
 **Tests:** [pi-runtime.test.ts](../packages/core/test/pi-runtime.test.ts) ("PiRuntime with tools", "a tool call's words"), [pi-tools.test.ts](../packages/core/test/pi-tools.test.ts) (the words-arguments go first and never reach the tool), [events.test.ts](../packages/core/test/events.test.ts) (a saved call replaces its live events), [runner.test.ts](../packages/core/test/runner.test.ts) (a call and its result end up in the chat).

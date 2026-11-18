@@ -1182,7 +1182,7 @@ agent done, or chat closed
 2. [packages/computer/src/handlers/browser.ts](../packages/computer/src/handlers/browser.ts): the `browser.view` handler, `castWhileWatched`, `startCasting`.
 3. [apps/server/src/routes/computers.ts](../apps/server/src/routes/computers.ts): the view route.
 4. [packages/client/src/screens/chat/use-browser-view.ts](../packages/client/src/screens/chat/use-browser-view.ts), then `LiveBrowser` in [ChatPage.tsx](../packages/client/src/screens/chat/ChatPage.tsx).
-5. `BrowserWindow` in opaline-ui (`packages/ui/src/components/browser-window.tsx`).
+5. `BrowserWindow` in Opaline (`packages/ui/src/components/browser-window.tsx`).
 6. The tests.
 
 ### What's next

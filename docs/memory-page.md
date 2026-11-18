@@ -88,7 +88,7 @@ Tests: [apps/server/test/memory.test.ts](../apps/server/test/memory.test.ts).
 
 ## 4. Opaline: `LineDiffView` and `DiffCounts`
 
-**Read (opaline-ui):** `packages/ui/src/lib/line-diff.ts` → `packages/ui/src/components/line-diff.tsx`
+**Read:** `packages/ui/src/lib/line-diff.ts` → `packages/ui/src/components/line-diff.tsx`
 
 These are ported from Spar's notebook diff, because O uses only Opaline for UI.
 
@@ -238,7 +238,7 @@ Every changed file, in reading order. **New**, **Changed** and **Deleted** say w
 | `docs/memory-in-the-turn.md` | Changed | The new empty text; a missing document isn't an error. |
 | `docs/tools.md` | Changed | When a tool's own words go out. |
 
-### Opaline (`opaline-ui`)
+### Opaline (`packages/ui`)
 
 | File | | What it is, and what changed |
 |---|---|---|
