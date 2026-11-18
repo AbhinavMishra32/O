@@ -170,7 +170,7 @@ All in `packages/db/src/schema/memory.ts`, the same shape as every other table: 
 | Table | What | Built |
 |---|---|---|
 | `event` *(exists)* | the journal | 3.3 |
-| `event_search` | full-text index (SQLite FTS5) over message text; kept in step by triggers, so deleting a chat removes it from search too | 11.2 |
+| `event_search` | full-text index (Postgres `tsvector`) over message text; kept in step by the database, so deleting a chat removes it from search too | 11.2 |
 | `memory_document` *(replaces 2.7's `memory`)* | a core document: `userId`, `agentId` (null = shared by all your agents), `path` (`USER.md`, `PEOPLE/ana.md`), content, version | Phase 4 (4.3) |
 | `memory_document_version` | every earlier version: who wrote it (you, the agent, the worker, Dreaming), why, from which events | Phase 4 (4.3) |
 | `memory_cursor` | per user and part: the last event id absorbed | 11.3 |

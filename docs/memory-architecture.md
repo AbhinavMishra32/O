@@ -76,7 +76,7 @@ Five complementary forms of memory.
 
 ### A. Experience Journal
 
-**Technology:** O's `event` table (SQLite today, PostgreSQL when hosted), with a full-text index
+**Technology:** O's `event` table (PostgreSQL), with a full-text index
 
 The authoritative record of conversations, actions, observations and events. In O this is **the `event` table that already records every chat** (Phase 3): every message, in order, with its owner, chat, run and time. Nothing is copied into a second table. Messages that don't come from a chat (emails, calendar events, webhooks) widen the same table with a `source` column when connectors arrive.
 
@@ -462,11 +462,11 @@ The same agent, different memory: which parts are passed to `Memory`, one line o
 |---|---|
 | Main control plane | TypeScript + Hono |
 | Agent reasoning | pi agent core |
-| Durable history and memory metadata | Drizzle: SQLite today, PostgreSQL when hosted |
+| Durable history and memory metadata | Drizzle + PostgreSQL |
 | Temporal knowledge graph | Graphiti + Neo4j (FalkorDB as a lighter option) |
 | Graph processing | Python worker (Graphiti's REST server) |
 | Core and episodic memory | the same database |
-| Historical search | full-text search over the `event` table (SQLite FTS5, then PostgreSQL) |
+| Historical search | full-text search over the `event` table (PostgreSQL) |
 | Graph retrieval | Graphiti hybrid search |
 | Background jobs and triggers | an in-process worker (cursors over event ids) from Phase 11; Inngest when work moves to separate processes and for standing intents |
 | Procedural knowledge | versioned `SKILL.md` |
@@ -476,7 +476,7 @@ The same agent, different memory: which parts are passed to `Memory`, one line o
 
 Separate vector databases, Honcho, Mem0, Hindsight and Supermemory are not required in the initial architecture. Graphiti is the chosen temporal-memory implementation, and stays replaceable behind `temporalGraph` if evaluations show something better.
 
-**Today O runs on SQLite** (one server). The memory parts are written against the same Drizzle layer; PostgreSQL arrives with [Phase 9](../ROADMAP.md#phase-9--hosting).
+**O runs on PostgreSQL**, inside the server or on one of its own ([3.7](phase-3-chat.md#37--keeps-going)).
 
 ---
 
