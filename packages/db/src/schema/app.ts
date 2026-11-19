@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
+import { jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
 import { user } from "./auth.ts"
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
@@ -26,4 +26,11 @@ export const userSettings = pgTable("user_settings", {
     .references(() => user.id, { onDelete: "cascade" }),
   defaultProvider: text("default_provider"),
   defaultModel: text("default_model"),
+})
+
+/** What the server last fetched from the model catalogs (core/models/live-catalog.ts), for its next start. */
+export const modelCatalog = pgTable("model_catalog", {
+  /** A provider's id, or "release-dates". */
+  id: text("id").primaryKey(),
+  value: jsonb("value").notNull(),
 })

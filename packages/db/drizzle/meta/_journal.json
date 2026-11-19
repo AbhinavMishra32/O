@@ -8,6 +8,13 @@
       "when": 1798124198451,
       "tag": "0000_postgres",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798126032193,
+      "tag": "0001_model_catalog",
+      "breakpoints": true
     }
   ]
 }
