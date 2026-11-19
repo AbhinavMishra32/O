@@ -14,8 +14,8 @@ import {
   fauxThinking,
   fauxToolCall,
   type MutableModels,
-  Type,
 } from "@earendil-works/pi-ai"
+import { Type } from "typebox"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { RunInput, RuntimeEvent } from "../src/runtime/agent-runtime.ts"
 import { PiRuntime } from "../src/runtime/pi-runtime.ts"
@@ -221,7 +221,7 @@ describe("PiRuntime", () => {
       new AbortController().signal,
     )
 
-    await expect(collect(run)).rejects.toThrow("faux/no-such-model isn't available")
+    await expect(collect(run)).rejects.toThrow("no-such-model isn't available any more")
   })
 
   it("turns an error from the model into a failure", async () => {

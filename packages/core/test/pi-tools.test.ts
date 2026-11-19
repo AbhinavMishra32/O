@@ -1,8 +1,9 @@
 /**
  * Our tools as pi's: the schema the model sees, and what the tool gets.
  */
-import { Type } from "@earendil-works/pi-ai"
+
 import type { TObject } from "typebox"
+import { Type } from "typebox"
 import { describe, expect, it } from "vitest"
 import { toPiTool } from "../src/runtime/pi-tools.ts"
 import type { ToolDef } from "../src/tools/tool.ts"

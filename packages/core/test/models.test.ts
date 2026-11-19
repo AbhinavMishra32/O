@@ -52,8 +52,10 @@ describe("models", () => {
     const models = await core.models.available("alice")
     const ids = models.map((model) => model.id)
 
-    expect(ids).toContain("gpt-5.5")
-    expect(ids).not.toContain("gpt-4")
+    expect(ids).toContain("gpt-6.3-astra")
+    // They fail with a ChatGPT account, though OpenAI still has them.
+    expect(ids).not.toContain("gpt-5.5")
+    expect(ids).not.toContain("gpt-4.1")
     expect(ids).not.toContain("gpt-5.4-mini")
   })
 
@@ -65,7 +67,7 @@ describe("models", () => {
     const ids = models.map((model) => model.id)
 
     expect(ids).toContain("gpt-5.5")
-    expect(ids).toContain("gpt-4")
+    expect(ids).toContain("gpt-4.1")
     expect(ids).toContain("gpt-5.4-mini")
   })
 
