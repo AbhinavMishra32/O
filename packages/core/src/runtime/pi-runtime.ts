@@ -105,7 +105,7 @@ export class PiRuntime implements AgentRuntime {
     const models = this.models.forUser(input.userId)
     const model = models.getModel(input.provider, input.model)
     if (!model) {
-      throw new Error(`The model ${input.provider}/${input.model} isn't available`)
+      throw new Error(`${input.model} isn't available any more. Pick another model in the agent's settings.`)
     }
 
     // 2 + 3. Our chat and tools as pi's, into pi's loop.
