@@ -89,6 +89,7 @@ export async function createCore(options: CoreOptions): Promise<Core> {
   const cipher = new Cipher(options.secretKey)
 
   const models = new ModelsService(db, cipher)
+  await models.live.restore()
   const logins = new LoginService(models, readOrCreateDeviceId(dataDir))
   const settings = new SettingsService(db)
   const agents = new AgentService(db, models)

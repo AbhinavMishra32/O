@@ -16,6 +16,7 @@ import type { Cipher } from "../vault/cipher.ts"
 import { UserCredentialStore } from "../vault/credential-store.ts"
 import { buildProviderCatalog, type ProviderInfo } from "./catalog.ts"
 import { openaiProviderWithChatGPTModels } from "./chatgpt-models.ts"
+import { LiveCatalog } from "./live-catalog.ts"
 
 /** A model the user can pick, e.g. Claude Sonnet from Anthropic. */
 export interface ModelInfo {
@@ -45,6 +46,8 @@ const noMachineCredentials: AuthContext = {
 }
 
 export class ModelsService {
+  /** The current models of every provider, fetched while the server runs. */
+  readonly live: LiveCatalog
   private db: DB
   private cipher: Cipher
   private catalog: ProviderInfo[] = buildProviderCatalog()
@@ -53,8 +56,9 @@ export class ModelsService {
   private credentialStores = new Map<string, UserCredentialStore>()
   private piModels = new Map<string, MutableModels>()
 
-  constructor(db: DB, cipher: Cipher) {
+  constructor(db: DB, cipher: Cipher, live = new LiveCatalog(db)) {
     this.db = db
+    this.live = live
     this.cipher = cipher
   }
 
@@ -67,7 +71,10 @@ export class ModelsService {
         authContext: noMachineCredentials,
       })
       // With a ChatGPT sign-in, only list the OpenAI models it can actually run.
-      models.setProvider(openaiProviderWithChatGPTModels())
+      models.setProvider(openaiProviderWithChatGPTModels(this.live))
+      for (const provider of models.getProviders()) {
+        models.setProvider(this.live.overlay(provider))
+      }
       this.piModels.set(userId, models)
     }
     return models
@@ -114,12 +121,20 @@ export class ModelsService {
     await this.forUser(userId).logout(providerId)
   }
 
-  /** Every model this user's saved credentials can actually run. */
+  /** Every model this user's saved credentials can actually run: provider by provider, the newest first. */
   async available(userId: string): Promise<ModelInfo[]> {
     const models = await this.forUser(userId).getAvailable()
+    const byProvider = new Map<string, (typeof models)[number][]>()
+    for (const model of models) {
+      if (this.live.offers(model.provider, model.id)) {
+        byProvider.set(model.provider, [...(byProvider.get(model.provider) ?? []), model])
+      }
+    }
 
     const result: ModelInfo[] = []
-    for (const model of models) {
+    for (const model of [...byProvider.values()].flatMap((list) =>
+      list.sort((a, b) => this.live.compare(a, b)),
+    )) {
       result.push({
         provider: model.provider,
         id: model.id,
