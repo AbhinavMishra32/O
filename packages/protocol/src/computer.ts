@@ -31,11 +31,11 @@
  *
  * Uses:    nothing
  * Used by: core/computers/hub.ts, packages/computer (the program on a computer)
- * Built:   5.2 · browser methods, cookies 5.6 · browser.view, BrowserFrame 5.7
+ * Built:   5.2 · cookies 5.6 · the browser's methods 5.6, 5.7
  */
 
 /** Bump when a change would break older computers. They say theirs in hello. */
-export const COMPUTER_PROTOCOL_VERSION = 1
+export const COMPUTER_PROTOCOL_VERSION = 2
 
 /** The server closes with this when the token is wrong: trying again won't help. */
 export const COMPUTER_CLOSE_UNAUTHORIZED = 4401
@@ -133,35 +133,119 @@ export interface ComputerMethods {
     result: { entries: FileEntry[] }
   }
   /**
-   * Make sure this agent's browser is open (with a tab). Each agent has its
-   * own browser and tabs; the cookies (sign-ins) are shared by all of them.
+   * Runs the agent's JavaScript in its chat's REPL: Playwright-style code with
+   * `page`, `snapshot(page)`, `openTab`, `display` and the rest. Each chat
+   * (session) has its own browser, tabs and REPL scope; the cookies (sign-ins)
+   * are shared by all of them.
    */
-  "browser.open": {
-    params: { agent: string }
-    result: BrowserState
-  }
-  "browser.capture": {
-    params: { agent: string }
-    /** A PNG of the agent's current tab, base64, and its tabs now. */
-    result: BrowserState & { png: string }
-  }
-  "browser.act": {
-    params: { agent: string; action: BrowserAction }
-    result: BrowserState
+  "browser.run": {
+    params: { session: string; code: string }
+    /** error: the code threw, timed out or was stopped; content is what it printed before. */
+    result: { content: ReplPart[]; error?: string }
   }
   /**
-   * The live view (5.7): each chunk is one BrowserFrame as JSON, the agent's
-   * current tab, until cancelled. It follows the agent when it switches tabs,
-   * and waits while the agent has no browser open.
+   * The live view (5.7): each chunk is one BrowserViewEvent as JSON, for the
+   * chat's browser: its tabs whenever they change, frames of the current tab
+   * as it changes, a still of every other tab, and the agent's pointer, until
+   * cancelled. It follows the agent to another tab, and waits while the chat
+   * has no browser open.
    */
   "browser.view": {
-    params: { agent: string }
+    params: { session: string }
+    result: Record<string, never>
+  }
+  /** Closes one of a chat's tabs, from the live view: you closing it, not the agent. */
+  "browser.closeTab": {
+    params: { session: string; tab: string }
+    result: Record<string, never>
+  }
+  /** Closes a chat's whole browser (its tabs and REPL): the chat was deleted. */
+  "browser.closeSession": {
+    params: { session: string }
+    result: Record<string, never>
+  }
+  /**
+   * You take over the chat's browser (to sign in, or finish a check the agent can't): opened if it isn't,
+   * and on `url`'s site (a new tab there, unless the tab it's on is on that site already).
+   */
+  "browser.takeOver": {
+    params: { session: string; url: string }
+    result: Record<string, never>
+  }
+  /** What you did on the chat's current tab while you have it, played on the page at the pace you did it. */
+  "browser.input": {
+    params: { session: string; events: BrowserInput[] }
+    result: Record<string, never>
+  }
+  /** You, having it, going somewhere on the chat's current tab: an address you typed, or back. */
+  "browser.go": {
+    params: { session: string; url?: string; back?: boolean }
+    result: Record<string, never>
+  }
+  /** Keeps the chat's sign-ins now (its cookies, into the shared jar): you hand the browser back. */
+  "browser.save": {
+    params: { session: string }
     result: Record<string, never>
   }
 }
 
-/** One frame of an agent's tab, for watching it live. Sent only when the page changes. */
+/**
+ * One thing you did on the agent's browser while you had it. x and y are the tab's own pixels (its
+ * 1280×800); t is when, in ms, from any fixed start, so the browser plays a batch at the pace it was done.
+ *   move, down, up    the pointer (a mouse, or a finger), the left button
+ *   wheel             scrolling by dx, dy
+ *   key               one key pressed: "Enter", "Backspace", "Tab", "ArrowLeft"…
+ *   text              text typed or pasted
+ */
+export type BrowserInput =
+  | { type: "move" | "down" | "up"; x: number; y: number; t: number }
+  | { type: "wheel"; x: number; y: number; dx: number; dy: number; t: number }
+  | { type: "key"; key: string; t: number }
+  | { type: "text"; text: string; t: number }
+
+/** What a REPL call printed: text from console.log, images from display(). */
+export type ReplPart =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" }
+
+/** The live view's events: the tabs, pictures of each, and the agent's pointer. */
+export type BrowserViewEvent = BrowserTabsEvent | BrowserFrame | BrowserPointer
+
+/**
+ * What the agent's pointer and keys are doing on the current tab, said just before it does it, for the live view
+ * to draw a cursor over the picture. Where: CSS pixels of the tab's viewport, the space a frame's width and height
+ * are in. A key or text with no place of its own (keyboard.type) has no x and y: the cursor stays where it was.
+ */
+export interface BrowserPointer {
+  type: "pointer"
+  tab: string
+  /** move: the cursor travels; click and dblclick land; type and press are keys; scroll is the wheel; go is an address. */
+  kind: "move" | "click" | "dblclick" | "type" | "press" | "scroll" | "go"
+  x?: number
+  y?: number
+  /** The element it acts on, when there is one: its box in the viewport. */
+  box?: { x: number; y: number; width: number; height: number }
+  /** A few words to show by the cursor: the button's name, the text typed (a password's hidden), the key, the address. */
+  label?: string
+  /** For scroll: how far, down positive. */
+  deltaY?: number
+}
+
+export interface BrowserTabsEvent {
+  type: "tabs"
+  tabs: BrowserTab[]
+  /** The id of the tab the agent is on; null when there's none. */
+  current: string | null
+}
+
+/**
+ * A picture of one tab: the current tab's whenever its page changes, another
+ * tab's when it first shows up or its address or title changes.
+ */
 export interface BrowserFrame {
+  type: "frame"
+  /** Which tab: its id. */
+  tab: string
   /** A JPEG, base64. */
   jpeg: string
   /** The tab's address now. */
@@ -170,16 +254,9 @@ export interface BrowserFrame {
   height: number
 }
 
-/** An agent's browser: its tabs, which one it's on, and the page size in pixels. */
-export interface BrowserState {
-  width: number
-  height: number
-  tabs: BrowserTab[]
-  /** The tab the agent is on, counting from 1. */
-  current: number
-}
-
 export interface BrowserTab {
+  /** Stays the same for as long as the tab is open: "t3". */
+  id: string
   url: string
   title: string
 }
@@ -204,22 +281,3 @@ export interface FileEntry {
   kind: "file" | "folder" | "link"
   bytes: number
 }
-
-/** One thing done in a tab. Coordinates are pixels in the page, from its top-left corner. */
-export type BrowserAction =
-  | { type: "navigate"; url: string }
-  | { type: "back" }
-  | { type: "forward" }
-  | { type: "click"; x: number; y: number; button?: "left" | "right" | "middle"; count?: 1 | 2 | 3 }
-  | { type: "move"; x: number; y: number }
-  | { type: "drag"; from: { x: number; y: number }; to: { x: number; y: number } }
-  /** dx, dy: wheel clicks; positive is right and down. */
-  | { type: "scroll"; x: number; y: number; dx: number; dy: number }
-  | { type: "type"; text: string }
-  /** "Enter", "ctrl+a", "cmd+shift+t" */
-  | { type: "key"; keys: string }
-  /** Tabs are numbered from 1. */
-  | { type: "new_tab"; url?: string }
-  | { type: "switch_tab"; tab: number }
-  /** No tab: the one the agent is on. */
-  | { type: "close_tab"; tab?: number }
