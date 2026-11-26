@@ -262,6 +262,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     })
     const stopOnConnect = live.onConnect(() => {
       queryClient.invalidateQueries({ queryKey: ["runs", "active"] })
+      // The server may have restarted with newer models.
+      queryClient.invalidateQueries({ queryKey: ["models"] })
     })
 
     const connection = new AbortController()

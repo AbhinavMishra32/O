@@ -17,7 +17,12 @@ export interface ModelChoice {
 /** Fetches models and providers, and groups them. `groups` is empty while loading. */
 export function useModelGroups() {
   const client = useClient()
-  const models = useQuery({ queryKey: ["models"], queryFn: () => client.models() })
+  // The server keeps the list current; a page left open asks again now and then.
+  const models = useQuery({
+    queryKey: ["models"],
+    queryFn: () => client.models(),
+    refetchInterval: 10 * 60 * 1000,
+  })
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => client.providers() })
 
   const groups = groupModelsByProvider(models.data ?? [], providers.data?.providers ?? [])
