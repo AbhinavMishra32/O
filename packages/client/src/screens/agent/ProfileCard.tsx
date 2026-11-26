@@ -18,7 +18,7 @@ import { ModelPicker } from "@app/ui/thread"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
 import { useClient } from "../../lib/context.tsx"
-import { firstModel, type ModelChoice, useModelGroups } from "../../lib/model-groups.tsx"
+import { firstModel, isModelAvailable, type ModelChoice, useModelGroups } from "../../lib/model-groups.tsx"
 import type { AgentChanges, AgentInfo } from "../../lib/types.ts"
 
 export function ProfileCard({ agent }: { agent: AgentInfo }) {
@@ -44,7 +44,14 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
   // What the Model field shows: the picker, a button to choose one, or a note.
   let modelField = <FieldDescription>No models yet. Connect a provider first.</FieldDescription>
   if (groups.length > 0 && model) {
-    modelField = <ModelPicker providers={groups} value={model} onValueChange={setModel} />
+    modelField = (
+      <>
+        <ModelPicker providers={groups} value={model} onValueChange={setModel} />
+        {!isModelAvailable(groups, model) && (
+          <FieldDescription>This model isn't available any more. Pick another one.</FieldDescription>
+        )}
+      </>
+    )
   } else if (groups.length > 0) {
     modelField = (
       <Button
