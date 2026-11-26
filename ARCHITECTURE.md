@@ -299,6 +299,7 @@ src/vault/cipher.ts         Cipher: AES-256-GCM encryption with SECRET_KEY
 src/vault/credential-store.ts  UserCredentialStore: pi's CredentialStore on the DB, one per user, locked per provider
 
 src/models/catalog.ts       the provider list (from pi), popular ones first
+src/models/live-catalog.ts  LiveCatalog: every provider's current models (pi.dev) and release dates (models.dev)
 src/models/service.ts       ModelsService: per-user pi Models, save/remove keys, available models
 src/models/logins.ts        LoginService: subscription sign-in (OAuth) as pollable state
 src/settings/service.ts     SettingsService: per-user settings (default model)

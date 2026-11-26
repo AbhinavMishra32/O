@@ -163,6 +163,7 @@ agent (definition) → chat (one conversation) → run (one turn, has the status
 | 3.5 Runner | Takes queued runs (one at a time per chat, many chats at once) → context (instructions + history; memory joins in Phase 4 with its tools) → `runtime.run()` → events → status. Stop aborts it all the way to the model request; the partial reply is kept. A run left `running` by a crash is marked failed at startup. **First real reply.** |
 | 3.6 Chat UI | `packages/protocol` types in the client, `useStream()`, chat list + `AgentThread`, live text and thinking, Stop, "Working…" on the agent's card. |
 | 3.7 Keeps going *(added after 5.7)* | Postgres (9.2, early). A run cut off by a restart goes on; a busy model is asked again, then later through a pg-boss job. Long chats are summarized. What you write while the agent works steers it, or waits for the reply to end; Stop gives it back. |
+| 3.8 Current models *(added after 3.7)* | Each provider's live model list from pi.dev and release dates from models.dev, checked every 4 hours: new models show up without an update, the newest first. |
 
 **Decisions**
 - **Status lives on the run, never on the agent.** "Is this agent busy?" = does it have a running run. From Letta's `RunStatus` + `stop_reason`.
