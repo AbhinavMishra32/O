@@ -28,6 +28,9 @@ acceptComputers(server as Server)
 // Stop cloud computers nobody has used in a while (their disks stay).
 core.machines.startIdleStops()
 
+// New models show up while the server runs.
+core.models.live.keepFresh()
+
 // Chats a restart cut off go on, and what was waiting starts.
 await core.jobs.start()
 await holdLock(config.databaseUrl, SERVER_LOCK)
