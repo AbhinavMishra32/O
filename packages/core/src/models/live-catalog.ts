@@ -22,7 +22,7 @@
  * Built:   3.8
  */
 import { type DB, schema } from "@app/db"
-import { type Api, formatUserAgent, type Model, type Provider } from "@earendil-works/pi-ai"
+import { type Api, formatUserAgent, isModelType, type Model, type Provider } from "@earendil-works/pi-ai"
 import { builtinProviders, getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all"
 
 const PROVIDER_LIST_URL = "https://pi.dev/api/models/providers"
@@ -122,8 +122,13 @@ export class LiveCatalog {
     )
   }
 
+  /**
+   * Chat models only. pi.dev also sends classifiers, whatever we ask for, and one can have the
+   * same id as a chat model (gpt-6-luna is both). Checked here so lists saved earlier are covered.
+   */
   private liveModels(providerId: string): Model<Api>[] {
-    return this.lists.get(providerId)?.models ?? []
+    const models = this.lists.get(providerId)?.models ?? []
+    return models.filter((model) => isModelType(model, "chat"))
   }
 
   /** "" when nobody knows: those go last. */

@@ -87,6 +87,26 @@ describe("LiveCatalog", () => {
     expect(models.forUser("alice").getModel("openai", "gpt-4.1")).toBeDefined()
   })
 
+  it("keeps the chat model when a classifier has the same id", async () => {
+    const { start } = await setup((url, headers) => {
+      if (url.includes("/openai?")) {
+        const chat = { ...model("gpt-9", "GPT-9"), type: "chat" }
+        const classifiers = [
+          { ...chat, type: "classifier" },
+          { ...model("gpt-9-moderation", "GPT-9 Moderation"), type: "classifier" },
+        ]
+        return Response.json([chat, ...classifiers], { headers: PUBLISHED })
+      }
+      return online(url, headers)
+    })
+    const models = await start()
+    await models.saveApiKey("alice", "openai", "sk-openai-xyz98765")
+    await models.live.refresh()
+
+    expect(await names(models)).toEqual(["GPT-9"])
+    expect(models.forUser("alice").getModel("openai", "gpt-9")).toMatchObject({ type: "chat" })
+  })
+
   it("keeps a ChatGPT sign-in to the models ChatGPT runs now", async () => {
     const { db, start } = await setup(online)
     const models = await start()
