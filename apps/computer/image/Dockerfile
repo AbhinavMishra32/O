@@ -22,7 +22,9 @@ RUN apt-get update \
 # Chromium goes where Playwright looks by default, root's ~/.cache (the
 # program runs as root), so nothing has to point it there: E2B, for one,
 # doesn't pass a Dockerfile's ENV to the processes it starts.
+# And QuickJS, the sandbox the agent's code runs in (it loads its own .wasm).
 RUN npm install --prefix /opt/o --no-save playwright-core@1.63.0 \
+     quickjs-emscripten-core@0.32.0 @jitl/quickjs-wasmfile-release-sync@0.32.0 \
   && /opt/o/node_modules/.bin/playwright-core install --with-deps --no-shell chromium \
   && apt-get install -y --no-install-recommends \
      fonts-liberation fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \

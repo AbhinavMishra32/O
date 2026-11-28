@@ -33,7 +33,7 @@ serveComputer({
   token,
   home: HOME,
   cookies,
-  handlers: computerHandlers({ home: HOME, runAs: linuxUser("agent"), browser: { cookies } }),
+  handlers: computerHandlers({ home: HOME, runAs: linuxUser("agent"), browser: { cookies } }).handlers,
   onStatus: (status, welcome) => {
     if (status === "connected") {
       console.log(`Connected as ${welcome?.name ?? "this computer"}.`)
