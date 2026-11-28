@@ -4,10 +4,10 @@
  *
  *   // on a cloud computer (apps/computer)
  *   const cookies = new ServerCookies()
- *   serveComputer({ url, token, home, cookies, handlers: computerHandlers({ home, runAs: agent, browser: { cookies } }) })
+ *   serveComputer({ url, token, home, cookies, handlers: computerHandlers({ home, runAs: agent, browser: { cookies } }).handlers })
  *
  *   // in the desktop app on your Mac (5.8)
- *   serveComputer({ url, token, home, handlers: computerHandlers({ home, runAs: null, browser: null }), approve: askInTheApp })
+ *   serveComputer({ url, token, home, handlers: computerHandlers({ home, runAs: null, browser: null }).handlers, approve: askInTheApp })
  *
  * Each request:
  *
@@ -163,7 +163,7 @@ function helloFor(home: string, handlers: Handlers): ComputerHello {
   if (handlers["files.read"] !== undefined) {
     capabilities.push("files")
   }
-  if (handlers["browser.open"] !== undefined) {
+  if (handlers["browser.run"] !== undefined) {
     capabilities.push("browser")
   }
 

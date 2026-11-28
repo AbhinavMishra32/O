@@ -19,17 +19,21 @@
  *
  * Uses:    handler.ts, paths.ts, run-as.ts, node:fs
  * Used by: handlers/index.ts
- * Built:   5.5 · as the agent's user 5.6
+ * Built:   5.5 · as the agent's user 5.6 · uploads 5.7
  */
 import { mkdirSync, readdirSync, readFileSync, type Stats, statSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, extname, join } from "node:path"
 import type { FileEntry } from "@app/protocol"
+import type { ReadUpload } from "../browser/agent-page.ts"
 import { type Handler, HandlerError } from "../handler.ts"
 import { resolvePath } from "../paths.ts"
 import { asUser, type LinuxUser } from "../run-as.ts"
 
 /** The most a read returns. Bigger files are read in parts with the shell (head, sed -n). */
 export const MAX_READ_BYTES = 1_000_000
+
+/** The biggest file the browser uploads. */
+export const MAX_UPLOAD_BYTES = 50_000_000
 
 /** The most entries a list returns. */
 export const MAX_LIST_ENTRIES = 1000
@@ -71,6 +75,67 @@ export function fileHandlers(home: string, runAs: LinuxUser | null = null): File
       return { entries }
     },
   }
+}
+
+/**
+ * Reads the agent's files for the browser's uploads (setInputFiles), as the agent's user:
+ * relative paths start at home, and what the agent can't read can't be uploaded.
+ */
+export function uploadReader(home: string, runAs: LinuxUser | null): ReadUpload {
+  return (path) =>
+    asUser(runAs, () => {
+      const full = resolvePath(home, path)
+      let info: Stats
+      try {
+        info = statSync(full)
+      } catch (error) {
+        throw fileError(error, path)
+      }
+      if (info.isDirectory()) {
+        throw new HandlerError(`${path} is a folder: upload the files in it.`)
+      }
+      if (info.size > MAX_UPLOAD_BYTES) {
+        throw new HandlerError(`${path} is ${Math.round(info.size / 1_000_000)} MB, too big to upload.`)
+      }
+      let buffer: Buffer
+      try {
+        buffer = readFileSync(full)
+      } catch (error) {
+        throw fileError(error, path)
+      }
+      return { name: basename(full), mimeType: mimeTypeOf(full), buffer }
+    })
+}
+
+const MIME_TYPES: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".odt": "application/vnd.oasis.opendocument.text",
+  ".rtf": "application/rtf",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".html": "text/html",
+  ".json": "application/json",
+  ".zip": "application/zip",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".mp3": "audio/mpeg",
+}
+
+function mimeTypeOf(path: string): string {
+  return MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream"
 }
 
 /** Replaces oldText, which must appear exactly once. */
