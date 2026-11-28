@@ -5,6 +5,7 @@
 import type { AddressInfo } from "node:net"
 import {
   COMPUTER_CLOSE_UNAUTHORIZED,
+  COMPUTER_PROTOCOL_VERSION,
   type ComputerHello,
   type ComputerToServer,
   type ServerToComputer,
@@ -133,7 +134,12 @@ describe("the computer program", () => {
     const hello = await line.welcome()
 
     expect(line.authorization).toBe("Bearer secret-token")
-    expect(hello).toMatchObject({ type: "hello", protocol: 1, home: "/workspace", capabilities: ["shell"] })
+    expect(hello).toMatchObject({
+      type: "hello",
+      protocol: COMPUTER_PROTOCOL_VERSION,
+      home: "/workspace",
+      capabilities: ["shell"],
+    })
   })
 
   it("streams a request's output, then replies once", async () => {
