@@ -77,7 +77,7 @@ describe("toPiTool", () => {
       risk: "read",
       activity: () => ({ activity: "Looking", activityDone: "Looked" }),
       async run() {
-        return { text: "Here's your tab.", image: { data: "iVBORw0KGgo=", mimeType: "image/png" } }
+        return { text: "Here's your tab.", images: [{ data: "iVBORw0KGgo=", mimeType: "image/png" }] }
       },
     }
 

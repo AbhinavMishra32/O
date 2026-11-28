@@ -53,17 +53,17 @@ export interface ToolResult {
   /** The tool couldn't do it; `text` says why, and the model can try again. */
   isError?: boolean
   /**
-   * A picture for the model to look at, such as a screenshot (5.6). The
-   * model sees it during this run only: the saved message keeps the text, so
+   * Pictures for the model to look at, such as screenshots (5.6). The model
+   * sees them during this run only: the saved message keeps the text, so
    * screenshots don't pile up in the database or in later turns.
    */
-  image?: ToolImage
+  images?: ToolImage[]
 }
 
 export interface ToolImage {
   /** Base64. */
   data: string
-  mimeType: "image/png" | "image/jpeg"
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 }
 
 /**
