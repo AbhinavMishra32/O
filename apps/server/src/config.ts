@@ -44,7 +44,7 @@ export const config = {
 
   /**
    * How cloud computers are booted: "e2b" (cloud sandboxes), "docker" (containers on this
-   * machine, for self-hosting) or "none". Default: "e2b" when E2B_API_KEY is set, else "none".
+   * machine, for self-hosting), "local" (only a browser, on this machine) or "none". Default: "e2b" when E2B_API_KEY is set, else "none".
    */
   computerProvider: process.env.COMPUTER_PROVIDER ?? (process.env.E2B_API_KEY ? "e2b" : "none"),
 
@@ -65,6 +65,12 @@ export const config = {
    */
   computerServerUrl:
     process.env.COMPUTER_SERVER_URL ?? `ws://host.docker.internal:${port}/api/computers/connect`,
+
+  /** The program the "local" provider runs, which dials in from this same machine. */
+  localComputer: {
+    program: resolve(repoRoot, "apps/computer/src/local.ts"),
+    serverUrl: `ws://127.0.0.1:${port}/api/computers/connect`,
+  },
 }
 
 /** A comma-separated list, e.g. "http://localhost:5173, app://desktop". */

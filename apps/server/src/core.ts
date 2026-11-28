@@ -3,11 +3,12 @@
  * Routes call into it; it owns the database, the vault and pi.
  *
  * Cloud computers are booted by the provider the config names (Phase 5):
- * E2B sandboxes in the cloud, or Docker containers on this machine
- * (self-hosting). "none" turns them off.
+ * E2B sandboxes in the cloud, Docker containers on this machine
+ * (self-hosting), or only a browser on this machine ("local", for trying
+ * things out). "none" turns them off.
  */
 import { type CloudSetup, createCore } from "@app/core"
-import { DockerProvider, E2BProvider } from "@app/machines"
+import { DockerProvider, E2BProvider, LocalProvider } from "@app/machines"
 import { config } from "./config.ts"
 
 export const core = await createCore({
@@ -42,5 +43,14 @@ function cloudSetup(): CloudSetup | undefined {
       serverUrl: config.computerServerUrl,
     }
   }
-  throw new Error(`Unknown COMPUTER_PROVIDER "${config.computerProvider}". Use "e2b", "docker" or "none".`)
+  if (config.computerProvider === "local") {
+    return {
+      provider: new LocalProvider({ program: config.localComputer.program }),
+      serverUrl: config.localComputer.serverUrl,
+      browserOnly: true,
+    }
+  }
+  throw new Error(
+    `Unknown COMPUTER_PROVIDER "${config.computerProvider}". Use "e2b", "docker", "local" or "none".`,
+  )
 }

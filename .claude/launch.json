@@ -16,7 +16,7 @@
     {
       "name": "server",
       "runtimeExecutable": "env",
-      "runtimeArgs": ["DATA_DIR=.data", "pnpm", "--filter", "@app/server", "start"],
+      "runtimeArgs": ["DATA_DIR=.data", "COMPUTER_PROVIDER=local", "pnpm", "--filter", "@app/server", "start"],
       "port": 3000
     }
   ]
