@@ -46,7 +46,7 @@ async function setup() {
   const core = await createTestCore()
   const hub = new ComputerHub()
   const home = mkdtempSync(join(tmpdir(), "tools-home-"))
-  const handlers = computerHandlers({ home, runAs: null, browser: null })
+  const handlers = computerHandlers({ home, runAs: null, browser: null }).handlers
   const running = new Map<number, AbortController>()
 
   const provider = new InProcessProvider(async (token) => {

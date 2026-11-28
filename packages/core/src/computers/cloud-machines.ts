@@ -36,6 +36,8 @@ export interface CloudSetup {
   provider: MachineProvider
   /** Where a cloud computer dials in, as the machine sees it: ws://host.docker.internal:3000/api/computers/connect */
   serverUrl: string
+  /** Its computers have a browser and nothing else (the "local" provider): agents get no shell and no files. */
+  browserOnly?: boolean
 }
 
 /** How long a machine gets to boot and dial in. */

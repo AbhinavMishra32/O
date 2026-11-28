@@ -121,9 +121,12 @@ export async function createCore(options: CoreOptions): Promise<Core> {
   }
   if (options.computers) {
     const cloudComputer = new CloudComputer(machines, hub)
-    tools.push(createShellTool(cloudComputer))
-    tools.push(...createFileTools(cloudComputer))
-    tools.push(createBrowserTool(cloudComputer))
+    const hasFiles = options.computers.browserOnly !== true
+    if (hasFiles) {
+      tools.push(createShellTool(cloudComputer))
+      tools.push(...createFileTools(cloudComputer))
+    }
+    tools.push(createBrowserTool(cloudComputer, hasFiles))
   }
   tools.push(createCountdownTool())
   const runner = new Runner({
