@@ -57,7 +57,7 @@ afterAll(async () => {
 /** A computer that says it has a browser (the browser itself isn't needed here). */
 const withBrowser: Handlers = {
   ...echo,
-  "browser.open": async () => ({ width: 1280, height: 800, tabs: [], current: 0 }),
+  "browser.run": async () => ({ content: [] }),
 }
 
 const SIGNED_IN: BrowserCookie[] = [

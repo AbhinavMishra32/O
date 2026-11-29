@@ -1,5 +1,5 @@
 /**
- * GET /api/computers/cloud/browser/:agentId/view: an agent's browser, live.
+ * /api/chats/:chatId/browser: a chat's browser, live, and used by hand.
  * A real computer program dials into the real server; its browser.view sends
  * frames, and they arrive as Server-Sent Events. Closing the stream cancels
  * it on the computer.
@@ -14,7 +14,14 @@ import { type ApiCaller, app, core, signUp } from "./helpers.ts"
 
 const { acceptComputers, COMPUTER_PATH } = await import("../src/computer-socket.ts")
 
-const FRAME: BrowserFrame = { jpeg: "/9j/4AAQ", url: "https://example.com/", width: 1280, height: 800 }
+const FRAME: BrowserFrame = {
+  type: "frame",
+  tab: "t1",
+  jpeg: "/9j/4AAQ",
+  url: "https://example.com/",
+  width: 1280,
+  height: 800,
+}
 
 let server: Server
 let url: string
@@ -22,16 +29,30 @@ let sockets: ReturnType<typeof acceptComputers>
 let computer: ServedComputer | undefined
 /** Set when the computer's browser.view was cancelled. */
 let viewCancelled = false
+/** What else the computer was asked. */
+let asked: { method: string; params: unknown }[] = []
 
 /** A computer whose browser sends one frame, then waits until it's cancelled. */
 const browser: Handlers = {
-  "browser.open": async () => ({ width: 1280, height: 800, tabs: [], current: 0 }),
+  "browser.run": async () => ({ content: [] }),
+  "browser.input": note("browser.input"),
+  "browser.go": note("browser.go"),
+  "browser.save": note("browser.save"),
+  "browser.closeTab": note("browser.closeTab"),
+  "browser.closeSession": note("browser.closeSession"),
   "browser.view": async (_params, call) => {
     call.chunk(JSON.stringify(FRAME))
     await new Promise((resolve) => call.signal.addEventListener("abort", resolve))
     viewCancelled = true
     throw new Error("cancelled")
   },
+}
+
+function note(method: string) {
+  return async (params: unknown) => {
+    asked.push({ method, params })
+    return {}
+  }
 }
 
 beforeAll(async () => {
@@ -45,6 +66,7 @@ afterEach(() => {
   computer?.close()
   computer = undefined
   viewCancelled = false
+  asked = []
 })
 
 afterAll(async () => {
@@ -52,12 +74,13 @@ afterAll(async () => {
   await new Promise((resolve) => server.close(resolve))
 })
 
-/** A user with an agent. */
-async function userWithAgent(email: string) {
+/** A user with an agent and a chat. */
+async function userWithChat(email: string) {
   const caller = await signUp(email)
   const session = await (await caller("GET", "/api/auth/get-session")).json()
   const agent = await (await caller("POST", "/api/agents", { name: "Researcher" })).json()
-  return { caller, userId: session.user.id as string, agentId: agent.id as string }
+  const chat = await (await caller("POST", `/api/agents/${agent.id}/chats`)).json()
+  return { caller, userId: session.user.id as string, chatId: chat.id as string }
 }
 
 /** Connects the user's cloud computer, the way a booted machine would. */
@@ -101,12 +124,12 @@ async function firstData(response: Response): Promise<unknown> {
   }
 }
 
-describe("watching an agent's browser", () => {
+describe("a chat's browser", () => {
   it("streams the computer's frames, and stops the screencast when you close it", async () => {
-    const { caller, userId, agentId } = await userWithAgent("watcher@example.com")
+    const { caller, userId, chatId } = await userWithChat("watcher@example.com")
     await connectCloud(userId)
 
-    const response = await caller("GET", `/api/computers/cloud/browser/${agentId}/view`)
+    const response = await caller("GET", `/api/chats/${chatId}/browser`)
     expect(response.status).toBe(200)
     expect(response.headers.get("content-type")).toContain("text/event-stream")
 
@@ -115,17 +138,51 @@ describe("watching an agent's browser", () => {
   })
 
   it("says the computer is off instead of starting it", async () => {
-    const { caller, agentId } = await userWithAgent("off@example.com")
+    const { caller, chatId } = await userWithChat("off@example.com")
 
-    const response = await caller("GET", `/api/computers/cloud/browser/${agentId}/view`)
+    const response = await caller("GET", `/api/chats/${chatId}/browser`)
     expect(response.status).toBe(409)
   })
 
-  it("won't show someone else's agent", async () => {
-    const owner = await userWithAgent("owner@example.com")
+  it("won't show or hand over someone else's chat", async () => {
+    const owner = await userWithChat("owner@example.com")
     const other: ApiCaller = await signUp("other@example.com")
 
-    const response = await other("GET", `/api/computers/cloud/browser/${owner.agentId}/view`)
+    const response = await other("GET", `/api/chats/${owner.chatId}/browser`)
     expect(response.status).toBe(404)
+    const go = await other("POST", `/api/chats/${owner.chatId}/browser/go`, { back: true })
+    expect(go.status).toBe(404)
+  })
+
+  it("passes on what you do when you take it over, and only what a browser takes", async () => {
+    const { caller, userId, chatId } = await userWithChat("hands@example.com")
+    await connectCloud(userId)
+    const events = [
+      { type: "down", x: 10, y: 20, t: 1 },
+      { type: "text", text: "hello", t: 2 },
+    ]
+
+    expect((await caller("POST", `/api/chats/${chatId}/browser/input`, { events })).status).toBe(204)
+    expect((await caller("POST", `/api/chats/${chatId}/browser/go`, { url: "https://a.com" })).status).toBe(
+      204,
+    )
+    expect((await caller("POST", `/api/chats/${chatId}/browser/save`)).status).toBe(204)
+    expect((await caller("DELETE", `/api/chats/${chatId}/browser/tabs/t1`)).status).toBe(204)
+    expect(asked).toEqual([
+      { method: "browser.input", params: { session: chatId, events } },
+      { method: "browser.go", params: { session: chatId, url: "https://a.com" } },
+      { method: "browser.save", params: { session: chatId } },
+      { method: "browser.closeTab", params: { session: chatId, tab: "t1" } },
+    ])
+
+    const file = await caller("POST", `/api/chats/${chatId}/browser/go`, { url: "file:///etc/passwd" })
+    expect(file.status).toBe(400)
+  })
+
+  it("closes a deleted chat's browser", async () => {
+    const { caller, userId, chatId } = await userWithChat("deleter@example.com")
+    await connectCloud(userId)
+    expect((await caller("DELETE", `/api/chats/${chatId}`)).status).toBe(204)
+    await expect.poll(() => asked).toEqual([{ method: "browser.closeSession", params: { session: chatId } }])
   })
 })

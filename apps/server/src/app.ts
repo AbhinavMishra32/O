@@ -4,7 +4,7 @@
  * Every request passes through these steps, top to bottom:
  *
  *   1. CORS          only our own apps may call the API from a browser engine
- *   2. Public        health check, and Better Auth (sign up, sign in, sign out)
+ *   2. Public        health check, Better Auth (sign up, sign in, sign out), a live picture's "got it"
  *   3. requireUser   from here on, a signed-in user is required
  *   4. User routes   agents, memory, chats, computers, runs, the live stream,
  *                    providers, models, settings, subscription sign-in
@@ -19,6 +19,7 @@ import { handleError } from "./http/errors.ts"
 import { requireUser } from "./http/require-user.ts"
 import type { AppEnv } from "./http/types.ts"
 import { agentRoutes } from "./routes/agents.ts"
+import { browserRoutes, browserSeenRoute } from "./routes/browser.ts"
 import { agentChatRoutes, chatRoutes } from "./routes/chats.ts"
 import { computerRoutes } from "./routes/computers.ts"
 import { loginRoutes } from "./routes/logins.ts"
@@ -47,6 +48,8 @@ app.use(
 // 2. Public
 app.get("/api/health", (c) => c.json({ ok: true }))
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw))
+// A viewer's random id is its proof here (routes/browser.ts): it's said for every frame.
+app.route("/api/browser-seen", browserSeenRoute)
 
 // 3. Everything below needs a signed-in user
 app.use("/api/*", requireUser)
@@ -55,6 +58,7 @@ app.use("/api/*", requireUser)
 app.route("/api/agents/:agentId/chats", agentChatRoutes)
 app.route("/api/agents", agentRoutes)
 app.route("/api/memory", memoryRoutes)
+app.route("/api/chats/:chatId/browser", browserRoutes)
 app.route("/api/chats", chatRoutes)
 app.route("/api/computers", computerRoutes)
 app.route("/api/runs", runRoutes)

@@ -23,6 +23,7 @@ import { z } from "zod"
 import { core } from "../core.ts"
 import type { AppEnv } from "../http/types.ts"
 import { jsonBody } from "../http/validate.ts"
+import { closeBrowser } from "./browser.ts"
 
 /** Mounted at /api/agents/:agentId/chats */
 export const agentChatRoutes = new Hono<AppEnv>()
@@ -51,7 +52,13 @@ chatRoutes.patch("/:id", jsonBody(renameBody), async (c) => {
 })
 
 chatRoutes.delete("/:id", async (c) => {
-  await core.chats.remove(c.get("userId"), c.req.param("id"))
+  const userId = c.get("userId")
+  const chatId = c.req.param("id")
+  await core.chats.remove(userId, chatId)
+  // Its tabs go too, in the background: the chat is gone either way.
+  closeBrowser(userId, chatId).catch((error) =>
+    console.error("Couldn't close a deleted chat's browser:", error),
+  )
   return c.body(null, 204)
 })
 
