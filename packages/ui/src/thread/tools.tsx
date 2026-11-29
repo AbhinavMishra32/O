@@ -39,6 +39,7 @@ export function defineTool<TInput = unknown, TOutput = unknown>(tool: ToolDefini
 export type ToolKind =
   | "web-search"
   | "fetch"
+  | "browser"
   | "read"
   | "list"
   | "search"
@@ -73,6 +74,7 @@ type Inferred = {
  */
 const RULES: Array<[RegExp, Inferred]> = [
   [/^(web_?search|search_?web)/, { kind: "web-search", icon: IconSearch, verb: ["Searching the web", "Searched the web"] }],
+  [/^(browser|repl)/, { kind: "browser", icon: IconGlobe, verb: ["Using the browser", "Used the browser"] }],
   [/^(web_?fetch|fetch|http|browse|open_?url)/, { kind: "fetch", icon: IconGlobe, verb: ["Fetching", "Fetched"] }],
   [/^(read|view|cat|open)(_?file)?/, { kind: "read", icon: IconFile, verb: ["Reading", "Read"] }],
   [/^(list|ls|glob|find_?files)/, { kind: "list", icon: IconFolder, verb: ["Listing", "Listed"] }],

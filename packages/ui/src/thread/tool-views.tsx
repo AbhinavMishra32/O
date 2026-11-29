@@ -417,6 +417,16 @@ export function defaultToolView(kind: ToolKind, part: ToolPart, input: unknown, 
       const entries = Array.isArray(output) ? output : Array.isArray(result.entries) ? result.entries : Array.isArray(result.files) ? result.files : null
       return entries ? <Listing entries={entries as Array<Entry | string>} where={first(args, ["path", "directory", "dir", "pattern"])} /> : undefined
     }
+    case "browser": {
+      const code = first(args, ["code"])
+      if (!code) return undefined
+      return (
+        <div className="min-w-0 pt-2">
+          <Snippet code={code} language="javascript" />
+          {typeof output === "string" && <Lines body={output} />}
+        </div>
+      )
+    }
     case "run": {
       const command = first(args, ["command", "cmd", "script"])
       if (!command) return undefined
