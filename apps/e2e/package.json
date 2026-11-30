@@ -1,0 +1,20 @@
+{
+  "name": "@app/e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@app/computer": "workspace:*",
+    "@app/core": "workspace:*",
+    "@app/db": "workspace:*",
+    "@app/web": "workspace:*",
+    "@earendil-works/pi-ai": "^1.11.0",
+    "drizzle-orm": "^0.45.3",
+    "playwright-core": "1.63.0",
+    "vite": "^8.3.2",
+    "vitest": "^5.0.3"
+  }
+}
