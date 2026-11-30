@@ -8,6 +8,7 @@
  * sends a new token in the `set-auth-token` header, and we save it.
  */
 import type {
+  BrowserInput,
   CancelRunResult,
   ChatInfo,
   Message,
@@ -212,9 +213,33 @@ export class ApiClient {
     return this.openEvents("/api/stream", headers, signal)
   }
 
-  /** An agent's browser, live (5.7): each event is one BrowserFrame. 409 when the computer is off. */
-  async watchBrowser(agentId: string, signal: AbortSignal): Promise<Response> {
-    return this.openEvents(`/api/computers/cloud/browser/${encodeURIComponent(agentId)}/view`, {}, signal)
+  /** A chat's browser, live (5.7): each event is one BrowserViewEvent. 409 when it's off. `viewer`: a random id. */
+  async watchBrowser(chatId: string, viewer: string, signal: AbortSignal): Promise<Response> {
+    return this.openEvents(`${chatPath(chatId)}/browser?viewer=${viewer}`, {}, signal)
+  }
+
+  /** This viewer got that frame: the next may come. */
+  async browserSeen(viewer: string, frame: number) {
+    await this.send("POST", "/api/browser-seen", { viewer, frame })
+  }
+
+  async closeBrowserTab(chatId: string, tabId: string) {
+    await this.send("DELETE", `${chatPath(chatId)}/browser/tabs/${encodeURIComponent(tabId)}`)
+  }
+
+  /** What you did on the chat's browser, having taken it over. */
+  async browserInput(chatId: string, events: BrowserInput[]) {
+    await this.send("POST", `${chatPath(chatId)}/browser/input`, { events })
+  }
+
+  /** You going somewhere on the chat's browser. */
+  async browserGo(chatId: string, to: { url: string } | { back: true }) {
+    await this.send("POST", `${chatPath(chatId)}/browser/go`, to)
+  }
+
+  /** You hand the chat's browser back: its sign-ins are kept. */
+  async browserSave(chatId: string) {
+    await this.send("POST", `${chatPath(chatId)}/browser/save`)
   }
 
   /** Opens a Server-Sent Events stream with fetch, which (unlike EventSource) can send the token. */

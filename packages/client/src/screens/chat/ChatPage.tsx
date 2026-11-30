@@ -11,32 +11,26 @@
  *   │ Settings   │   composer                   │
  *   └────────────┴──────────────────────────────┘
  *
- * While the agent works with a browser open, a small live window of it sits
- * under the reply (5.7); clicking it opens it big.
+ * Once the agent has a page open, its browser sits beside the chat, live, with
+ * its cursor (5.7), or under the reply when there's no room. Clicking it opens
+ * it big, where you can take it over.
  *
  * What you send while the agent works waits in the composer until it reads it:
  * at its next step, or after this reply (3.7). Stop puts it back in the field.
  *
- * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts, WaitingMessages.tsx,
- *          @app/ui/thread (AgentThread), @app/ui (BrowserWindow, Dialog)
+ * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts,
+ *          AgentBrowser.tsx, WaitingMessages.tsx,
+ *          @app/ui/thread (AgentThread)
  * Built:   3.6 · the live browser 5.7 · waiting messages 3.7
  */
 import type { QueuedDelivery, QueuedMessageInfo } from "@app/protocol"
-import {
-  Alert,
-  AlertDescription,
-  BrowserWindow,
-  Button,
-  cn,
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@app/ui"
+import { Alert, AlertDescription, Button, cn } from "@app/ui"
 import { AgentThread } from "@app/ui/thread"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { useClient } from "../../lib/context.tsx"
 import { useAgent } from "../agent/use-agent.ts"
+import { AgentBrowser, hasScreen } from "./AgentBrowser.tsx"
 import { useBrowserView } from "./use-browser-view.ts"
 import { useChatThread } from "./use-chat-thread.ts"
 import { useActiveRuns, useChats } from "./use-chats.ts"
@@ -113,7 +107,13 @@ function ChatList({ agentId, selectedChatId }: { agentId: string; selectedChatId
 }
 
 function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
+  const client = useClient()
+  const agent = useAgent(agentId)
   const chat = useChatThread(chatId)
+  /** You have the agent's browser. */
+  const [taken, setTaken] = useState(false)
+  const view = useBrowserView(chatId, chat.working || taken)
+  const wide = useWide()
   const [draft, setDraft] = useState("")
   /** While the agent works: does what you send reach it now, or after this reply? */
   const [delivery, setDelivery] = useState<QueuedDelivery>("steer")
@@ -136,7 +136,37 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
     }
   }
 
-  return (
+  /** The agent stops: two hands on one mouse only get in each other's way. */
+  async function takeBrowser() {
+    if (chat.working) {
+      putBack(await chat.stop())
+    }
+    setTaken(true)
+  }
+
+  async function releaseBrowser(goOn: boolean) {
+    try {
+      await client.browserSave(chatId)
+    } finally {
+      setTaken(false)
+    }
+    if (goOn) {
+      await chat.send(HANDED_BACK, "steer")
+    }
+  }
+
+  const browser = hasScreen(view) && (
+    <AgentBrowser
+      chatId={chatId}
+      agent={{ id: agentId, name: agent.data?.name ?? "Agent" }}
+      view={view}
+      taken={taken}
+      onTake={takeBrowser}
+      onRelease={releaseBrowser}
+    />
+  )
+
+  const thread = (
     <AgentThread
       className="h-full"
       messages={chat.messages}
@@ -158,14 +188,28 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
       }}
       footer={
         <>
-          <LiveBrowser agentId={agentId} working={chat.working} />
+          {!wide && browser && <div className="max-w-md">{browser}</div>}
           {chat.cutOff && <p className="text-ui text-muted-foreground">{chat.cutOff}</p>}
           {chat.error && <ErrorNote message={chat.error} />}
         </>
       }
     />
   )
+
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="min-w-0 flex-1">{thread}</div>
+      {wide && browser && (
+        <aside className="w-[clamp(20rem,30vw,30rem)] shrink-0 overflow-y-auto p-4 animate-in duration-300 fade-in-0 slide-in-from-right-4">
+          {browser}
+        </aside>
+      )}
+    </div>
+  )
 }
+
+/** What the agent hears when you hand its browser back. */
+const HANDED_BACK = "I'm done in the browser. Go on from where it is now."
 
 const DELIVERY_HINTS: Record<QueuedDelivery, string> = {
   steer: "The agent reads this at its next step",
@@ -193,38 +237,16 @@ function DeliveryPicker({
   )
 }
 
-/**
- * The agent's browser while it works, in a small window under the reply
- * (like Hark's). Click it to watch it big. It's there only while the agent
- * is working and has a browser open.
- */
-function LiveBrowser({ agentId, working }: { agentId: string; working: boolean }) {
-  const frame = useBrowserView(agentId, working)
-  const [big, setBig] = useState(false)
-
-  if (frame === null) {
-    return null
-  }
-
-  const src = `data:image/jpeg;base64,${frame.jpeg}`
-  return (
-    <>
-      <BrowserWindow
-        className="w-80"
-        src={src}
-        url={frame.url}
-        width={frame.width}
-        height={frame.height}
-        live
-        onClick={() => setBig(true)}
-      />
-      <Dialog open={big} onOpenChange={setBig}>
-        <DialogContent className="sm:max-w-5xl">
-          <DialogTitle>The agent's browser</DialogTitle>
-          <BrowserWindow src={src} url={frame.url} width={frame.width} height={frame.height} live />
-        </DialogContent>
-      </Dialog>
-    </>
+/** Whether there's room for the browser beside the chat. */
+function useWide(): boolean {
+  const query = "(min-width: 1100px)"
+  return useSyncExternalStore(
+    (changed) => {
+      const media = window.matchMedia(query)
+      media.addEventListener("change", changed)
+      return () => media.removeEventListener("change", changed)
+    },
+    () => window.matchMedia(query).matches,
   )
 }
 
