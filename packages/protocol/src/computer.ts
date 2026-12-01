@@ -136,7 +136,8 @@ export interface ComputerMethods {
    * Runs the agent's JavaScript in its chat's REPL: Playwright-style code with
    * `page`, `snapshot(page)`, `openTab`, `display` and the rest. Each chat
    * (session) has its own browser, tabs and REPL scope; the cookies (sign-ins)
-   * are shared by all of them.
+   * are shared by all of them. Chunks are what the code touches, each a
+   * BrowserTouch as JSON.
    */
   "browser.run": {
     params: { session: string; code: string }
@@ -229,6 +230,59 @@ export interface BrowserPointer {
   label?: string
   /** For scroll: how far, down positive. */
   deltaY?: number
+}
+
+/**
+ * One thing the agent touched on a page, for the chat to show inside its step: each chunk of a browser.run is one, as
+ * JSON. The same id comes again when there's more to show (the picture after).
+ */
+export interface BrowserTouch {
+  /** Counts up from 1 within a call. */
+  id: number
+  /** read: it took in what the page says. */
+  kind: BrowserPointer["kind"] | "read"
+  /** The element's name: "Search Wikipedia". */
+  name?: string
+  /** What was typed (a password's as dots), the key pressed, or the address gone to. */
+  text?: string
+  /** For go: the first address of a tab that was only just opened. One that's open already just goes on to its next page. */
+  fresh?: boolean
+  /** The site it's on: "en.wikipedia.org". */
+  site: string
+  /** The element, cut out of the page just before: a JPEG, base64, and the size it has on the page (it's sharper than that). */
+  picture?: { jpeg: string; width: number; height: number }
+  /**
+   * The page around it, wider and at the page's own sharpness, for behind the element; x and y are where `picture` is
+   * in it. Going to an address has only this: the page it came to.
+   */
+  around?: {
+    jpeg: string
+    width: number
+    height: number
+    x: number
+    y: number
+    /** Which page, and where on all of it: the next touch on the same one is a move across it. */
+    page?: { url: string; x: number; y: number }
+  }
+  /**
+   * The way there, when the page was scrolled to it: the window at each stop, first to last. `top` is how far under the
+   * top of `around` it lies (above it: less than 0); they're as wide as `around`.
+   */
+  scroll?: { jpeg: string; top: number; height: number }[]
+  /** How the element is drawn: its corners, and what's behind it when it's only words (a link). */
+  look?: { radius: number; plain: boolean; ground: string }
+  /** For read: the lines in view, top to bottom, where they are in `around`, and how many words there were in all. */
+  lines?: { x: number; y: number; width: number; height: number }[]
+  words?: number
+  /**
+   * When it's on another tab than the last touch, or tabs came or went: the tabs as they were and are now, in order,
+   * and which it was on and is on.
+   */
+  tabs?: { list: (BrowserTab & { state?: "opened" | "closed" })[]; from: string; to: string }
+  /** The same piece of page just after, when it's still there and looks different. */
+  after?: string
+  /** Where the element is in the picture. */
+  box?: { x: number; y: number; width: number; height: number }
 }
 
 export interface BrowserTabsEvent {
