@@ -93,6 +93,15 @@ export interface ToolOutput {
 /** A running tool's output, live. AG-UI's CUSTOM event, named "tool.output". */
 export type ToolOutputEvent = CustomEvent & { name: "tool.output"; value: ToolOutput }
 
+/** What a running tool shows besides text, by key: a key that comes again replaces what it had. */
+export interface ToolShown {
+  toolCallId: string
+  shown: Record<string, unknown>
+}
+
+/** What a running tool shows, live. AG-UI's CUSTOM event, named "tool.shown". Saved in its message's metadata.shown. */
+export type ToolShownEvent = CustomEvent & { name: "tool.shown"; value: ToolShown }
+
 /** The name of the CUSTOM event that takes away what a reply was still writing. */
 export const STEER_CUT_EVENT = "steer.cut"
 
@@ -115,6 +124,7 @@ export type LiveEventData =
   | ToolCallEndEvent
   | ToolActivityEvent
   | ToolOutputEvent
+  | ToolShownEvent
   | SteerCutEvent
 
 /** Which chat and run an event belongs to. Every event has these. */
