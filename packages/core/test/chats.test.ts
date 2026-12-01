@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { MAX_TITLE_LENGTH } from "../src/chat/chat-service.ts"
+import { MAX_TITLE_LENGTH, titleFrom } from "../src/chat/chat-service.ts"
 import { createTestCore } from "./helpers.ts"
 
 async function setup() {
@@ -88,5 +88,17 @@ describe("chats", () => {
     await expect(core.chats.remove("bob", chat.id)).rejects.toThrow("Chat not found")
 
     expect((await core.chats.get("alice", chat.id)).title).toBe("New chat")
+  })
+})
+
+describe("a chat's name from its first message", () => {
+  it("is the first line with words in it, cut at a word", () => {
+    expect(titleFrom("Buy the blue mug")).toBe("Buy the blue mug")
+    expect(titleFrom("\n\n  Plan   a trip \nto Rome")).toBe("Plan a trip")
+    expect(titleFrom("Compare the three cheapest flights from Berlin to Lisbon, then book one")).toBe(
+      "Compare the three cheapest flights from Berlin to Lisbon…",
+    )
+    expect(titleFrom(`https://example.com/${"a".repeat(200)}`)).toHaveLength(61)
+    expect(titleFrom(" \n ")).toBeNull()
   })
 })

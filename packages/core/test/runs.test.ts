@@ -31,6 +31,19 @@ describe("sending a message", () => {
     expect(eventTypes(await core.events.after("alice", 0))).toEqual(["message.completed", "run.queued"])
   })
 
+  it("names a new chat after the first message, and leaves a name alone after that", async () => {
+    const { core, runs, agentId, chatId } = await setup()
+
+    await runs.enqueue("alice", chatId, "\n  What's   new in AI?\nAnd in chips?", "client-1")
+    await runs.enqueue("alice", chatId, "Something else", "client-2")
+    expect((await core.chats.get("alice", chatId)).title).toBe("What's new in AI?")
+
+    const named = await core.chats.create("alice", agentId)
+    await core.chats.rename("alice", named.id, "Papers")
+    await runs.enqueue("alice", named.id, "Find me a paper", "client-3")
+    expect((await core.chats.get("alice", named.id)).title).toBe("Papers")
+  })
+
   it("queues the same message only once, however often it's sent", async () => {
     const { core, runs, chatId } = await setup()
 

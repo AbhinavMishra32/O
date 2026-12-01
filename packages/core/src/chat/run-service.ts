@@ -107,6 +107,9 @@ export class RunService {
         tx,
       )
       await this.chats.touch(chatId, tx)
+      if (typeof message.content === "string") {
+        await this.chats.nameAfter(chatId, message.content, tx)
+      }
       return stored
     })
     if (messageEvent === null) {

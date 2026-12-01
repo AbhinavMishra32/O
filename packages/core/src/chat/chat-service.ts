@@ -24,8 +24,11 @@ import type { EventLog } from "./event-log.ts"
 
 export const MAX_TITLE_LENGTH = 100
 
-/** Every chat starts with this; renaming it (by you, or automatically later) is up to you. */
+/** Every chat starts with this. Your first message names it (nameAfter), and you can rename it. */
 const NEW_CHAT_TITLE = "New chat"
+
+/** As long as a name reads well in a list. */
+const AUTO_TITLE_LENGTH = 60
 
 const table = schema.chat
 
@@ -99,6 +102,17 @@ export class ChatService {
     await tx.update(table).set({ updatedAt: new Date() }).where(eq(table.id, chatId))
   }
 
+  /** Names a chat that has no name yet after what was said in it. A name you gave it stays. */
+  async nameAfter(chatId: string, said: string, tx: DB | Tx = this.db): Promise<void> {
+    const title = titleFrom(said)
+    if (title !== null) {
+      await tx
+        .update(table)
+        .set({ title })
+        .where(and(eq(table.id, chatId), eq(table.title, NEW_CHAT_TITLE)))
+    }
+  }
+
   /**
    * Throws "not found" unless the chat exists and belongs to this user.
    * RunService calls this before queueing a message.
@@ -122,6 +136,24 @@ export class ChatService {
     }
     return row
   }
+}
+
+/** A chat's name from its first message: its first line, cut at a word. Null when there are no words in it. */
+export function titleFrom(said: string): string | null {
+  const line = said
+    .split("\n")
+    .map((text) => text.trim().replace(/\s+/g, " "))
+    .find((text) => text !== "")
+  if (line === undefined) {
+    return null
+  }
+  if (line.length <= AUTO_TITLE_LENGTH) {
+    return line
+  }
+  const cut = line.slice(0, AUTO_TITLE_LENGTH)
+  const lastSpace = cut.lastIndexOf(" ")
+  // One very long word (a link) is cut where it is.
+  return `${(lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(/[\s,.;:]+$/, "")}…`
 }
 
 function cleanChatTitle(title: string): string {
