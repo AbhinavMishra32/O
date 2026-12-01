@@ -39,7 +39,7 @@ import type { BlockingOptions, Tab } from "browserheap"
 import type { Page } from "playwright-core"
 import type { ReadUpload } from "../browser/agent-page.ts"
 import { watchPointer } from "../browser/pointer.ts"
-import { BrowserSessions, currentTab, TAB_HEIGHT, TAB_WIDTH } from "../browser/sessions.ts"
+import { BrowserSessions, currentTab, TAB_HEIGHT, TAB_WIDTH, tabsOf } from "../browser/sessions.ts"
 import type { Handler, HandlerCall } from "../handler.ts"
 import { HandlerError } from "../handler.ts"
 import type { CookieStore } from "../server-cookies.ts"
@@ -170,7 +170,7 @@ export function browserHandlers(options: BrowserOptions): {
 
   const handlers: BrowserHandlers = {
     "browser.run": async ({ session, code }, call) => {
-      return sessions.run(session, code, call.signal)
+      return sessions.run(session, code, call.signal, (touch) => call.chunk(JSON.stringify(touch)))
     },
 
     "browser.view": async ({ session }, call) => {
@@ -309,24 +309,6 @@ async function takeStill(
   } catch {
     // Closed, or still loading past the time limit: the next check tries again.
   }
-}
-
-/** Each tab's id, address and title. A sleeping tab answers with what it had when it went to sleep. */
-async function tabsOf(open: readonly Tab[]): Promise<BrowserTab[]> {
-  const tabs: BrowserTab[] = []
-  for (const each of open) {
-    let title = each.saved?.title ?? ""
-    const page = each.livePage
-    if (page !== null) {
-      try {
-        title = await page.title()
-      } catch {
-        // Mid-navigation: no title yet.
-      }
-    }
-    tabs.push({ id: each.id, url: page?.url() ?? each.url, title })
-  }
-  return tabs
 }
 
 /** Chrome's screencast of one tab: a JPEG each time the page changes, to every viewer. */
