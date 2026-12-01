@@ -149,11 +149,12 @@ Creates the files below with their header comments and types. Bodies throw "not 
 ```text
 packages/protocol/src/computer.ts    the computer protocol: hello, welcome, request, chunk, reply, cancel;
                                      ComputerMethods: shell.run, files.read/write/edit/list,
-                                     browser.open/capture/act/view; BrowserAction     built 5.2, 5.5–5.7
+                                     browser.run/view/input/go/…; BrowserPointer      built 5.2, 5.5–5.7
 
 packages/machines/                   (new) swap point #2
   src/provider.ts                    MachineProvider, MachineSpec, MachineInfo, MachineState
   src/docker.ts                      DockerProvider                                   built 5.4
+  src/local.ts                       LocalProvider: only a browser, on this machine   built 5.7
   src/index.ts
 
 packages/computer/                   (new) the computer program
@@ -163,10 +164,12 @@ packages/computer/                   (new) the computer program
   src/handlers/shell.ts              shell.run                                        built 5.5
   src/handlers/files.ts              files.*                                          built 5.5
   src/handlers/browser.ts            browser.*                                        built 5.6, 5.7
+  src/browser/                       the REPL, snapshots, tabs, take-over             built 5.7
   src/index.ts
 
 apps/computer/                       (new) on a cloud computer
   src/main.ts                        reads O_SERVER_URL, O_COMPUTER_TOKEN; serveComputer
+  src/local.ts                       the same, on your own machine: only a browser
 ```
 
 Each substep adds its own core and server files (the table, the hub, the service, the tools, the routes) as it's built.
@@ -855,6 +858,8 @@ The run found two things, both fixed:
 
 ## 5.6 — Browser
 
+> **Changed in 5.7.** The agent now drives its browser by writing code (`browser({ title, code })`), and each **chat** has its own browser. The actions by coordinates described here, and `browser.open/act/capture`, are gone. The cookie jar works as described.
+
 ### What it does
 
 Agents can now use websites the way a person does. Each agent has **its own browser** on the cloud computer, with its own tabs. The new `browser` tool can:
@@ -1133,58 +1138,75 @@ Built in two parts: **the live view** (below), then take over and hand back.
 
 ### What it does
 
-While an agent works with a browser open, its chat shows a small live window of that browser under the reply, like Hark's. The window has the page's address and a "Live" mark. Click it and it opens big. When the agent finishes, the window goes away.
+An agent uses websites, and you watch it do it. Its browser sits beside the chat, live, with **the agent's own cursor**: it glides to what it's about to click, ripples when it lands, and shows what it types. Click the browser and it opens big, with every tab. **Take over** stops the agent and gives you its page, to sign in or finish a check only a person can. **Hand back** keeps the sign-in and tells the agent to go on.
 
-### The architecture, in plain words
+You can try all of it on your own machine, with no Docker and no E2B account:
 
-Nothing new travels on its own path: a frame rides the same request, chunk and cancel that `shell` output has used since 5.3.
+```sh
+COMPUTER_PROVIDER=local pnpm dev:web
+```
+
+### The agent writes code
+
+The `browser` tool takes JavaScript, in the style of Playwright, instead of clicks by coordinates:
+
+```js
+await openTab("news.ycombinator.com")
+const s1 = await snapshot(page)
+console.log(s1.tree)
+```
+
+- **A page is read as text.** `snapshot(page)` is a compact tree of what's on the page with ref IDs (`e12`), which `page.locator("e12")` takes. After an action, `diff` is only what changed. That's far fewer tokens than a screenshot each time, and it works with models that can't see.
+- **It runs in a sandbox.** The code runs in QuickJS (`browser/repl.ts`), next to the browser: no Node, no files, no network of its own, only `page` and the few functions it's given. Variables stay from call to call.
+- **It opens web addresses only.** Never `file:` or the browser's own pages: on your machine that would read your files, and in the cloud the program's.
+- **Each chat has its own browser**, with its own tabs. The cookie jar is still shared by all of them.
+
+### Watching
 
 ```
 chat open, agent working
-  → app: GET /api/computers/cloud/browser/:agentId/view        (SSE, use-browser-view.ts)
-    → server: hub.request("browser.view", { agent }, { onChunk, signal })
-      → computer: browser.view                                  (handlers/browser.ts)
-           Chrome's screencast of the agent's current tab: a JPEG each time the page changes
-      ← chunk { data: BrowserFrame as JSON }                    (over the computer's WebSocket)
-    ← SSE data: BrowserFrame                                    (each chunk, as it is)
-  ← the window shows the newest frame
-agent done, or chat closed
-  → the app closes the stream → the signal aborts → cancel { id } → the screencast stops
+  → app: GET /api/chats/:chatId/browser?viewer=…              (SSE, use-browser-view.ts)
+    → server: hub.request("browser.view", { session })         (routes/browser.ts)
+      → computer: tabs when they change, a JPEG each time the page changes,
+                  a pointer event just before each thing the agent does
+  ← the app plays them in order (view-player.ts)
 ```
 
-- **One screencast per agent, shared.** Two devices watching one agent get the same frames. The screencast starts with the first viewer and stops when the last one leaves. A viewer who joins while the page is still gets the latest frame at once.
-- **It follows the agent.** Every 250 ms it checks which tab the agent is on; when that changes, the screencast moves to the new tab. While the agent has no browser, it waits.
-- **Watching never starts the computer.** If it's off, the route says 409, and the app looks again every 2 s (it's probably starting).
-- **Frames only on change.** Chrome sends a frame when the page changes, so a still page costs nothing. JPEG at quality 60, 1280×800.
-- **The newest frame wins.** A frame goes out only while less than 64 KB is still unsent on the computer's line (`call.unsentBytes()`, the WebSocket's `bufferedAmount`); otherwise it waits, and a newer one replaces it. On a slow link you get fewer frames, never old ones. (Without this, a moving page sends ~14–40 frames a second of ~35 KB, they queue on a slow tunnel, and the view falls further and further behind.)
+- **The cursor is drawn by the app**, over the picture. It's never in the page, so the agent's own screenshots don't have it.
+- **Events are played at a pace a person can follow.** An agent fills in a field and presses Enter within a blink. Each action gets the time it takes to watch, and pictures wait their turn, so a result never shows before its cause. When it falls 2.5 s behind, it hurries.
+- **A slow line gets fewer pictures, never old ones.** The app says which picture it got; only two are ever on their way.
+- **Watching never starts the computer.** If it's off, the route says 409 and the app asks again.
 
-### The ideas in there
+### Taking over
 
-- **Reuse the request, don't add a channel.** A live view is a request whose answer never ends: chunks until cancel. The hub already does that, with Stop.
-- **Playwright's screencast, not raw CDP.** `page.screencast.start({ onFrame })` (Playwright 1.63) wraps Chrome's `Page.startScreencast` and its acks.
-- **The viewer decides when to watch.** The server doesn't push frames to everyone; an open stream is a viewer, and closing it is leaving.
+What you do is sent in small batches with its times, and played on the page at the pace you did it (`browser/take-over.ts`), so dragging works. What you type goes to the page and nowhere else: it isn't saved, and the agent doesn't see it. The agent is told never to type passwords, codes or card numbers, and to ask you to take over.
+
+### The local browser
+
+`COMPUTER_PROVIDER=local` starts `apps/computer/src/local.ts` next to the server, in a process of its own. It uses a browser that's already there (Chrome, Chromium, or Playwright's), headless, with an empty profile, so it never sees your own tabs or sign-ins.
+
+- **Only a browser: no shell and no files.** There's no virtual machine around it, so the agent isn't offered those tools.
+- **It can reach what your machine can**, `localhost` and your home network included. That's what makes it good for trying your own sites. It isn't for a server other people use.
 
 ### Tests
 
-- [computer/test/browser-view.test.ts](../packages/computer/test/browser-view.test.ts), on a real Chromium (skipped where there isn't one):
-  - frames arrive as the page changes, and the request ends "cancelled" when the viewer leaves;
-  - the view follows the agent to a new tab;
-  - a second viewer gets the page at once.
-  - on a backed-up line, nothing is sent, then only the newest frame.
-- [server/test/browser-view.test.ts](../apps/server/test/browser-view.test.ts), with a real program dialling the real server:
-  - the computer's frames arrive as SSE, and closing the stream cancels `browser.view` on the computer;
-  - 409 when the computer is off;
-  - 404 for someone else's agent.
+| File | What it checks |
+|---|---|
+| `packages/computer/test/browser-*.test.ts` | A real browser: snapshots, acting on refs, the sandbox, no `file:`, uploads, tabs, frames, the pointer, hidden passwords |
+| `packages/computer/test/take-over.test.ts` | A drag lands as a drag, at the pace it was made |
+| `packages/machines/test/local.test.ts` | Started, stopped, why it couldn't start, no keys handed on |
+| `packages/core/test/browser-tool.test.ts` | What the model reads back |
+| `packages/client/test/view-player.test.ts` | Order, pace, catching up |
+| `apps/server/test/browser-view.test.ts` | The routes, and that other people's chats are out of reach |
+| `apps/e2e/test/browser.test.ts` | **All of it at once**: the web app, the server, a local browser and a small shop. Only the model is scripted. The cursor glides, the shop gets the order, and you sign in by taking over |
 
 ### Reading order
 
-1. [packages/protocol/src/computer.ts](../packages/protocol/src/computer.ts): `browser.view` and `BrowserFrame`.
-2. [packages/computer/src/handlers/browser.ts](../packages/computer/src/handlers/browser.ts): the `browser.view` handler, `castWhileWatched`, `startCasting`.
-3. [apps/server/src/routes/computers.ts](../apps/server/src/routes/computers.ts): the view route.
-4. [packages/client/src/screens/chat/use-browser-view.ts](../packages/client/src/screens/chat/use-browser-view.ts), then `LiveBrowser` in [ChatPage.tsx](../packages/client/src/screens/chat/ChatPage.tsx).
-5. `BrowserWindow` in Opaline (`packages/ui/src/components/browser-window.tsx`).
-6. The tests.
+1. `packages/core/src/tools/browser-tool.ts`: what the agent is told, and what comes back.
+2. `packages/computer/src/browser/repl.ts`, then `sessions.ts`, `agent-page.ts`, `snapshot.ts`.
+3. `packages/computer/src/handlers/browser.ts`: the live view.
+4. `packages/client/src/screens/chat/`: `use-browser-view.ts`, `view-player.ts`, `AgentCursor.tsx`, `AgentBrowser.tsx`, `TakeOver.tsx`.
 
 ### What's next
 
-**Take over and hand back.** You click into the window and use the page yourself (passwords, 2FA, CAPTCHAs, payments) while the agent waits, then hand it back.
+**5.8 Your Mac.** The desktop app answers shell and file requests, with your approval for each.

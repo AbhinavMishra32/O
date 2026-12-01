@@ -69,7 +69,7 @@ An agent is a **definition**, stored in the server's database: the same shape as
 ### 2. Computer
 Where agents do their work: shell, files, and a browser. Modelled on Grok Bot and Meta Muse ([Phase 5](docs/phase-5-computers.md)).
 
-- **Owned by the user.** One cloud computer per user, shared by all their agents (each agent gets its own browser; they share one cookie jar, so a sign-in counts for all), plus their desktops. Nobody else's agents can reach them.
+- **Owned by the user.** One cloud computer per user, shared by all their agents (each chat gets its own browser; they share one cookie jar, so a sign-in counts for all), plus their desktops. Nobody else's agents can reach them.
 - Every computer runs the same **computer program** (`packages/computer`): on the cloud computer it's `apps/computer`, on your Mac it runs inside the desktop app.
 - It **dials out** to the server over WebSocket (works behind NAT / firewalls), says what it can do (`shell`, `files`, `browser`), and answers requests.
 - **The cloud computer is the sandbox**: a VM with a persistent disk, stopped when idle and started on the next tool call. A **machine provider** boots it.
@@ -245,7 +245,7 @@ src/types.ts                ToolDef { name, description, params (TypeBox), risk,
                             ctx = { agent, computer, sendEvent, signal }
 src/computer/shell.ts       shell: runs a command on the agent's computer, streams output (built in core/tools/shell-tool.ts, 5.5)
 src/computer/files.ts       read_file, write_file, edit_file, list_dir (built in core/tools/file-tools.ts, 5.5)
-src/computer/browser.ts     browser: the agent's own browser and tabs, sign-ins shared, each action ends with a screenshot (built in core/tools/browser-tool.ts, 5.6)
+src/computer/browser.ts     browser: the chat's own browser and tabs, driven by code, sign-ins shared (built in core/tools/browser-tool.ts, 5.6, 5.7)
 src/agent/memory.ts         memory: view / create / str_replace / insert / delete / rename on the agent's memory store
 src/agent/skills.ts         skill_list / skill_read / skill_write
 src/agent/messaging.ts      send_message(to, text), list_agents, post_to_group(chatId, text)
@@ -265,7 +265,7 @@ src/index.ts        exports; the cloud provider (Daytona) joins in 5.4
 src/serve.ts        serveComputer: connect, answer requests (approve first, on your Mac)
 src/connection.ts   the WebSocket to the server: hello, reconnect with backoff
 src/handler.ts      Handler, HandlerError
-src/handlers/       shell.ts, files.ts, browser.ts (one Chromium, a browser context per agent, Playwright);
+src/handlers/       shell.ts, files.ts, browser.ts (one Chromium, a browser context per chat; src/browser/ has the REPL);
                     index.ts picks them (computerHandlers)
 src/cookie-jar.ts   what changed in a browser's cookies, to share it with the other agents' browsers
 src/server-cookies.ts the cookie jar's home on the server: loaded from welcome, saved with cookies { … }
