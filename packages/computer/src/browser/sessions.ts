@@ -39,13 +39,13 @@
  * What a site's check or sign-in loads (Cloudflare's, Google's, hCaptcha's…)
  * is never blocked as an ad or tracker (isChallenge).
  *
- * Uses:    browserheap, playwright-core, browser/repl.ts, agent-page.ts, snapshot.ts,
+ * Uses:    browserheap, playwright-core, browser/repl.ts, agent-page.ts, snapshot.ts, touches.ts,
  *          cookie-jar.ts, server-cookies.ts (CookieStore), async-mutex
  * Used by: handlers/browser.ts
  * Built:   5.6 · on browserheap (sleeping tabs, blocking)
  */
 
-import type { BrowserCookie, BrowserInput } from "@app/protocol"
+import type { BrowserCookie, BrowserInput, BrowserTab, BrowserTouch } from "@app/protocol"
 import { Mutex } from "async-mutex"
 import { type AgentBrowser, type BlockingOptions, launch, type Tab } from "browserheap"
 import { type Browser, type Cookie, chromium, type Page } from "playwright-core"
@@ -62,6 +62,7 @@ import { watchNotices } from "./notices.ts"
 import { Repl, type ReplResult } from "./repl.ts"
 import { ensureWorld, registerRefSelector } from "./snapshot.ts"
 import { Player } from "./take-over.ts"
+import { recordTouches, TouchLog } from "./touches.ts"
 
 export const TAB_WIDTH = 1280
 export const TAB_HEIGHT = 800
@@ -80,6 +81,10 @@ export interface Session {
   /** The REPL's page objects, one per tab, so `page === tabs[0]` holds in the agent's code. */
   pages: WeakMap<Tab, AgentPage>
   repl: Repl
+  /** What the code that's running touches, for the chat (touches.ts). */
+  touches: TouchLog | null
+  /** The tabs, and the one it was on, when it last touched something. */
+  touchedTabs: { list: BrowserTab[]; on: string } | null
   /** Its cookies when we last looked, to see what changed since. */
   seen: BrowserCookie[]
   lastUsedAt: number
@@ -140,13 +145,23 @@ export class BrowserSessions {
     await browser?.close().catch(() => {})
   }
 
-  /** Runs REPL code in the chat's session, opening it first if needed, then shares its cookies. */
-  async run(sessionId: string, code: string, signal: AbortSignal): Promise<ReplResult> {
+  /**
+   * Runs REPL code in the chat's session, opening it first if needed, then shares its cookies. `onTouch` hears what
+   * the code touches, as it does.
+   */
+  async run(
+    sessionId: string,
+    code: string,
+    signal: AbortSignal,
+    onTouch?: (touch: BrowserTouch) => void,
+  ): Promise<ReplResult> {
     const session = await this.open(sessionId)
     session.lastUsedAt = Date.now()
+    session.touches = onTouch === undefined ? null : new TouchLog(onTouch, (tab) => tabsChanged(session, tab))
     try {
       return await session.repl.run(code, signal)
     } finally {
+      session.touches = null
       session.lastUsedAt = Date.now()
       await this.shareCookies(session).catch(() => {})
     }
@@ -305,6 +320,8 @@ export class BrowserSessions {
       current: null,
       pages: new WeakMap(),
       repl: undefined as unknown as Repl,
+      touches: null,
+      touchedTabs: null,
       seen: [],
       lastUsedAt: Date.now(),
       player: new Player(),
@@ -338,6 +355,7 @@ export class BrowserSessions {
     if (page === undefined) {
       page = new AgentPage(tab, this.options.readUpload ?? null)
       session.pages.set(tab, page)
+      recordTouches(tab, () => session.touches)
     }
     return page
   }
@@ -449,6 +467,27 @@ export function currentTab(session: Session): Tab | null {
   return session.current
 }
 
+/** What came of the tabs since the last touch, now there's one on `tab`; undefined when nothing did. */
+async function tabsChanged(session: Session, tab: Tab): Promise<BrowserTouch["tabs"]> {
+  const now = await tabsOf(session.browser.tabs)
+  const before = session.touchedTabs
+  session.touchedTabs = { list: now, on: tab.id }
+  if (before === null) return undefined
+  const opened = now.filter(({ id }) => !before.list.some((old) => old.id === id))
+  const closed = before.list.filter(({ id }) => !now.some((one) => one.id === id))
+  if (opened.length === 0 && closed.length === 0 && before.on === tab.id) return undefined
+  return {
+    list: [
+      ...before.list.map(
+        (old) => now.find(({ id }) => id === old.id) ?? { ...old, state: "closed" as const },
+      ),
+      ...opened.map((one) => ({ ...one, state: "opened" as const })),
+    ],
+    from: before.on,
+    to: tab.id,
+  }
+}
+
 /** The viewport, with each ref from the last snapshot drawn on its element. */
 async function annotatedScreenshot(page: Page): Promise<Buffer> {
   await ensureWorld(page.mainFrame())
@@ -528,4 +567,22 @@ export function userAgentFor(version: string, platform: NodeJS.Platform = proces
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: "Macintosh; Intel Mac OS X 10_15_7",
   win32: "Windows NT 10.0; Win64; x64",
+}
+
+/** Each tab's id, address and title. A sleeping tab answers with what it had when it went to sleep. */
+export async function tabsOf(open: readonly Tab[]): Promise<BrowserTab[]> {
+  const tabs: BrowserTab[] = []
+  for (const each of open) {
+    let title = each.saved?.title ?? ""
+    const page = each.livePage
+    if (page !== null) {
+      try {
+        title = await page.title()
+      } catch {
+        // Mid-navigation: no title yet.
+      }
+    }
+    tabs.push({ id: each.id, url: page?.url() ?? each.url, title })
+  }
+  return tabs
 }

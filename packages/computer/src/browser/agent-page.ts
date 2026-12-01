@@ -25,7 +25,8 @@
  * the sandbox can read, so nothing there leads to the browser context, its
  * cookies, or the rest of the program.
  *
- * Uses:    browserheap (Tab), browser/snapshot.ts (refs), browser/settle.ts, playwright-core
+ * Uses:    browserheap (Tab), browser/snapshot.ts (refs), browser/settle.ts, browser/pointer.ts,
+ *          browser/touches.ts, playwright-core
  * Used by: browser/sessions.ts, browser/repl.ts
  * Built:   5.6 · following tabs (browserheap)
  */
@@ -35,6 +36,14 @@ import type { Locator, Page } from "playwright-core"
 import { notePointer, type PointerNote, pointerWatched } from "./pointer.ts"
 import { afterAction, untilUsable } from "./settle.ts"
 import { frameOfRef, isRef } from "./snapshot.ts"
+import {
+  filmScroll,
+  noteRead,
+  type StartedTouch,
+  scrollThere,
+  startTouch,
+  touchesRecorded,
+} from "./touches.ts"
 
 /** How long an action waits for its element (visible, enabled, still). */
 export const ACTION_TIMEOUT_MS = 30_000
@@ -73,6 +82,12 @@ type TextOptions = { exact?: boolean }
 /** How long finding an element for the cursor may take: past it, the action goes on without one. */
 const AIM_TIMEOUT_MS = 1_000
 
+/** Characters of answer from the page that make it reading it, not checking something. */
+const READING = 200
+
+/** How long looking for an element again after acting on it may take: it's often gone, with the page. */
+const AFTER_TIMEOUT_MS = 150
+
 /** What the cursor does to an element (pointer.ts): `text` is what's typed, or the key, or the option picked. */
 interface Aim {
   kind: PointerNote["kind"]
@@ -88,6 +103,50 @@ export interface Upload {
   mimeType: string
   buffer: Buffer
 }
+
+/**
+ * Where the element is once it's been acted on, or null if it's gone. Some pages swap a field for a livelier one the
+ * moment it's typed in (Wikipedia's search does): then it's the field that has the page's focus now.
+ */
+async function boxAfter(page: Page, locator: Locator, kind: Aim["kind"]) {
+  const box = await locator.boundingBox({ timeout: AFTER_TIMEOUT_MS }).catch(() => null)
+  if (box !== null || kind !== "type") return box
+  const field = await focusedField(page)
+  return field.secret ? null : field.box
+}
+
+/** Typing wherever the page has its cursor, with the field shown before and after (after: not a password's). */
+async function typedInto(tab: Tab, page: Page, text: string, type: () => Promise<void>): Promise<void> {
+  const { box, secret } = await focusedField(page)
+  const shown = secret ? "•".repeat(Math.min(text.length, 12)) : text
+  const touch = await startTouch(tab, page, { kind: "type", text: shown, ...(box ? { box } : {}) })
+  await type()
+  if (!secret) await touch?.after((await focusedField(page)).box)
+}
+
+/** The field that has the page's focus, if it's a field. One we can't look at is taken for a secret. */
+async function focusedField(page: Page): Promise<{ box: Box | null; secret: boolean }> {
+  return page
+    .evaluate(() => {
+      const field = document.activeElement
+      if (!(field instanceof HTMLElement)) return { box: null, secret: false }
+      const secret = field instanceof HTMLInputElement && field.type === "password"
+      if (
+        !(
+          field instanceof HTMLInputElement ||
+          field instanceof HTMLTextAreaElement ||
+          field.isContentEditable
+        )
+      ) {
+        return { box: null, secret }
+      }
+      const { x, y, width, height } = field.getBoundingClientRect()
+      return { box: { x, y, width, height }, secret }
+    })
+    .catch(() => ({ box: null, secret: true }))
+}
+
+type Box = { x: number; y: number; width: number; height: number }
 
 /**
  * Reads one of the agent's files for an upload (setInputFiles), as the agent's user, so
@@ -120,15 +179,25 @@ export class AgentPage {
     this.keyboard = {
       press: (key) => {
         this.#note({ kind: "press", label: key })
-        return this.#settled((page) => page.keyboard.press(key))
+        return this.#settled(async (page) => {
+          const { box } = await focusedField(page)
+          await startTouch(this.#tab, page, { kind: "press", text: key, ...(box ? { box } : {}) })
+          await page.keyboard.press(key)
+        })
       },
       type: (text, options) => {
         this.#note({ kind: "type", label: text })
-        return this.#settled((page) => page.keyboard.type(text, { delay: options?.delay ?? 12 }))
+        return this.#settled(async (page) => {
+          await typedInto(this.#tab, page, text, () =>
+            page.keyboard.type(text, { delay: options?.delay ?? 12 }),
+          )
+        })
       },
       insertText: (text) => {
         this.#note({ kind: "type", label: text })
-        return this.#settled((page) => page.keyboard.insertText(text))
+        return this.#settled(async (page) => {
+          await typedInto(this.#tab, page, text, () => page.keyboard.insertText(text))
+        })
       },
       down: (key) => this.#withPage((page) => page.keyboard.down(key)),
       up: (key) => this.#withPage((page) => page.keyboard.up(key)),
@@ -152,7 +221,7 @@ export class AgentPage {
       up: () => this.#settled((page) => page.mouse.up()),
       wheel: (deltaX, deltaY) => {
         this.#note({ kind: "scroll", deltaY })
-        return this.#settled((page) => page.mouse.wheel(deltaX, deltaY))
+        return this.#settled((page) => filmScroll(this.#tab, page, () => page.mouse.wheel(deltaX, deltaY)))
       },
     }
   }
@@ -165,6 +234,11 @@ export class AgentPage {
   /** The tab's Playwright page now, waking the tab if it sleeps. For the session (never handed to the sandbox). */
   static unwrap(page: AgentPage): Promise<Page> {
     return page.#tab.page()
+  }
+
+  /** The agent has the page's text now: the chat shows it being read. */
+  static async noteRead(page: AgentPage): Promise<void> {
+    await noteRead(page.#tab, await page.#tab.page())
   }
 
   /** The tab, for the session (never handed to the sandbox). */
@@ -204,8 +278,10 @@ export class AgentPage {
     const address = webAddress(url)
     this.#note({ kind: "go", label: address })
     await this.#withPage(async (page) => {
+      const touch = await startTouch(this.#tab, page, { kind: "go", text: address })
       await page.goto(address, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS })
       await untilUsable(page)
+      await touch?.arrived()
     })
   }
 
@@ -436,11 +512,21 @@ export class AgentPage {
 
   /** Runs a function (or an expression) in the page. The REPL hands functions over as their source. */
   async evaluate(pageFunction: string, arg?: unknown): Promise<unknown> {
-    return this.#withPage((page) => page.evaluate(callable(pageFunction, arg)))
+    return this.#withPage(async (page) => {
+      const run = (): Promise<unknown> => page.evaluate(callable(pageFunction, arg))
+      if (/\bscroll/.test(pageFunction)) return filmScroll(this.#tab, page, run)
+      const found = await run()
+      // Something short is a check; a lot is the page being read.
+      if ((JSON.stringify(found)?.length ?? 0) > READING) await noteRead(this.#tab, page)
+      return found
+    })
   }
 
   content(): Promise<string> {
-    return this.#withPage((page) => page.content())
+    return this.#withPage(async (page) => {
+      await noteRead(this.#tab, page)
+      return page.content()
+    })
   }
 
   /** A full page is cut at SCREENSHOT_MAX_HEIGHT: about the most a model sees of one image. */
@@ -499,22 +585,31 @@ export class AgentLocator {
       const page = await this.#tab.page()
       const locator = this.#find(page)
       await this.#refExists(locator)
-      if (aim !== undefined && pointerWatched(this.#tab)) {
-        await this.#aim(locator, aim)
+      let touch: StartedTouch | null = null
+      if (aim !== undefined && (pointerWatched(this.#tab) || touchesRecorded(this.#tab))) {
+        touch = await this.#aim(page, locator, aim)
       }
-      return afterAction(page, () => action(locator))
+      const result = await afterAction(page, () => action(locator))
+      if (touch !== null && aim !== undefined) {
+        await touch.after(await boxAfter(page, locator, aim.kind))
+      }
+      return result
     })
   }
 
   /**
-   * Where the element is, for the cursor: scrolled into view first (as the action would), its box, and its name.
+   * Where the element is, for the cursor and for its picture: scrolled into view first (as the action would), its box,
+   * and its name. Returns its touch, to finish once it's been acted on (none for a password: what's in it stays there).
    * Quick or not at all: an element that isn't there yet gets no cursor, and the action waits for it as ever.
    */
-  async #aim(locator: Locator, aim: Aim): Promise<void> {
+  async #aim(page: Page, locator: Locator, aim: Aim): Promise<StartedTouch | null> {
     try {
+      const before = await locator.boundingBox({ timeout: AIM_TIMEOUT_MS })
+      const filmed = before !== null && aim.kind !== "move" && touchesRecorded(this.#tab)
+      const way = filmed ? await scrollThere(page, before) : undefined
       await locator.scrollIntoViewIfNeeded({ timeout: AIM_TIMEOUT_MS })
       const box = await locator.boundingBox({ timeout: AIM_TIMEOUT_MS })
-      if (box === null) return
+      if (box === null) return null
       const seen = await locator.evaluate(
         (element) => {
           const field = element as HTMLInputElement
@@ -526,7 +621,31 @@ export class AgentLocator {
             element.getAttribute("alt") ||
             (typeof field.value === "string" ? field.value : "") ||
             ""
-          return { name: name.trim().replace(/\s+/g, " ").slice(0, 48), secret: field.type === "password" }
+          const style = getComputedStyle(element)
+          const clear = (color: string) => color === "transparent" || /^rgba\(.*[,/] ?0\)$/.test(color)
+          const plain =
+            clear(style.backgroundColor) &&
+            style.backgroundImage === "none" &&
+            style.borderTopWidth === "0px" &&
+            style.borderBottomWidth === "0px" &&
+            !element.matches("img, svg, video, canvas, input, textarea, select")
+          let ground: Element | null = element
+          while (ground !== null && clear(getComputedStyle(ground).backgroundColor))
+            ground = ground.parentElement
+          const corner = Number.parseFloat(style.borderTopLeftRadius) || 0
+          const { height } = element.getBoundingClientRect()
+          return {
+            name: name.trim().replace(/\s+/g, " ").slice(0, 48),
+            secret: field.type === "password",
+            look: {
+              radius: Math.min(
+                height / 2,
+                style.borderTopLeftRadius.includes("%") ? (corner / 100) * height : corner,
+              ),
+              plain,
+              ground: ground === null ? "white" : getComputedStyle(ground).backgroundColor,
+            },
+          }
         },
         undefined,
         { timeout: AIM_TIMEOUT_MS },
@@ -544,9 +663,33 @@ export class AgentLocator {
         box,
         label: (typed ?? seen.name) || undefined,
       })
+      if (aim.kind === "move") return null
+      const touch = await startTouch(
+        this.#tab,
+        page,
+        {
+          kind: aim.kind,
+          ...(seen.name === "" ? {} : { name: seen.name }),
+          ...(typed === undefined ? {} : { text: typed }),
+          look: seen.look,
+          box,
+        },
+        way,
+      )
+      return seen.secret ? null : touch
     } catch {
       // Not there yet, or more than one: no cursor this time.
+      return null
     }
+  }
+
+  /** The same for its words: the chat shows them being read. */
+  #readText<T>(read: (locator: Locator) => Promise<T>): Promise<T> {
+    return this.#read(async (locator) => {
+      const words = await read(locator)
+      if (words !== null) await noteRead(this.#tab, await this.#tab.page(), locator)
+      return words
+    })
   }
 
   #read<T>(read: (locator: Locator) => Promise<T>): Promise<T> {
@@ -718,15 +861,15 @@ export class AgentLocator {
   // Reads.
 
   textContent(): Promise<string | null> {
-    return this.#read((locator) => locator.textContent({ timeout: ACTION_TIMEOUT_MS }))
+    return this.#readText((locator) => locator.textContent({ timeout: ACTION_TIMEOUT_MS }))
   }
 
   innerText(): Promise<string> {
-    return this.#read((locator) => locator.innerText({ timeout: ACTION_TIMEOUT_MS }))
+    return this.#readText((locator) => locator.innerText({ timeout: ACTION_TIMEOUT_MS }))
   }
 
   innerHTML(): Promise<string> {
-    return this.#read((locator) => locator.innerHTML({ timeout: ACTION_TIMEOUT_MS }))
+    return this.#readText((locator) => locator.innerHTML({ timeout: ACTION_TIMEOUT_MS }))
   }
 
   inputValue(): Promise<string> {
@@ -738,11 +881,11 @@ export class AgentLocator {
   }
 
   allTextContents(): Promise<string[]> {
-    return this.#read((locator) => locator.allTextContents())
+    return this.#readText((locator) => locator.allTextContents())
   }
 
   allInnerTexts(): Promise<string[]> {
-    return this.#read((locator) => locator.allInnerTexts())
+    return this.#readText((locator) => locator.allInnerTexts())
   }
 
   isVisible(): Promise<boolean> {

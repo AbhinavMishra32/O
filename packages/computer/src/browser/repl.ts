@@ -309,9 +309,11 @@ export class Repl {
       this.guarded(() => new Promise((resolve) => setTimeout(resolve, Number(ms) || 0))),
     )
     this.setGlobalFunction("snapshot", (page: unknown, options?: unknown) =>
-      this.guarded(async () =>
-        snapshot(await AgentPage.unwrap(asPage(page)), (options ?? {}) as SnapshotOptions),
-      ),
+      this.guarded(async () => {
+        const seen = await snapshot(await AgentPage.unwrap(asPage(page)), (options ?? {}) as SnapshotOptions)
+        await AgentPage.noteRead(asPage(page))
+        return seen
+      }),
     )
     this.setGlobalFunction("annotatedScreenshot", (page: unknown) =>
       this.guarded(async () => ({
