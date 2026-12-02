@@ -45,6 +45,8 @@ export interface ToolContext {
   signal: AbortSignal
   /** Show what the tool has so far, live, while it runs: the whole text each time. The model never sees it. */
   progress(text: string): void
+  /** Show the person something about the call besides text, live. The same key again replaces it (see ToolResult.shown). */
+  show(key: string, shown: unknown): void
 }
 
 export interface ToolResult {
@@ -58,6 +60,11 @@ export interface ToolResult {
    * screenshots don't pile up in the database or in later turns.
    */
   images?: ToolImage[]
+  /**
+   * What the app shows with the call besides its text, kept with the saved message (the browser: what it touched).
+   * The model never sees it. Any JSON; the app knows what each tool's means.
+   */
+  shown?: Record<string, unknown>
 }
 
 export interface ToolImage {

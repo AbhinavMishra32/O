@@ -130,6 +130,7 @@ function makeContext(signal = new AbortController().signal) {
     runId: "r1",
     signal,
     progress: (text) => progress.push(text),
+    show: () => {},
   }
   return { context, progress }
 }

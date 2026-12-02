@@ -21,6 +21,7 @@ async function setup() {
     runId: "run-1",
     signal: new AbortController().signal,
     progress() {},
+    show() {},
   }
   function call(args: MemoryArgs) {
     return tool.run(args, context)

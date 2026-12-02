@@ -38,7 +38,7 @@ export interface RunInput {
   /** What the agent can do this turn. May be empty. */
   tools: ToolDef<unknown>[]
   /** Handed to every tool call, together with the run's signal and a way to show progress. */
-  toolContext: Omit<ToolContext, "signal" | "progress">
+  toolContext: Omit<ToolContext, "signal" | "progress" | "show">
   /** How hard a model that can think thinks. Left out: the usual. */
   thinking?: "low"
   /** What you say while the agent works. Left out: nobody can steer this turn. */

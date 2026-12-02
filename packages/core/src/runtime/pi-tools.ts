@@ -47,10 +47,15 @@ const ACTIVITY_DESCRIPTION =
 const ACTIVITY_DONE_DESCRIPTION =
   "The same words once it has worked, past tense: 'Found your chat model files', 'Checked the login form'."
 
+/** What goes to the app with a call, past the model (ToolResult.shown). */
+export interface ToolDetails {
+  shown: Record<string, unknown>
+}
+
 /** One of our tools, ready for pi's loop. `context` is this run's; pi adds the signal and the progress callback. */
 export function toPiTool(
   tool: ToolDef<unknown>,
-  context: Omit<ToolContext, "signal" | "progress">,
+  context: Omit<ToolContext, "signal" | "progress" | "show">,
 ): AgentTool {
   return {
     name: tool.name,
@@ -70,11 +75,18 @@ export function toPiTool(
         }
       }
 
-      const result = await tool.run(withoutActivity(args), { ...context, signal: toolSignal, progress })
+      // pi's `details` are for the app: the model never gets them.
+      function show(key: string, shown: unknown) {
+        if (onUpdate) {
+          onUpdate({ content: [], details: { shown: { [key]: shown } } })
+        }
+      }
 
-      const piResult: AgentToolResult<undefined> = {
+      const result = await tool.run(withoutActivity(args), { ...context, signal: toolSignal, progress, show })
+
+      const piResult: AgentToolResult<ToolDetails | undefined> = {
         content: [{ type: "text", text: result.text }],
-        details: undefined,
+        details: result.shown === undefined ? undefined : { shown: result.shown },
       }
       for (const image of result.images ?? []) {
         piResult.content.push({ type: "image", data: image.data, mimeType: image.mimeType })

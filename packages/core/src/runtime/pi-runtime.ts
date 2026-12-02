@@ -24,6 +24,7 @@
  *   pi toolcall_delta  (index 2) → TOOL_CALL_ARGS          { toolCallId: t1, delta }  + the call's words, live
  *   pi toolcall_end    (index 2) → TOOL_CALL_END           + message.completed (a2, with toolCalls and words)
  *   the tool shows progress      → CUSTOM tool.output       { toolCallId: t1, output: "10\n9" }
+ *   the tool shows something     → CUSTOM tool.shown        { toolCallId: t1, shown: { touches: […] } }
  *   pi runs the tool             → message.completed       { role: "tool", toolCallId: t1, content }
  *   you steered                  → CUSTOM steer.cut for what was still being written,
  *                                  message.completed { role: "user" } once it's in
@@ -65,7 +66,7 @@ import { v7 as uuidv7 } from "uuid"
 import type { ModelsService } from "../models/service.ts"
 import type { AgentRuntime, RunInput, RuntimeEvent } from "./agent-runtime.ts"
 import { continueToolCall, finishToolCall, startToolCall, type ToolsByName } from "./pi-tool-calls.ts"
-import { toPiTool } from "./pi-tools.ts"
+import { type ToolDetails, toPiTool } from "./pi-tools.ts"
 import { withRetries } from "./retry.ts"
 import { type CutReplies, cutForSteers } from "./steer-cut.ts"
 
@@ -167,6 +168,15 @@ export class PiRuntime implements AgentRuntime {
 
       // A tool showed what it has so far, while it runs.
       if (event.type === "tool_execution_update") {
+        const shown = shownOf(event.partialResult)
+        if (shown !== undefined) {
+          yield {
+            type: EventType.CUSTOM,
+            name: "tool.shown",
+            value: { toolCallId: event.toolCallId, shown },
+          }
+          continue
+        }
         yield {
           type: EventType.CUSTOM,
           name: "tool.output",
@@ -338,20 +348,30 @@ function closeBlock(block: OpenBlock, content: string): RuntimeEvent[] {
 /** What a tool returned, as an AG-UI tool message. An error keeps its text as `error` too; a stopped call says it was stopped instead. */
 function toolResultMessage(
   toolCallId: string,
-  result: { content?: (TextContent | ImageContent)[] },
+  result: { content?: (TextContent | ImageContent)[]; details?: unknown },
   isError: boolean,
   stopped: boolean,
 ): ToolMessage {
   const text = resultTextOf(result)
   const message: ToolMessage = { id: uuidv7(), role: "tool", toolCallId, content: text }
+  const shown = shownOf(result)
+  if (shown !== undefined) {
+    message.metadata = { shown }
+  }
   if (stopped) {
-    message.metadata = { stopped: true }
+    message.metadata = { ...message.metadata, stopped: true }
     return message
   }
   if (isError) {
     message.error = text
   }
   return message
+}
+
+/** What a tool shows the person besides its text (pi-tools.ts puts it in pi's details). */
+function shownOf(result: { details?: unknown }): unknown {
+  const details = result.details as ToolDetails | undefined
+  return details?.shown
 }
 
 /** A tool result's text: its text parts, joined. */
