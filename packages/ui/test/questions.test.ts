@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { answersFromText, fromAISDK } from "../src/thread/ai-sdk"
-import { groupParts, isOutcome } from "../src/thread/group"
+import { groupActivity, groupParts, isOutcome, isRecovered, summarizeActivity } from "../src/thread/group"
 import { formatQuestionAnswers, questionExchange } from "../src/thread/question-exchange"
 import { reduceThreadBatch } from "../src/thread/reduce"
 import { parseReference } from "../src/thread/references"
@@ -72,6 +72,42 @@ describe("groupParts", () => {
       { type: "tool", id: "t", name: "x", status: "running" },
     ])
     expect(rows).toHaveLength(2)
+  })
+})
+
+describe("groupActivity", () => {
+  const tool = (id: string, name: string, status: "done" | "error" = "done"): MessagePart => ({ type: "tool", id, name, status })
+  const shape = (parts: MessagePart[]) =>
+    groupActivity(groupParts(parts)).map((block) => (block.type === "row" ? block.row.part.id : block.rows.map((row) => row.part.id)))
+
+  it("splits the work at what the agent says, and keeps a thought with the steps it led to", () => {
+    expect(
+      shape([
+        { type: "text", id: "say", text: "I'll look." },
+        { type: "reasoning", id: "think", text: "**Where?**" },
+        tool("a", "browser"),
+        { type: "reasoning", id: "again", text: "**Next**" },
+        tool("b", "browser"),
+        { type: "text", id: "found", text: "Found it." },
+        tool("c", "shell"),
+      ]),
+    ).toEqual(["say", ["think", "a", "again", "b"], "found", ["c"]])
+  })
+
+  it("leaves a thought alone, and a question on its own", () => {
+    expect(shape([{ type: "reasoning", id: "think", text: "hm" }])).toEqual(["think"])
+    expect(shape([tool("a", "shell"), tool("q", "ask_user"), tool("b", "shell")])).toEqual([["a"], "q", ["b"]])
+  })
+
+  it("says what an activity came to", () => {
+    const rows = groupParts([tool("a", "read_file"), tool("b", "shell"), tool("c", "read_file"), tool("d", "browser")])
+    expect(summarizeActivity(rows, {})).toBe("Read 2 files, ran a command, used the browser")
+    expect(summarizeActivity(rows, { browser: { summary: () => "browsed example.com" } })).toBe("Read 2 files, ran a command, browsed example.com")
+  })
+
+  it("knows a failure that was made good", () => {
+    const rows = groupParts([tool("a", "browser", "error"), tool("b", "browser"), tool("c", "browser", "error")])
+    expect(rows.map((_, index) => isRecovered(rows, index))).toEqual([true, false, false])
   })
 })
 

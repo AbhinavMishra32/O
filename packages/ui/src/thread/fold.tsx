@@ -68,6 +68,8 @@ export type WorkFoldProps = {
   onOpen?: () => void | Promise<void>
   /** Whether the body is here yet. False until `onOpen` has resolved. Default true. */
   bodyLoaded?: boolean
+  /** The work at a glance, beside the line while it's folded. */
+  peek?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -89,6 +91,7 @@ export function WorkFold({
   mode = "auto",
   onOpen,
   bodyLoaded = true,
+  peek,
   children,
 }: WorkFoldProps) {
   const { labels, reduced, duration } = useThreadConfig()
@@ -131,7 +134,7 @@ export function WorkFold({
   const known = elapsed !== undefined && elapsed > 0
   const worthFolding = live || !known || elapsed >= WORTH_FOLDING_MS
   const length = !known
-    ? "a moment"
+    ? ""
     : typeof duration === "function"
       ? duration(elapsed)
       : duration === "precise" || elapsed >= A_MOMENT_MS
@@ -166,10 +169,11 @@ export function WorkFold({
                 key={working ? "working" : "worked"}
                 transition={reduced ? { duration: 0 } : { type: "spring", visualDuration: 0.4, bounce: 0.18 }}
               >
-                {working ? labels.working(known ? formatDuration(elapsed) : "") : labels.worked(length)}
+                {working ? labels.working(known ? formatDuration(elapsed) : "") : known ? labels.worked(length) : labels.workedUntimed}
               </motion.span>
             </AnimatePresence>
           </span>
+          {!open && peek}
           <motion.span
             animate={{ rotate: open ? 90 : 0 }}
             aria-hidden

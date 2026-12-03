@@ -6,6 +6,8 @@ import type { CustomPart, ToolRegistry } from "./types"
 export type ThreadLabels = {
   working: (elapsed: string) => string
   worked: (length: string) => string
+  /** The same for a turn whose times are not known. */
+  workedUntimed: string
   connecting: string
   waiting: string
   thinking: string
@@ -28,6 +30,8 @@ export type ThreadLabels = {
   input: string
   output: string
   failed: string
+  /** On a step that failed, once the same thing worked. */
+  triedAgain: string
   stopped: string
   showFullOutput: (lines: number) => string
   collapseOutput: string
@@ -84,6 +88,7 @@ export type ThreadLabels = {
 export const defaultLabels: ThreadLabels = {
   working: (elapsed) => `Working for ${elapsed}`,
   worked: (length) => `Worked for ${length}`,
+  workedUntimed: "Worked",
   connecting: "Connecting to the model",
   waiting: "Working",
   thinking: "Thinking",
@@ -106,6 +111,7 @@ export const defaultLabels: ThreadLabels = {
   input: "Input",
   output: "Output",
   failed: "Failed",
+  triedAgain: "Tried again",
   stopped: "Stopped",
   showFullOutput: (lines) => `Show full output · ${lines} lines`,
   collapseOutput: "Collapse output",
