@@ -171,17 +171,10 @@ export class EventLog {
       const cut = new Set(event.value.ids)
       run.events = run.events.filter((kept) => !cut.has(blockIdOf(kept)))
     } else {
-      if (event.type === EventType.CUSTOM && event.name === "tool.output") {
-        // Each output is the whole text so far, so it replaces the one before.
-        const toolCallId = event.value.toolCallId
-        run.events = run.events.filter(
-          (kept) =>
-            !(
-              kept.type === EventType.CUSTOM &&
-              kept.name === "tool.output" &&
-              kept.value.toolCallId === toolCallId
-            ),
-        )
+      if (event.type === EventType.CUSTOM && (event.name === "tool.output" || event.name === "tool.shown")) {
+        // An output is the whole text so far, and a thing shown is the whole of that thing: each replaces the one before.
+        const same = liveKeyOf(event)
+        run.events = run.events.filter((kept) => liveKeyOf(kept) !== same)
       }
       run.events.push(event)
     }
@@ -359,6 +352,16 @@ export class EventLog {
     }
     run.events = kept
   }
+}
+
+/** What a running tool's output, or a thing it shows, is a newer version of. Null for any other event. */
+function liveKeyOf(event: LiveEvent): string | null {
+  if (event.type !== EventType.CUSTOM) return null
+  if (event.name === "tool.output") return `output ${event.value.toolCallId}`
+  if (event.name === "tool.shown") {
+    return `shown ${event.value.toolCallId} ${Object.keys(event.value.shown).join()}`
+  }
+  return null
 }
 
 /** A row as the apps receive it: the event, plus where it belongs and its id. */
