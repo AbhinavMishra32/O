@@ -26,6 +26,7 @@
  * Used by: index.ts (when computers are set up)
  * Built:   5.6 · code instead of coordinates 5.7
  */
+import type { BrowserTouch } from "@app/protocol"
 import { Type } from "typebox"
 import { type CloudComputer, computerErrorResult } from "./cloud-computer.ts"
 import type { ToolDef, ToolImage } from "./tool.ts"
@@ -94,11 +95,20 @@ export function createBrowserTool(computer: CloudComputer, hasFiles = true): Too
     },
 
     async run(args, context) {
+      /** What the code touched, by number: the chat shows the elements themselves in the step. */
+      const touches = new Map<number, BrowserTouch>()
+      const shown = () => (touches.size > 0 ? { shown: keep([...touches.values()]) } : {})
       try {
-        const result = await computer.request(context, "browser.run", {
-          session: context.chatId,
-          code: args.code,
-        })
+        const result = await computer.request(
+          context,
+          "browser.run",
+          { session: context.chatId, code: args.code },
+          (data) => {
+            const touch = JSON.parse(data) as BrowserTouch
+            touches.set(touch.id, touch)
+            context.show(String(touch.id), touch)
+          },
+        )
 
         const texts: string[] = []
         const images: ToolImage[] = []
@@ -124,6 +134,7 @@ export function createBrowserTool(computer: CloudComputer, hasFiles = true): Too
         return {
           text: texts.join("\n"),
           ...(images.length > 0 ? { images } : {}),
+          ...shown(),
           ...(result.error !== undefined ? { isError: true } : {}),
         }
       } catch (error) {
@@ -131,8 +142,31 @@ export function createBrowserTool(computer: CloudComputer, hasFiles = true): Too
         if (failed === null) {
           throw error
         }
-        return failed
+        return { ...failed, ...shown() }
       }
     },
   }
+}
+
+/** The most pictures kept with a call, in characters. */
+const KEPT = 24_000_000
+
+/**
+ * What's saved of a call's touches, by number: always every one of them. A very long errand in one call gives up the way it
+ * scrolled first, then the page around its earlier touches.
+ */
+export function keep(touches: BrowserTouch[]): Record<string, BrowserTouch> {
+  const kept = [...touches]
+  let size = kept.reduce((sum, touch) => sum + JSON.stringify(touch).length, 0)
+  for (const part of ["scroll", "around"] as const) {
+    for (let index = 0; index < kept.length && size > KEPT; index++) {
+      const touch = kept[index]
+      if (touch?.[part] === undefined) continue
+      const { [part]: _, ...rest } = touch
+      if (part === "around") delete rest.lines
+      size -= JSON.stringify(touch).length - JSON.stringify(rest).length
+      kept[index] = rest
+    }
+  }
+  return Object.fromEntries(kept.map((touch) => [String(touch.id), touch]))
 }

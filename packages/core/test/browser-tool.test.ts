@@ -1,7 +1,7 @@
 /** The browser tool, with a stand-in computer: the chat's session, what the model reads back, and its images. */
 import type { ReplPart } from "@app/protocol"
 import { describe, expect, it } from "vitest"
-import { createBrowserTool, MAX_IMAGES } from "../src/tools/browser-tool.ts"
+import { createBrowserTool, keep, MAX_IMAGES } from "../src/tools/browser-tool.ts"
 import type { CloudComputer } from "../src/tools/cloud-computer.ts"
 import type { ToolContext } from "../src/tools/tool.ts"
 
@@ -20,6 +20,7 @@ function setup(answer: { content: ReplPart[]; error?: string }) {
     runId: "r",
     signal: new AbortController().signal,
     progress: () => {},
+    show: () => {},
   }
   const tool = createBrowserTool(computer)
   return { asked, tool, run: () => tool.run({ title: "Looking", code: "console.log(1)" }, context) }
@@ -66,5 +67,23 @@ describe("the browser tool", () => {
     const computer = {} as CloudComputer
     expect(createBrowserTool(computer, true).description).toContain("setInputFiles")
     expect(createBrowserTool(computer, false).description).not.toContain("setInputFiles")
+  })
+})
+
+describe("what's kept of its touches", () => {
+  it("is every one; a very long errand's first pictures of the page around go", () => {
+    const touches = Array.from({ length: 60 }, (_, index) => ({
+      id: index + 1,
+      kind: "click" as const,
+      site: "a.com",
+      picture: { jpeg: "p", width: 1, height: 1 },
+      around: { jpeg: "x".repeat(1_000_000), width: 1, height: 1, x: 0, y: 0 },
+    }))
+    expect(keep(touches.slice(0, 5))[1]?.around).toBeDefined()
+    const kept = keep(touches)
+    expect(Object.keys(kept)).toHaveLength(60)
+    expect(kept[1]?.around).toBeUndefined()
+    expect(kept[1]?.picture).toBeDefined()
+    expect(kept[60]?.around).toBeDefined()
   })
 })
