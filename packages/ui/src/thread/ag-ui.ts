@@ -130,6 +130,9 @@ export type AGUIToolOutput = {
 /** The CUSTOM event name for a running tool's output. */
 export const TOOL_OUTPUT_EVENT = "tool.output"
 
+/** The CUSTOM event name for what a running tool shows besides text: `{ toolCallId, shown }`, by key: a key again replaces it. */
+export const TOOL_SHOWN_EVENT = "tool.shown"
+
 /** The CUSTOM event name for a reply cut short by a message of yours. */
 export const STEER_CUT_EVENT = "steer.cut"
 
@@ -246,6 +249,16 @@ export function applyAGUIEvent(messages: ThreadMessage[], event: AGUIEvent | Oth
         }
         return updateTool(messages, runId, live.toolCallId, (part) => withLiveOutput(part, live.output))
       }
+      if (known.name === TOOL_SHOWN_EVENT) {
+        const { value } = known
+        if (!isRecord(value) || typeof value.toolCallId !== "string") {
+          return messages
+        }
+        return updateTool(messages, runId, value.toolCallId, (part) => ({
+          ...part,
+          shown: { ...(isRecord(part.shown) ? part.shown : {}), ...(isRecord(value.shown) ? value.shown : {}) },
+        }))
+      }
       if (known.name === STEER_CUT_EVENT) {
         return withoutParts(messages, cutIdsOf(known.value))
       }
@@ -320,8 +333,11 @@ export function applyAGUIMessage(messages: ThreadMessage[], message: AGUIMessage
       }, message.id, ...(message.toolCalls ?? []).map((call) => call.id))
 
     case "tool":
-      return updateTool(messages, runId, message.toolCallId, (part) => {
-        const endedAt = part.endedAt ?? Date.now()
+      return updateTool(messages, runId, message.toolCallId, (before) => {
+        const endedAt = before.endedAt ?? Date.now()
+        // What it showed is saved with its result.
+        const shown = isRecord(message.metadata) ? message.metadata.shown : undefined
+        const part = shown === undefined ? before : { ...before, shown }
         if (isRecord(message.metadata) && message.metadata.stopped === true) {
           return { ...part, output: message.content, status: "stopped", endedAt }
         }

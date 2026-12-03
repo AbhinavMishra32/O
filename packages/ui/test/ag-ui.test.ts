@@ -19,6 +19,30 @@ function onlyTurn(messages: ThreadMessage[]): AssistantMessage {
   return turns[0] as AssistantMessage
 }
 
+describe("what a tool shows", () => {
+  it("gathers by key while it runs, and is what was saved once it's done", () => {
+    const shown = (key: string, value: string): AGUIEvent => ({
+      type: "CUSTOM",
+      name: "tool.shown",
+      value: { toolCallId: "t", shown: { [key]: value } },
+    })
+    const start: AGUIEvent[] = [
+      { type: "RUN_STARTED", runId: "run-1" },
+      { type: "TOOL_CALL_START", toolCallId: "t", toolCallName: "browser" },
+    ]
+    const live = applyAll([...start, shown("1", "a"), shown("2", "b"), shown("1", "c")], "run-1")
+    expect(onlyTurn(live).parts[0]).toMatchObject({ shown: { 1: "c", 2: "b" } })
+    const message: AGUIMessage = {
+      id: "m",
+      role: "tool",
+      toolCallId: "t",
+      content: "ok",
+      metadata: { runId: "run-1", shown: { 1: "saved" } },
+    }
+    expect(onlyTurn(applyAGUIMessage(live, message)).parts[0]).toMatchObject({ status: "done", shown: { 1: "saved" } })
+  })
+})
+
 describe("applyAGUIEvent", () => {
   it("builds one turn from a run's thinking and text", () => {
     const messages = applyAll([

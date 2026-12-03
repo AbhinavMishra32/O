@@ -60,6 +60,8 @@ export type ToolPart = {
   labelKeys?: string[]
   /** A short result beside the title — `23 matches`, `exit 0`. */
   detail?: string
+  /** What the host shows with the call besides its text. Any shape: the tool's definition draws it (`aside`, `render`). */
+  shown?: unknown
   /** Lines changed, drawn as a `+12 -3` diff stat. */
   diff?: { added: number; removed: number }
   startedAt?: number
@@ -259,6 +261,20 @@ export type ToolDefinition<TInput = any, TOutput = any> = {
    * Omit to show the input and output as formatted payloads.
    */
   render?: (props: ToolRenderProps<TInput, TOutput>) => React.ReactNode
+  /** Drawn beside the label, always in view: what the call acted on, say. Wraps under the label when it needs the room. */
+  aside?: (props: ToolRenderProps<TInput, TOutput>) => React.ReactNode
+  /**
+   * Several of these calls in a row, in a few words, for the line a run of steps folds into: "browsed wikipedia.org".
+   * Written to stand mid-sentence; the first is capitalised.
+   */
+  summary?: (parts: ToolPart[]) => string
+  /**
+   * A run of these calls drawn as one thing instead of a row each: what the browser did, played like a film. Thoughts
+   * between the calls are part of it. `steps` is the rows it stands in for, for it to offer. `undefined` draws the rows.
+   */
+  scene?: (props: { parts: ToolPart[]; live: boolean; steps: React.ReactNode }) => React.ReactNode
+  /** A run of these calls at a glance, beside the line it's folded into. */
+  peek?: (parts: ToolPart[]) => React.ReactNode
   /** Draw `render` without the block surface — for conversational tools. */
   bare?: boolean
   /** Show elapsed time (`in 3.2s`) once settled. Default true. */
