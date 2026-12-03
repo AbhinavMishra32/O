@@ -12,20 +12,22 @@ import * as React from "react"
 import { AnimatePresence, motion } from "motion/react"
 import { Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react"
 import { cn } from "../lib/utils"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/tooltip"
 import { useThreadConfig } from "./config"
 import { useThreadEvents, type ThreadEvents } from "./events"
 import { WorkFold } from "./fold"
-import { groupParts, isOutcome, type PartRow } from "./group"
+import { groupActivity, groupParts, isOutcome, isRecovered, type PartRow, splitScenes, summarizeActivity } from "./group"
 import { Markdown } from "./markdown"
 import { MESSAGE_ACTION_ROW, MessageAction, MessageActionButton } from "./MessageActions"
 import { formatQuestionAnswers, questionExchange } from "./question-exchange"
 import { QuestionCard } from "./questions"
 import { ReferenceCards } from "./references"
-import { CARD_GAP, ErrorCard, FINAL_GAP, PROSE_GAP, ReasoningStep, StatusStep, StepRow, ToolStep, WaitingLine } from "./steps"
+import { ACTIVITY_ROW, CARD_GAP, Caret, ErrorCard, FINAL_GAP, PROSE_GAP, ReasoningStep, ROW_GLYPH, StatusStep, StepRow, ToolStep, WaitingLine } from "./steps"
 import { Exchanges } from "./tool-views"
 import { IconDot } from "./threadIcons"
+import { resolveTool } from "./tools"
 import { clockTime } from "./user-message"
 import type { AssistantMessage as AssistantMessageData, MessagePart, QuestionPart, ToolPart } from "./types"
 
@@ -91,27 +93,34 @@ function isCard(part: MessagePart | undefined, events: ThreadEvents): boolean {
 }
 
 /**
- * Every row of a turn in the order it happened, grouped (`groupParts`):
- * a thought is its own row, before the call it led to. Spacing is per row:
- * steps in one run of work sit touching so the rail can run through them,
- * prose claims its room from both sides, and cards get theirs once.
+ * A turn in the order it happened: what the agent says, and between that the
+ * runs of steps that belong together (`groupActivity`). Prose claims its room
+ * from both sides, cards get theirs once, and the steps of one run sit
+ * touching so the rail can go through them.
  */
 export function MessageParts({ parts, streaming = false }: { parts: MessagePart[]; streaming?: boolean }) {
   const events = useThreadEvents()
-  const rows = React.useMemo(() => groupParts(parts), [parts])
+  const blocks = React.useMemo(() => groupActivity(groupParts(parts)), [parts])
+  const activities = blocks.filter((block) => block.type === "activity").length
   return (
     <>
-      {rows.map((row, index) => {
-        const { part } = row
-        const previous = rows[index - 1]?.part
-        const linked = onGutter(part, events) && onGutter(previous, events)
-        const continues = onGutter(part, events) && onGutter(rows[index + 1]?.part, events)
-        const prose = part.type === "text" || previous?.type === "text"
-        const gap = index === 0 || linked ? undefined : prose ? PROSE_GAP : isCard(part, events) || isCard(previous, events) ? CARD_GAP : undefined
-        const last = index === rows.length - 1
+      {blocks.map((block, index) => {
+        const last = index === blocks.length - 1
+        const previous = blocks[index - 1]
+        const part = block.type === "row" ? block.row.part : undefined
+        const before = previous?.type === "row" ? previous.row.part : undefined
+        const linked = onGutter(part, events) && onGutter(before, events)
+        const next = blocks[index + 1]
+        const continues = onGutter(part, events) && next?.type === "row" && onGutter(next.row.part, events)
+        const prose = part?.type === "text" || before?.type === "text"
+        const gap = index === 0 || linked ? undefined : prose ? PROSE_GAP : CARD_GAP
         return (
-          <div className="min-w-0" key={part.id} {...(gap ? { style: { marginTop: gap } } : {})}>
-            <PartView continues={continues} last={last} row={row} streaming={streaming} />
+          <div className="min-w-0" key={block.type === "row" ? block.row.part.id : block.id} {...(gap ? { style: { marginTop: gap } } : {})}>
+            {block.type === "row" ? (
+              <PartView continues={continues} last={last} row={block.row} streaming={streaming} />
+            ) : (
+              <Activity folds={activities > 1} live={streaming && last} rows={block.rows} />
+            )}
           </div>
         )
       })}
@@ -119,8 +128,103 @@ export function MessageParts({ parts, streaming = false }: { parts: MessagePart[
   )
 }
 
+/**
+ * A run of steps that belong together. While it goes on, its steps are in
+ * view; once the agent has moved on, it folds into one line that says what it
+ * came to ("Searched the web, read 3 files"), a click from the steps again.
+ * The only activity of its turn doesn't fold: the turn's own fold holds it.
+ */
+function Activity({ rows, live, folds }: { rows: PartRow[]; live: boolean; folds: boolean }) {
+  const config = useThreadConfig()
+  const [picked, setPicked] = React.useState<boolean>()
+  const calls = rows.filter((row) => row.part.type === "tool")
+  const headed = folds && !live && calls.length > 1
+  const open = !headed || (picked ?? false)
+  const first = calls[0]!.part as ToolPart
+  const Icon = resolveTool(first, config.tools).icon
+
+  return (
+    <Collapsible onOpenChange={setPicked} open={open}>
+      {headed && (
+        <CollapsibleTrigger className={ACTIVITY_ROW}>
+          <span className={cn(ROW_GLYPH, "-ml-1 mr-0.5 text-[var(--transcript-step-mark)]")}>
+            <Icon className="size-4" />
+          </span>
+          <span className="min-w-0 truncate">{summarizeActivity(rows, config.tools)}</span>
+          {!open && <Peek parts={toolParts(rows)} />}
+          <Caret open={open} standing />
+        </CollapsibleTrigger>
+      )}
+      <CollapsibleContent gap={headed ? 4 : 0}>
+        <div className={cn("min-w-0", headed && "pl-7")}>
+          {splitScenes(rows, config.tools).map((piece, index, pieces) => {
+            const last = index === pieces.length - 1
+            const steps = <Steps live={live && last} rows={piece.rows} />
+            const scene =
+              piece.type === "scene"
+                ? config.tools[piece.tool]?.scene?.({ parts: toolParts(piece.rows), live: live && last, steps })
+                : undefined
+            return (
+              <div className={cn("min-w-0", scene && "py-1.5")} key={piece.rows[0]!.part.id}>
+                {scene ?? steps}
+              </div>
+            )
+          })}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/** Steps on their rail, one row each. */
+function Steps({ rows, live }: { rows: PartRow[]; live: boolean }) {
+  return (
+    <>
+      {rows.map((row, index) => (
+        <PartView
+          continues={index < rows.length - 1}
+          inActivity
+          key={row.part.id}
+          last={index === rows.length - 1}
+          recovered={isRecovered(rows, index)}
+          row={row}
+          streaming={live}
+        />
+      ))}
+    </>
+  )
+}
+
+function toolParts(rows: readonly PartRow[]): ToolPart[] {
+  return rows.flatMap(({ part }) => (part.type === "tool" ? [part] : []))
+}
+
+/** Work at a glance, beside the line it's folded into: whatever the first tool that has a `peek` shows of its calls. */
+function Peek({ parts }: { parts: readonly MessagePart[] }) {
+  const { tools } = useThreadConfig()
+  const calls = parts.filter((part) => part.type === "tool")
+  const name = calls.find((part) => tools[part.name]?.peek)?.name
+  if (name === undefined) return null
+  return <>{tools[name]?.peek?.(calls.filter((part) => part.name === name))}</>
+}
+
 /** One grouped row of a turn, drawn by its part's type. */
-function PartView({ row, continues, last, streaming: live }: { row: PartRow; continues: boolean; last: boolean; streaming: boolean }) {
+function PartView({
+  row,
+  continues,
+  last,
+  streaming: live,
+  inActivity = false,
+  recovered = false,
+}: {
+  row: PartRow
+  continues: boolean
+  last: boolean
+  streaming: boolean
+  /** One of a run of steps. */
+  inActivity?: boolean
+  recovered?: boolean
+}) {
   const config = useThreadConfig()
   const events = useThreadEvents()
   const { part } = row
@@ -128,9 +232,9 @@ function PartView({ row, continues, last, streaming: live }: { row: PartRow; con
     case "text":
       return config.renderMarkdown ? config.renderMarkdown(part.text, { streaming: live && last }) : <Markdown source={part.text} streaming={live && last} />
     case "reasoning":
-      return <ReasoningStep part={part} />
+      return <ReasoningStep continues={continues} inActivity={inActivity} part={part} />
     case "tool":
-      return <ToolStep continues={continues} part={part} />
+      return <ToolStep continues={continues} part={part} recovered={recovered} />
     case "question":
       if (inlineQuestion(part, events)) {
         return <QuestionCard interactive part={part} {...(events.onAnswer ? { onAnswer: events.onAnswer } : {})} {...(events.onCancelQuestion ? { onCancel: events.onCancelQuestion } : {})} />
@@ -267,6 +371,7 @@ export const AssistantMessage = React.memo(function AssistantMessage({ message, 
           <WorkFold
             connected={work.length > 0 || replyStartedAt !== undefined}
             live={live}
+            peek={<Peek parts={work} />}
             mode={config.fold ?? "auto"}
             {...(deferred ? { bodyLoaded: false, onOpen: () => events.onLoadWork?.(message.id) } : {})}
             {...(message.startedAt !== undefined ? { startedAt: message.startedAt } : {})}

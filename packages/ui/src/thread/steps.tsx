@@ -23,6 +23,9 @@ export const CARD_GAP = "0.5rem"
 export const FINAL_GAP = "0.875rem"
 export const UNDER_LABEL = "1.625rem"
 
+/** The line a run of steps folds into. */
+export const ACTIVITY_ROW = cn("group/row flex min-h-6 w-fit max-w-full min-w-0 cursor-default items-center gap-1 text-left text-thread text-[var(--transcript-step)] transition-colors outline-none hover:text-[var(--transcript-step-strong)] focus-visible:text-[var(--transcript-step-strong)]")
+
 /** The icon column every row hangs its mark in, reserved even when empty. */
 export const ROW_GLYPH = "relative z-10 flex size-6 shrink-0 items-center justify-center [&>svg]:size-4"
 const ROW = "relative inline-flex w-fit min-w-0 max-w-full items-center gap-2.5 px-1.5 py-[3px] text-left text-thread"
@@ -277,10 +280,13 @@ function MarkSwap({ markKey, reduced, children }: { markKey: string; reduced: bo
 export function ToolStep({
   part,
   continues = false,
+  recovered = false,
   defaultOpen = false,
 }: {
   part: ToolPart
   continues?: boolean
+  /** It failed, and the same thing worked later: said quietly. */
+  recovered?: boolean
   defaultOpen?: boolean
 }) {
   const config = useThreadConfig()
@@ -306,6 +312,9 @@ export function ToolStep({
   const timing = tool.definition.timed === false || (asks && tool.definition.timed === undefined) ? "" : took(part)
   const detail = running && asks && !part.detail ? config.labels.waitingForAnswer : tool.detail
   const Icon = tool.icon
+  const aside = tool.definition.aside?.(tool.props)
+  /* Beside something else, the label is only as wide as its words. */
+  const labelRow = cn(LABEL_ROW, aside && "w-fit max-w-full")
 
   const label = (
     <>
@@ -336,9 +345,10 @@ export function ToolStep({
         {timing && <span className="ml-1.5 tabular-nums text-[var(--transcript-step-mark)]">{timing}</span>}
       </span>
       {part.diff && <DiffStat added={part.diff.added} removed={part.diff.removed} />}
-      {failed && (
-        <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-thread-tool font-medium text-destructive">{config.labels.failed}</span>
+      {failed && !recovered && (
+        <span className="shrink-0 rounded-md bg-destructive/10 px-1.5 py-px text-thread-tool text-destructive">{config.labels.failed}</span>
       )}
+      {recovered && <span className="shrink-0 text-[var(--transcript-step-mark)]">{config.labels.triedAgain}</span>}
       {stopped && (
         <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-thread-tool font-medium text-[var(--transcript-step-mark)]">{config.labels.stopped}</span>
       )}
@@ -365,7 +375,7 @@ export function ToolStep({
               {running ? (
                 <RunningMark icon={Icon} label={config.labels.waiting} {...(tool.definition.orb ? { orb: tool.definition.orb } : {})} />
               ) : failed ? (
-                <IconAlert className={cn(MARK, "text-[var(--miss)]")} />
+                <IconAlert className={cn(MARK, !recovered && "text-[var(--miss)]")} />
               ) : (
                 <Icon className={Icon === IconDot ? undefined : MARK} />
               )}
@@ -374,11 +384,14 @@ export function ToolStep({
         </div>
 
         <div className="min-w-0 flex-1">
-          {panel ? (
-            <CollapsibleTrigger className={cn(LABEL_ROW, TRIGGER)}>{label}</CollapsibleTrigger>
-          ) : (
-            <div className={cn(LABEL_ROW, "text-[var(--transcript-step)] transition-colors hover:text-[var(--transcript-step-strong)]")}>{label}</div>
-          )}
+          <div className={cn(aside && "flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5")}>
+            {panel ? (
+              <CollapsibleTrigger className={cn(labelRow, TRIGGER)}>{label}</CollapsibleTrigger>
+            ) : (
+              <div className={cn(labelRow, "text-[var(--transcript-step)] transition-colors hover:text-[var(--transcript-step-strong)]")}>{label}</div>
+            )}
+            {aside}
+          </div>
           {panel && (
             <CollapsibleContent className={bare ? "px-0.5" : "op-block"} expandDuration={0.42} gap={6}>
               {bare ? (
@@ -428,7 +441,7 @@ function RunningMark({ icon: Icon, label, orb }: { icon: React.ComponentType<{ c
  * under a reader mid-sentence. The thinking itself is behind the same
  * disclosure every other step uses, held to the height it streamed at.
  */
-export function ReasoningStep({ part }: { part: ReasoningPart }) {
+export function ReasoningStep({ part, inActivity = false, continues = false }: { part: ReasoningPart; inActivity?: boolean; continues?: boolean }) {
   const { labels } = useThreadConfig()
   const [open, setOpen] = React.useState(false)
   const block = useRevealOnExpand<HTMLDivElement>(open)
@@ -454,13 +467,15 @@ export function ReasoningStep({ part }: { part: ReasoningPart }) {
 
   /* Live, the mark stands in the gutter; settled, it goes and the words travel
      back to the prose edge — over a frame, never as a hop mid-paragraph. */
-  const travel = live
+  const travel = inActivity
+    ? { marginLeft: "-0.375rem" }
+    : live
     ? { marginLeft: "-0.625rem" }
     : { paddingLeft: home ? "0rem" : "1.25rem", transition: "padding-left 260ms cubic-bezier(0.32, 0.72, 0, 1)" }
 
   const trigger = (
     <>
-      {live && (
+      {live && !inActivity && (
         <span className={ROW_GLYPH}>
           <LiveMark label={labels.thinking}>
             <IconThinking className={MARK} />
@@ -472,11 +487,21 @@ export function ReasoningStep({ part }: { part: ReasoningPart }) {
     </>
   )
 
+  /* Among steps it's one of them: its mark on the rail, its words in their column. */
+  const placed = (row: React.ReactNode) =>
+    inActivity ? (
+      <StepRow continues={continues} mark={live ? <LiveMark label={labels.thinking}><IconThinking className={MARK} /></LiveMark> : <IconThinking className={MARK} />} markKey={live ? "live" : "done"}>
+        {row}
+      </StepRow>
+    ) : (
+      row
+    )
+
   if (!visible.length) {
-    return <div className={cn(ROW, live && "gap-1.5", "text-[var(--transcript-step)]")} style={travel}>{trigger}</div>
+    return placed(<div className={cn(ROW, live && "gap-1.5", "text-[var(--transcript-step)]")} style={travel}>{trigger}</div>)
   }
 
-  return (
+  return placed(
     <Collapsible onOpenChange={setOpen} open={open} ref={block}>
       <CollapsibleTrigger className={cn(ROW, live && "gap-1.5", TRIGGER)} style={travel}>
         {trigger}
@@ -493,7 +518,7 @@ export function ReasoningStep({ part }: { part: ReasoningPart }) {
           </div>
         </FadedScroll>
       </CollapsibleContent>
-    </Collapsible>
+    </Collapsible>,
   )
 }
 
