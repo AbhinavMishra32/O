@@ -2,6 +2,7 @@ import * as React from "react";
 import { Switch as SwitchPrimitive } from "radix-ui";
 
 import { cn } from "../lib/utils";
+import { focusHalo } from "./control";
 
 /**
  * A switch, for a setting that is simply on or off.
@@ -10,15 +11,8 @@ import { cn } from "../lib/utils";
  * a two-segment control forced to mean on/off makes the reader parse a choice
  * where there is only a state.
  *
- * Drawn the way macOS 26 draws one, in the brand ink rather than a system colour:
- * a long track and a capsule knob with a little light on its top edge. The
- * knob and the track's colour move on one curve and one clock — a long,
- * decelerating ease-out, no overshoot — so the fill and the slide arrive
- * together. The travel is computed from the knob's own width, so it lands
- * flush with either end.
- *
- * On is the brand ink and the knob takes the page colour, so the pair inverts
- * cleanly in dark mode — a white knob on a white track would vanish.
+ * A grey track with a white round knob; on, the track is blue. The knob crosses
+ * in 120ms and the colour follows on the same curve.
  */
 function Switch({
   className,
@@ -28,34 +22,22 @@ function Switch({
   return (
     <SwitchPrimitive.Root
       className={cn(
-        "peer group relative inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none",
-        /* `sm` is the menu-row size: a 32px row cannot carry a control built for
-           a settings card without the row reading as a control in its own right. */
-        size === "sm" ? "[--sw-h:1.125rem] [--sw-w:2.25rem]" : "[--sw-h:1.375rem] [--sw-w:2.875rem]",
-        "h-(--sw-h) w-(--sw-w)",
-        "bg-[color-mix(in_oklab,var(--foreground)_11%,transparent)] shadow-[inset_0_0.5px_1.5px_oklch(0%_0_0/14%)]",
-        "transition-[background-color,box-shadow] duration-[320ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none",
-        "hover:bg-[color-mix(in_oklab,var(--foreground)_15%,transparent)]",
-        "data-[state=checked]:bg-[var(--brand)] data-[state=checked]:shadow-[inset_0_0.5px_0_oklch(100%_0_0/14%),inset_0_-1px_2px_oklch(0%_0_0/18%)] data-[state=checked]:hover:bg-[color-mix(in_oklab,var(--brand)_88%,var(--background))]",
-        "focus-visible:ring-[3px] focus-visible:ring-ring/50",
-        "disabled:cursor-default disabled:opacity-45",
+        "peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full",
+        /* `sm` is the menu-row size. */
+        size === "sm" ? "[--knob:0.75rem] h-4 w-7" : "[--knob:1rem] h-5 w-9",
+        "bg-[var(--switch-off,var(--border-strong))] data-[state=checked]:bg-[var(--brand)]",
+        "transition-colors duration-[var(--motion-state,150ms)] ease-[var(--ease-surface,ease)] motion-reduce:transition-none",
+        "disabled:cursor-default disabled:opacity-50",
+        focusHalo,
         className,
       )}
       {...props}
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          "pointer-events-none absolute left-[2px] top-[2px] block rounded-full",
-          /* The knob is a capsule half again as wide as it is tall. It keeps its
-             shape the whole way: a knob that swells under the finger reads as
-             the control wobbling, not as it being pressed. */
-          "[--th:calc(var(--sw-h)-4px)] [--tw:calc(var(--th)*1.45)]",
-          "h-(--th) w-(--tw)",
-          "translate-x-0 data-[state=checked]:translate-x-[calc(var(--sw-w)-4px-var(--tw))]",
-          "bg-[linear-gradient(180deg,oklch(100%_0_0),oklch(96.5%_0_0))] dark:bg-[linear-gradient(180deg,oklch(94%_0_0),oklch(86%_0_0))]",
-          "data-[state=checked]:bg-[linear-gradient(180deg,var(--background),color-mix(in_oklab,var(--background)_94%,var(--foreground)))]",
-          "shadow-[0_0_0_0.5px_oklch(0%_0_0/7%),0_1px_1px_oklch(0%_0_0/10%),0_2px_6px_oklch(0%_0_0/12%),inset_0_0.5px_0_oklch(100%_0_0/90%)]",
-          "will-change-[translate] transition-[translate,background,box-shadow] duration-[320ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none",
+          "pointer-events-none absolute top-0.5 left-0.5 block size-(--knob) rounded-full bg-white shadow-[var(--shadow-sheet)]",
+          "data-[state=checked]:left-[calc(100%-var(--knob)-0.125rem)]",
+          "transition-[left] duration-[var(--motion-fast,120ms)] ease-[var(--ease-surface,ease)] motion-reduce:transition-none",
         )}
       />
     </SwitchPrimitive.Root>

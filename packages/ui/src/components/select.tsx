@@ -3,6 +3,7 @@ import { Select as SelectPrimitive } from "radix-ui"
 import { Check, ChevronDown, ChevronsUpDown, ChevronUp } from "lucide-react"
 
 import { cn } from "../lib/utils"
+import { fieldSurface } from "./control"
 
 /* Radix's select, not Base UI's, and the reason is the dialogs. A Base UI popup
    portals outside a Radix dialog's trapped focus scope: the dialog pulls focus
@@ -31,7 +32,9 @@ function SelectTrigger({
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-1 pr-2 pl-2.5 text-sm transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=default]:h-8 data-[size=sm]:h-7 data-placeholder:text-muted-foreground dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 *:data-[slot=select-value]:flex *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 *:data-[slot=select-value]:text-left [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        fieldSurface,
+        "flex w-fit items-center justify-between gap-1.5 py-1 pr-2.5 pl-3 text-sm select-none disabled:cursor-not-allowed disabled:opacity-60 data-[size=default]:h-9 data-[size=sm]:h-7 data-placeholder:text-[var(--placeholder,var(--muted-foreground))]",
+        "*:data-[slot=select-value]:flex *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 *:data-[slot=select-value]:text-left [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         className
       )}
       data-size={size}
@@ -40,7 +43,7 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronsUpDown className="text-muted-foreground/70" />
+        <ChevronsUpDown className="text-[var(--subtle,var(--muted-foreground))]" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )
@@ -69,7 +72,7 @@ function SelectContent({
       <SelectPrimitive.Content
         align={align}
         className={cn(
-          "op-menu-opaque op-scroll relative z-50 max-h-(--radix-select-content-available-height) min-w-[11rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto duration-100 data-[align-trigger=true]:animate-none data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          "op-menu-opaque op-scroll relative z-50 max-h-(--radix-select-content-available-height) min-w-[11rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto duration-[var(--motion-menu-in,120ms)] ease-[var(--ease-surface,ease)] data-[state=closed]:duration-[var(--motion-menu-out,80ms)] data-[align-trigger=true]:animate-none data-[side=bottom]:slide-in-from-top-0.5 data-[side=top]:slide-in-from-bottom-0.5 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.99]",
           position === "popper" && "w-(--radix-select-trigger-width)",
           className
         )}
@@ -94,7 +97,7 @@ function SelectContent({
 function SelectLabel({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Label>) {
   return (
     <SelectPrimitive.Label
-      className={cn("px-2.5 pt-1 pb-1 text-ui-sm font-medium tracking-[0.05em] text-muted-foreground/75 uppercase", className)}
+      className={cn("px-2 pt-1.5 pb-1 text-xs font-medium text-[var(--subtle,var(--muted-foreground))]", className)}
       data-slot="select-label"
       {...props}
     />
@@ -102,7 +105,7 @@ function SelectLabel({ className, ...props }: React.ComponentProps<typeof Select
 }
 
 /**
- * The 26px row the dropdown menu sets, so a select and a menu opening beside
+ * The 28px row the dropdown menu sets, so a select and a menu opening beside
  * each other read as one system.
  *
  * `hint` is trailing detail for the row — a shortcut, a raw id — and it sits
@@ -118,7 +121,7 @@ function SelectItem({
   return (
     <SelectPrimitive.Item
       className={cn(
-        "relative flex min-h-8 w-full cursor-default items-center gap-2 rounded-[var(--radius-item)] py-1 pr-8 pl-2.5 text-content leading-none outline-none select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex min-h-7 w-full cursor-default items-center gap-2 rounded-[var(--radius-item)] py-1 pr-8 pl-2 text-ui leading-none font-medium outline-none select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       data-slot="select-item"
@@ -140,7 +143,7 @@ function SelectItem({
 }
 
 function SelectSeparator({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Separator>) {
-  return <SelectPrimitive.Separator className={cn("pointer-events-none -mx-1.5 my-1 h-px bg-border", className)} data-slot="select-separator" {...props} />
+  return <SelectPrimitive.Separator className={cn("pointer-events-none -mx-1.5 my-1 h-[var(--edge,1px)] bg-border", className)} data-slot="select-separator" {...props} />
 }
 
 function SelectScrollUpButton({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.ScrollUpButton>) {
