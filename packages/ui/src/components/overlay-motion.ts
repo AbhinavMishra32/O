@@ -3,50 +3,32 @@ import type { Transition, Variants } from "motion/react";
 export type OverlaySide = "top" | "right" | "bottom" | "left";
 
 /**
- * Two kinds of surface pop open in this app, and they do not move alike.
+ * Two kinds of surface open in this app, and they do not move alike. The numbers
+ * are the theme's (packages/client/src/theme.css), written out here because
+ * motion can't read CSS.
  *
- * Menus, submenus, selects, tooltips and hover cards are Aside's, transcribed
- * from its own composer rather than eyeballed: `duration-100`, plain CSS
- * `ease`, and three properties — `fade-in-0`, `zoom-in-95` and
- * `slide-in-from-<side>-2`, which is 8px of travel back toward the trigger.
- * The close drops the travel and keeps the fade and the scale, so the surface
- * collapses into its own origin instead of rewinding along the way it came in.
- * No blur, no spring.
+ * Something anchored (a popover, a hover card; menus do the same in CSS) is a
+ * list that was always going to be under the pointer: 120ms in, 80ms out, a hair
+ * of scale and two pixels of travel from its trigger. Anything you have time to
+ * watch is a menu you are waiting on.
  *
- * 100ms is the whole of it, and that is the part worth keeping: a menu is not
- * an object arriving from somewhere, it is a list that was always going to be
- * under the pointer, and anything you have time to watch is a menu you are
- * waiting on.
- *
- * A modal is the other kind: no trigger to grow out of, it covers what you were
- * reading, and it is worth a beat — a fade and a short settle. No blur: an
- * animated `filter` repaints the whole sheet every frame, and on a large window
- * that is the difference between landing and stuttering in.
+ * A dialog has no trigger to grow out of and covers what you were reading, so it
+ * takes 250ms to settle and 200ms to leave. No blur on either: an animated
+ * `filter` repaints the whole sheet every frame.
  */
 
-/** CSS `ease`, verbatim — the curve their menus actually run on. */
-const MENU_EASE = [0.25, 0.1, 0.25, 1] as const;
-
-/** `duration-100`, both directions. */
-const MENU_MOVE: Transition = { duration: 0.1, ease: MENU_EASE };
-
-/** `zoom-in-95` / `zoom-out-95`. */
-const MENU_SCALE = 0.95;
-
-/** `slide-in-from-<side>-2`: two spacing units, and a spacing unit is 4px. */
-const MENU_TRAVEL = 8;
-
-/** A centred modal is big and heavy, so it takes a moment to land. */
-const MODAL_SPRING: Transition = { type: "spring", visualDuration: 0.34, bounce: 0 };
-
-/** Decelerating — fast at the start, easing into rest. */
-const EASE_OUT = [0.22, 0.61, 0.36, 1] as const;
-/** Accelerating — the exit curve; leaves quickly and does not linger. */
+/** Fast at first, then easing into rest. */
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+/** The way out: leaves quickly and does not linger. */
 const EASE_IN = [0.4, 0, 1, 1] as const;
 
-const OPEN_FADE: Transition = { duration: 0.16, ease: EASE_OUT };
-const CLOSE_MOVE: Transition = { duration: 0.16, ease: [0.32, 0, 0.67, 0] };
-const CLOSE_FADE: Transition = { duration: 0.12, ease: EASE_IN };
+const MENU_ENTER: Transition = { duration: 0.12, ease: EASE_OUT };
+const MENU_LEAVE: Transition = { duration: 0.08, ease: EASE_IN };
+const MENU_TRAVEL = 2;
+
+const DIALOG_ENTER: Transition = { duration: 0.25, ease: EASE_OUT };
+const DIALOG_LEAVE: Transition = { duration: 0.2, ease: EASE_IN };
+const DIALOG_SCALE = 0.97;
 
 /** Reduced motion keeps the fade and drops everything that moves — including the
  *  blur, which is motion by another name for anyone who asked not to have any. */
@@ -89,35 +71,20 @@ export function overlaySurfaceVariants(options: {
   const { x, y } = towardTrigger(side, MENU_TRAVEL);
 
   return {
-    hidden: { opacity: 0, scale: MENU_SCALE, x, y },
-    visible: { opacity: 1, scale: 1, x: 0, y: 0, transition: MENU_MOVE },
-    exit: { opacity: 0, scale: MENU_SCALE, x: 0, y: 0, transition: MENU_MOVE },
+    hidden: { opacity: 0, scale: 0.98, x, y },
+    visible: { opacity: 1, scale: 1, x: 0, y: 0, transition: MENU_ENTER },
+    exit: { opacity: 0, scale: 0.99, x: 0, y: 0, transition: MENU_LEAVE },
   };
 }
 
-/**
- * A modal has no trigger to grow out of, so it arrives from slightly below and
- * behind — the one direction that reads as "brought forward" rather than as a
- * corner of the screen — and resolves out of a blur, because it is a big object
- * travelling a real distance.
- */
+/** A dialog: it comes forward in place, and goes back the same way. */
 export function modalContentVariants(reduced = false): Variants {
   if (reduced) return stillVariants();
 
   return {
-    hidden: { opacity: 0, scale: 0.97, y: 6 },
-    visible: {
-      opacity: 1,
-      scale: 1,
-      y: 0,
-      transition: { default: MODAL_SPRING, opacity: OPEN_FADE },
-    },
-    exit: {
-      opacity: 0,
-      scale: 0.98,
-      y: 2,
-      transition: { default: CLOSE_MOVE, opacity: CLOSE_FADE },
-    },
+    hidden: { opacity: 0, scale: DIALOG_SCALE },
+    visible: { opacity: 1, scale: 1, transition: DIALOG_ENTER },
+    exit: { opacity: 0, scale: DIALOG_SCALE, transition: DIALOG_LEAVE },
   };
 }
 
@@ -126,7 +93,7 @@ export function modalContentVariants(reduced = false): Variants {
 export function modalOverlayVariants(): Variants {
   return {
     hidden: { opacity: 0 },
-    visible: { opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } },
-    exit: { opacity: 0, transition: { duration: 0.14, ease: EASE_IN } },
+    visible: { opacity: 1, transition: DIALOG_ENTER },
+    exit: { opacity: 0, transition: DIALOG_LEAVE },
   };
 }
