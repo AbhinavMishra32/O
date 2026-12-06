@@ -3,16 +3,10 @@ import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "../lib/utils"
 
-/* The shared tooltip used by the shell and composer controls: an 8px corner,
-   `px-2.5 py-1`, 12px type, a soft lifted shadow, and a hairline —
-   `font-medium` in light, `font-normal` in dark, because the dark chip is
-   already the brighter thing on screen and medium there reads as shouting. The
-   edge is their `border-glass`, which lives in `.op-tooltip`.
-
-   It animates, which the old one deliberately did not: `fade-in-0 zoom-in-95`
-   plus 8px back toward the trigger, on the tw-animate default of 150ms and
-   plain `ease` — the same gesture as a menu, a half-beat slower because a
-   tooltip is answering a question rather than obeying a click.
+/* A small dark chip on either ground: an 8px corner, 12px medium type, a
+   hairline (`.op-tooltip`). It fades in with a hair of scale, 150ms in and 125
+   out: a half-beat slower than a menu, because it is answering a question
+   rather than obeying a click.
 
    Radix keeps the node mounted through its exit (Presence waits for the
    animation), so the close animates too — but it reports state as
@@ -56,15 +50,12 @@ function TooltipContent({
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
         className={cn(
-          "op-tooltip z-50 inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-[0.5rem] bg-[#fdfdfd] px-2.5 py-1 text-xs font-medium text-[#3c3c3c] select-none dark:bg-popover dark:text-popover-foreground dark:font-normal",
-          /* The key chip supplies the visual weight at the trailing edge. The
-             reference closes that edge to 6px while retaining the tooltip's
-             10px leading inset. */
+          "op-tooltip z-50 inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-[var(--tooltip,var(--foreground))] px-2 py-1 text-xs font-medium text-[var(--tooltip-foreground,var(--background))] duration-[var(--motion-tooltip-in,150ms)] ease-[var(--ease-surface,ease)] select-none",
           "has-data-[slot=kbd]:pr-1.5",
-          "data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95",
-          "data-[state=instant-open]:animate-in data-[state=instant-open]:fade-in-0 data-[state=instant-open]:zoom-in-95",
-          "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          "data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2",
+          "data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-[0.97]",
+          "data-[state=instant-open]:animate-in data-[state=instant-open]:fade-in-0 data-[state=instant-open]:zoom-in-[0.97]",
+          "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=closed]:duration-[var(--motion-tooltip-out,125ms)]",
+          "data-[side=bottom]:slide-in-from-top-0.5 data-[side=top]:slide-in-from-bottom-0.5 data-[side=left]:slide-in-from-right-0.5 data-[side=right]:slide-in-from-left-0.5",
           className
         )}
         collisionPadding={collisionPadding}
@@ -80,10 +71,8 @@ function TooltipContent({
 }
 
 /**
- * The keys that do the same thing as the control you are pointing at. Aside's
- * `Kbd` exactly: 18px tall, never narrower than 20px so a single letter still
- * reads as a key rather than a letter on a tint, 4px corners, 11px medium on
- * `--muted`. The gap to the label is the tooltip's own `gap-1.5`.
+ * The keys that do the same thing as the control you are pointing at: 18px tall,
+ * never narrower than 20px, so a single letter still reads as a key.
  *
  * `data-slot="kbd"` is load-bearing — the tooltip closes up its right edge only
  * when it can see one of these inside it.
@@ -92,11 +81,7 @@ function TooltipKeys({ className, children, ...props }: React.ComponentProps<"kb
   return (
     <kbd
       className={cn(
-        /* Their `rounded-sm` is `calc(var(--radius) * 0.6)` on a 0.625rem
-           radius — 6px, the same corner as the tooltip around it. Opaline's
-           `rounded-sm` is 5px, which is the kind of 1px that reads as a
-           different component. */
-        "pointer-events-none inline-flex h-4.5 w-fit min-w-5 items-center justify-center gap-1 rounded-[0.375rem] bg-muted px-1.5 font-sans text-[11px] font-medium text-primary select-none [&_svg:not([class*='size-'])]:size-3",
+        "pointer-events-none inline-flex h-4.5 w-fit min-w-5 items-center justify-center gap-1 rounded-xs bg-[var(--tooltip-key,var(--muted))] px-1 font-sans text-2xs font-medium text-[var(--tooltip-key-foreground,var(--muted-foreground))] select-none [&_svg:not([class*='size-'])]:size-3",
         className
       )}
       data-slot="kbd"

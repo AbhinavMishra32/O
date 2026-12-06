@@ -81,7 +81,7 @@ function DialogOverlay({
       <motion.div
         animate="visible"
         className={cn(
-          "fixed inset-0 isolate z-50 bg-[var(--modal-scrim)] supports-backdrop-filter:backdrop-blur-xs",
+          "fixed inset-0 isolate z-50 bg-[var(--modal-scrim)]",
           className
         )}
         data-slot="dialog-overlay"
@@ -114,10 +114,12 @@ function DialogContent({
         <motion.div
           animate="visible"
           className={cn(
-            /* One surface, no bands: a hairline ring for the edge, a soft
-               two-layer shadow for the lift, and generous padding carrying the
-               structure the old grey footer used to. */
-            "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-2xl bg-popover p-5 text-sm text-popover-foreground shadow-[0_24px_48px_-12px_oklch(0%_0_0/0.22),0_4px_12px_-4px_oklch(0%_0_0/0.08)] ring-1 ring-foreground/[0.08] outline-none will-change-transform sm:max-w-sm data-[state=closed]:pointer-events-none",
+            /* One surface, no bands: a hairline for the edge, a small shadow
+               for the lift, and the padding carries the structure. */
+            "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-xl bg-[var(--dialog,var(--popover))] p-4 text-sm text-foreground shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),var(--shadow-dialog,var(--shadow-overlay))] outline-none will-change-transform sm:max-w-[var(--dialog-width,24rem)] data-[state=closed]:pointer-events-none max-h-[calc(100dvh-2rem)] overflow-y-auto",
+            /* On a phone it is a sheet: the full width, up from the bottom edge,
+               clear of the home bar. */
+            "max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[92dvh] max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]",
             className
           )}
           data-slot="dialog-content"
@@ -130,7 +132,7 @@ function DialogContent({
             <DialogPrimitive.Close data-slot="dialog-close" asChild>
               <Button
                 variant="ghost"
-                className="absolute top-3.5 right-3.5 size-6 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+                className="absolute top-3 right-3"
                 size="icon-sm"
               >
                 <XIcon
@@ -151,7 +153,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="dialog-header"
       /* Clear of the close button in the corner, so a long title wraps
          before it rather than running underneath it. */
-      className={cn("flex flex-col gap-2 pr-7", className)}
+      className={cn("flex flex-col gap-0.5 pr-8", className)}
       {...props}
     />
   )
@@ -169,7 +171,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -192,7 +194,7 @@ function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "font-heading text-[15px] leading-snug font-semibold tracking-[-0.01em]",
+        "text-md font-semibold",
         className
       )}
       {...props}
@@ -208,7 +210,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-sm leading-relaxed text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "text-xs text-pretty text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}

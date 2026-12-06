@@ -198,7 +198,7 @@ function DropdownMenuTrigger({
  * something the surface happens to be doing at the time.
  *
  * `data-[state=closed]:pointer-events-none` is the price of animating the exit
- * at all: for the ~100ms the menu spends leaving it is still a real element
+ * at all: for the ~80ms the menu spends leaving it is still a real element
  * under the cursor, and without this a click aimed at what's behind it lands on
  * a dying menu.
  *
@@ -209,9 +209,9 @@ const surfaceBase =
   "op-menu z-50 flex max-h-(--radix-dropdown-menu-content-available-height) min-w-[11rem] origin-(--radix-dropdown-menu-content-transform-origin) flex-col overflow-hidden data-[state=closed]:pointer-events-none"
 
 const surfaceMotion = cn(
-  "duration-100 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-  "data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2"
+  "duration-[var(--motion-menu-in,120ms)] ease-[var(--ease-surface,ease)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]",
+  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.99] data-[state=closed]:duration-[var(--motion-menu-out,80ms)] data-[state=closed]:ease-[var(--ease-leave,ease)]",
+  "data-[side=bottom]:slide-in-from-top-0.5 data-[side=top]:slide-in-from-bottom-0.5 data-[side=left]:slide-in-from-right-0.5 data-[side=right]:slide-in-from-left-0.5"
 )
 
 const surfaceClass = cn(surfaceBase, surfaceMotion)
@@ -235,7 +235,7 @@ function MenuScroller({ children }: { children?: React.ReactNode }) {
   )
 
   return (
-    <div className="op-scroll min-h-0 flex-1 overflow-y-auto p-1" ref={ref} style={style}>
+    <div className="op-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1" ref={ref} style={style}>
       <SubGroupContext.Provider value={group}>
         <div>{children}</div>
       </SubGroupContext.Provider>
@@ -273,9 +273,7 @@ function DropdownMenuLabel({
   return (
     <DropdownMenuPrimitive.Label
       className={cn(
-        /* `text-ui` is 12px, which is their `text-xs` exactly; `text-ui-sm` is
-           11px and was a point light. */
-        "px-2 py-0.5 text-ui font-medium tracking-wide text-muted-foreground select-none",
+        "px-2 pt-1.5 pb-1 text-xs font-medium text-[var(--subtle,var(--muted-foreground))] select-none",
         className
       )}
       data-slot="dropdown-menu-label"
@@ -286,16 +284,11 @@ function DropdownMenuLabel({
   )
 }
 
-/* Aside's row, tightened a notch: `min-h-7` (28px), `rounded-lg`, `px-2 py-0.5`,
-   `gap-2`, 16px icons, and 50% opacity when disabled. Theirs stands 32px, which
-   is right for a sidebar you read and loose for a list you scan — these menus
-   are mostly models, and a shorter row puts more of them on screen at once. The one thing not taken
-   from it is the type size — theirs is 14px because their whole sidebar is, and
-   a menu that sets its own size a point above the app around it stops reading
-   as part of it. `leading-none` is load-bearing: text-content carries a 22px
-   line box that would otherwise set the height itself and undo the min-height. */
+/* 28px, a 6px corner, 14px icons, the size of everything else in the app.
+   `leading-none` is load-bearing: the text's own line box would otherwise set
+   the height and undo the min-height. */
 const itemClass =
-  "relative flex min-h-7 cursor-default select-none items-center gap-2 rounded-[var(--radius-item)] px-2 py-0.5 text-content leading-none outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+  "relative flex min-h-7 cursor-default select-none items-center gap-2 rounded-[var(--radius-item)] px-2 py-1 text-ui leading-none font-medium text-popover-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5"
 
 function DropdownMenuItem({
   className,
@@ -474,7 +467,7 @@ function DropdownMenuSubContent({
 function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<"kbd">) {
   return (
     <kbd
-      className={cn("ml-auto pl-4 font-sans text-content text-muted-foreground/55", className)}
+      className={cn("ml-auto pl-4 font-sans text-xs font-normal text-[var(--subtle,var(--muted-foreground))]", className)}
       data-slot="dropdown-menu-shortcut"
       {...props}
     />
@@ -487,7 +480,7 @@ function DropdownMenuSeparator({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {
   return (
     <DropdownMenuPrimitive.Separator
-      className={cn("-mx-1 my-0.5 h-px bg-border", className)}
+      className={cn("-mx-1.5 my-1 h-[var(--edge,1px)] bg-border", className)}
       data-slot="dropdown-menu-separator"
       {...props}
     />
