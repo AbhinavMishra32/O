@@ -214,7 +214,7 @@ export function ChoiceGroup<T extends string>({
               <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border border-dashed border-[color-mix(in_oklab,var(--choice)_50%,transparent)]" />
             )}
             {isSuggested && (
-              <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 rounded-full bg-background px-1.5 text-[0.625rem] leading-4 font-medium tracking-wide whitespace-nowrap text-[var(--choice)] uppercase ring-[0.5px] ring-[color-mix(in_oklab,var(--choice)_45%,transparent)]">
+              <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 rounded-full bg-background px-1.5 text-2xs leading-4 font-medium tracking-wide whitespace-nowrap text-[var(--choice)] uppercase ring-[0.5px] ring-[color-mix(in_oklab,var(--choice)_45%,transparent)]">
                 {suggestedLabel}
               </span>
             )}
@@ -228,7 +228,7 @@ export function ChoiceGroup<T extends string>({
               <Kbd
                 aria-hidden
                 className={cn(
-                  "mt-1 h-4.5 min-w-4.5 text-[0.6875rem] transition-colors",
+                  "mt-1 h-4.5 min-w-4.5 text-2xs transition-colors",
                   (selected || pressed === option.value) && "bg-[color-mix(in_oklab,var(--choice)_22%,transparent)] text-foreground",
                   layout === "stack" && "mt-0",
                 )}

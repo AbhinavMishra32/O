@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { cn } from "../lib/utils";
+import { focusHalo } from "./control";
 
 export type ViewOption<T extends string> = {
   value: T;
@@ -48,7 +49,7 @@ export function ViewSwitch<T extends string>({
       ref={list}
       aria-label={ariaLabel}
       className={cn(
-        "relative grid shrink-0 rounded-[var(--radius-lg)] bg-[var(--muted)] p-0.5",
+        "relative grid shrink-0 rounded-md",
         className,
       )}
       onKeyDown={keydown}
@@ -57,10 +58,10 @@ export function ViewSwitch<T extends string>({
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-background shadow-[0_1px_2px_oklch(0%_0_0/8%)] transition-[left] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-[color-mix(in_oklab,var(--foreground)_14%,transparent)]"
+        className="pointer-events-none absolute inset-y-0 rounded-md bg-[var(--sidebar-accent-active)] transition-[left] duration-[var(--motion-state,150ms)] ease-[var(--ease-surface,ease)] motion-reduce:transition-none"
         style={{
-          left: `calc(0.125rem + ${index} * ((100% - 0.25rem) / ${options.length}))`,
-          width: `calc((100% - 0.25rem) / ${options.length})`,
+          left: `calc(${index} * 100% / ${options.length})`,
+          width: `calc(100% / ${options.length})`,
         }}
       />
       {options.map(({ value: option, label, icon: Icon, badge }) => {
@@ -69,8 +70,8 @@ export function ViewSwitch<T extends string>({
           <button
             aria-selected={selected}
             className={cn(
-              "relative z-10 inline-flex h-6 items-center justify-center gap-1.5 px-2 text-ui font-medium transition-colors outline-none",
-              "focus-visible:ring-2 focus-visible:ring-ring/60",
+              "relative z-10 inline-flex h-7 max-md:h-9 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors",
+              focusHalo,
               selected ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             key={option}
