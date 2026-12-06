@@ -21,7 +21,7 @@ function Separator({
            short `data-horizontal:` form to `[data-horizontal]`, and Radix writes
            the orientation as `data-orientation="horizontal"` — so the short form
            matched nothing and every separator rendered zero pixels tall. */
-        "shrink-0 bg-border data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:w-px data-[orientation=vertical]:self-stretch",
+        "shrink-0 bg-border data-[orientation=horizontal]:h-[var(--edge,1px)] data-[orientation=horizontal]:w-full data-[orientation=vertical]:w-[var(--edge,1px)] data-[orientation=vertical]:self-stretch",
         className
       )}
       {...props}

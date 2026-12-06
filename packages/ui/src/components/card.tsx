@@ -4,7 +4,7 @@ import { cn } from "../lib/utils"
 
 /**
  * A bordered surface for a group of rows — a settings section, a summary.
- * A hairline and a contact shadow; the page is the ground, the card sits on it.
+ * A hairline and nothing under it; the page is the ground, the card sits on it.
  * For a working pane inset into a canvas, use `Sheet` instead.
  */
 function Card({ className, ...props }: React.ComponentProps<"div">) {
@@ -12,7 +12,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        "flex flex-col rounded-xl bg-card text-card-foreground shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),var(--shadow-card)]",
+        "flex flex-col rounded-2xl bg-card text-card-foreground shadow-[0_0_0_var(--hairline)_var(--border-surface-strong)]",
         className
       )}
       {...props}
@@ -21,11 +21,11 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="card-header" className={cn("flex flex-col gap-1 px-4 pt-4 pb-2", className)} {...props} />
+  return <div data-slot="card-header" className={cn("flex flex-col gap-0.5 px-4 pt-4 pb-2", className)} {...props} />
 }
 
 function CardTitle({ className, ...props }: React.ComponentProps<"h3">) {
-  return <h3 data-slot="card-title" className={cn("text-content font-semibold tracking-[-0.01em]", className)} {...props} />
+  return <h3 data-slot="card-title" className={cn("text-ui font-medium", className)} {...props} />
 }
 
 function CardDescription({ className, ...props }: React.ComponentProps<"p">) {
@@ -45,7 +45,7 @@ function CardRow({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-row"
-      className={cn("flex min-h-12 items-center justify-between gap-4 px-4 py-2.5 text-content not-last:border-b not-last:border-border", className)}
+      className={cn("flex min-h-12 items-center justify-between gap-4 px-4 py-2.5 text-ui not-last:border-b not-last:border-border", className)}
       {...props}
     />
   )
