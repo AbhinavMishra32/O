@@ -60,7 +60,7 @@ export type ComposerProps = {
   autoFocus?: boolean
   /** Rows above the field inside the shell: a context chip, a banner. */
   header?: React.ReactNode
-  /** Controls in the row under the shell, before the hint: a model picker. */
+  /** Controls in a row under the field, before the hint: a model picker. */
   leading?: React.ReactNode
   /** Controls in that row, right before Send. */
   trailing?: React.ReactNode
@@ -260,6 +260,7 @@ export function Composer({
     : {}
 
   const steering = busy && steerable && drafted ? labels.steering : null
+  const note = ready ? (hint ?? steering) : null
 
   return (
     <div className={cn("op-thread-column", className)} data-slot="composer">
@@ -275,7 +276,7 @@ export function Composer({
               ))}
             </div>
           )}
-          <div className="flex items-start gap-1.5 p-2" onClick={() => field.current?.focus()}>
+          <div className="flex items-end gap-1.5 p-2" onClick={() => field.current?.focus()}>
             {attaching && (
               <button
                 aria-label={labels.attach}
@@ -332,7 +333,51 @@ export function Composer({
                 value={value}
               />
             </div>
+            {showStop ? (
+              <button
+                aria-label={labels.stop}
+                className="grid size-7 shrink-0 place-items-center rounded-full border border-border-strong bg-elevated text-foreground transition-colors hover:bg-accent"
+                onClick={onStop}
+                title={labels.stop}
+                type="button"
+              >
+                <Square className="size-2.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                aria-label={labels.send}
+                className={cn(
+                  "grid size-7 shrink-0 place-items-center overflow-hidden rounded-full transition-[background-color,color,transform,opacity] duration-150",
+                  canSend ? "bg-primary text-primary-foreground hover:opacity-90 active:scale-95" : "bg-elevated text-muted-foreground/50",
+                )}
+                disabled={!canSend}
+                onClick={send}
+                title={labels.send}
+                type="button"
+              >
+                {/* The arrow goes with the message: it leaves upward and the next rises into its place. */}
+                <AnimatePresence initial={false} mode="popLayout">
+                  <motion.span
+                    animate={{ y: 0, opacity: 1 }}
+                    className="inline-flex"
+                    exit={reduced ? { opacity: 0 } : { y: -18, opacity: 0 }}
+                    initial={reduced ? false : { y: 14, opacity: 0 }}
+                    key={(busy && !steerable) || uploading ? "busy" : `idle-${sent}`}
+                    transition={reduced ? { duration: 0 } : { type: "spring", visualDuration: 0.34, bounce: 0.24 }}
+                  >
+                    {(busy && !steerable) || uploading ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
+                  </motion.span>
+                </AnimatePresence>
+              </button>
+            )}
           </div>
+          {(leading || trailing || note) && (
+            <div className="flex items-center gap-1 px-2 pb-2">
+              {leading}
+              <div className="min-w-0 flex-1 truncate px-1 text-ui-sm text-muted-foreground">{note}</div>
+              {trailing}
+            </div>
+          )}
           <AnimatePresence>
             {dragging && (
               <motion.div
@@ -350,49 +395,6 @@ export function Composer({
             )}
           </AnimatePresence>
         </div>
-      </div>
-
-      <div className="mt-1.5 flex items-center gap-1 px-0.5">
-        {leading}
-        <div className="min-w-0 flex-1 truncate px-1 text-thread text-muted-foreground/65">{ready ? (hint ?? steering) : null}</div>
-        {trailing}
-        {showStop ? (
-          <button
-            aria-label={labels.stop}
-            className="grid size-7 shrink-0 place-items-center rounded-full border border-border-strong bg-elevated text-foreground transition-colors hover:bg-accent"
-            onClick={onStop}
-            title={labels.stop}
-            type="button"
-          >
-            <Square className="size-2.5 fill-current" />
-          </button>
-        ) : (
-          <button
-            aria-label={labels.send}
-            className={cn(
-              "grid size-7 shrink-0 place-items-center overflow-hidden rounded-full transition-[background-color,color,transform,opacity] duration-150",
-              canSend ? "bg-primary text-primary-foreground hover:opacity-90 active:scale-95" : "bg-elevated text-muted-foreground/50",
-            )}
-            disabled={!canSend}
-            onClick={send}
-            title={labels.send}
-            type="button"
-          >
-            {/* The arrow goes with the message: it leaves upward and the next rises into its place. */}
-            <AnimatePresence initial={false} mode="popLayout">
-              <motion.span
-                animate={{ y: 0, opacity: 1 }}
-                className="inline-flex"
-                exit={reduced ? { opacity: 0 } : { y: -18, opacity: 0 }}
-                initial={reduced ? false : { y: 14, opacity: 0 }}
-                key={(busy && !steerable) || uploading ? "busy" : `idle-${sent}`}
-                transition={reduced ? { duration: 0 } : { type: "spring", visualDuration: 0.34, bounce: 0.24 }}
-              >
-                {(busy && !steerable) || uploading ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
-              </motion.span>
-            </AnimatePresence>
-          </button>
-        )}
       </div>
     </div>
   )
