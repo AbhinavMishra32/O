@@ -155,6 +155,15 @@ export class ApiClient {
     return response.json()
   }
 
+  async renameChat(chatId: string, title: string): Promise<ChatInfo> {
+    const response = await this.send("PATCH", chatPath(chatId), { title })
+    return response.json()
+  }
+
+  async deleteChat(chatId: string) {
+    await this.send("DELETE", chatPath(chatId))
+  }
+
   async chatMessages(chatId: string): Promise<Message[]> {
     const response = await this.send("GET", `${chatPath(chatId)}/messages`)
     const body = await response.json()
