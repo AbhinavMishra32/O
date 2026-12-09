@@ -4,20 +4,7 @@
  * in App.tsx swaps this screen for the app.
  */
 import { brand } from "@app/brand"
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Field,
-  FieldGroup,
-  FieldLabel,
-  Input,
-} from "@app/ui"
+import { Alert, AlertDescription, Button, Field, FieldGroup, FieldLabel, Input } from "@app/ui"
 import { useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
 import { useClient } from "../lib/context.tsx"
@@ -60,53 +47,61 @@ export function Login() {
   }
 
   return (
-    <div className="drag flex min-h-full items-center justify-center p-6">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>{creating ? `Create your ${brand.name} account` : `Sign in to ${brand.name}`}</CardTitle>
-          <CardDescription>
-            {creating ? "Your agents, keys and settings are yours alone." : "Welcome back."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={submit}>
-            <FieldGroup>
-              {creating && (
-                <Field>
-                  <FieldLabel htmlFor="name">Name</FieldLabel>
-                  <Input id="name" name="name" autoComplete="name" required />
-                </Field>
-              )}
+    <div className="drag flex min-h-dvh items-center justify-center bg-sidebar p-6 max-md:bg-background">
+      <main className="flex w-full max-w-[20rem] flex-col gap-6">
+        <header className="flex flex-col items-center gap-4 text-center">
+          <span
+            aria-hidden
+            className="grid size-12 place-items-center rounded-xl bg-primary bg-(image:--button-sheen) shadow-[var(--button-filled)] text-xl font-semibold text-primary-foreground"
+          >
+            {brand.name}
+          </span>
+          <div className="flex flex-col gap-0.5">
+            <h1 className="text-2xl font-semibold">
+              {creating ? `Create your ${brand.name} account` : `Sign in to ${brand.name}`}
+            </h1>
+            <p className="text-ui text-muted-foreground">
+              {creating ? "Your agents, keys and settings are yours alone." : "Welcome back."}
+            </p>
+          </div>
+        </header>
+        <form onSubmit={submit}>
+          <FieldGroup>
+            {creating && (
               <Field>
-                <FieldLabel htmlFor="email">Email</FieldLabel>
-                <Input id="email" name="email" type="email" autoComplete="email" required />
+                <FieldLabel htmlFor="name">Name</FieldLabel>
+                <Input id="name" name="name" autoComplete="name" required />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="password">Password</FieldLabel>
-                <Input
-                  id="password"
-                  name="password"
-                  type="password"
-                  minLength={8}
-                  autoComplete={creating ? "new-password" : "current-password"}
-                  required
-                />
-              </Field>
-              {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              <Button type="submit" disabled={pending}>
-                {pending ? "One moment…" : creating ? "Create account" : "Sign in"}
-              </Button>
-              <Button type="button" variant="link" onClick={switchMode}>
-                {creating ? "Already have an account? Sign in" : "New here? Create an account"}
-              </Button>
-            </FieldGroup>
-          </form>
-        </CardContent>
-      </Card>
+            )}
+            <Field>
+              <FieldLabel htmlFor="email">Email</FieldLabel>
+              <Input id="email" name="email" type="email" autoComplete="email" required />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="password">Password</FieldLabel>
+              <Input
+                id="password"
+                name="password"
+                type="password"
+                minLength={8}
+                autoComplete={creating ? "new-password" : "current-password"}
+                required
+              />
+            </Field>
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <Button type="submit" size="lg" className="max-md:h-11" disabled={pending}>
+              {pending ? "One moment…" : creating ? "Create account" : "Sign in"}
+            </Button>
+            <Button type="button" variant="link" onClick={switchMode}>
+              {creating ? "Already have an account? Sign in" : "New here? Create an account"}
+            </Button>
+          </FieldGroup>
+        </form>
+      </main>
     </div>
   )
 }

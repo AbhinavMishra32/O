@@ -1,58 +1,42 @@
 /**
- * The frame around every signed-in page: a top bar with navigation and sign
- * out, and the current page below it.
+ * The frame around every signed-in page.
+ *
+ *   A computer                          A phone
+ *   ┌─────────┬──────────────────────┐  ┌──────────────┐
+ *   │ sidebar │ ╭──────────────────╮ │  │              │
+ *   │         │ │ the page         │ │  │   the page   │
+ *   │         │ │ (Pane)           │ │  │              │
+ *   │         │ ╰──────────────────╯ │  │ ( tab bar )  │
+ *   └─────────┴──────────────────────┘  └──────────────┘
+ *
+ * On a phone a chat fills the screen: the tab bar is only on the pages it leads to.
+ *
+ * Uses:    screens/shell/Sidebar.tsx, screens/shell/TabBar.tsx
+ * Used by: App.tsx
  */
-import { brand } from "@app/brand"
-import { Button, cn } from "@app/ui"
-import { useQueryClient } from "@tanstack/react-query"
-import { Link, Outlet } from "@tanstack/react-router"
-import { useConfig } from "../config.tsx"
-import { useClient } from "../lib/context.tsx"
+import { Outlet } from "@tanstack/react-router"
+import { usePhone } from "../lib/use-media.ts"
+import { Sidebar } from "./shell/Sidebar.tsx"
+import { TabBar } from "./shell/TabBar.tsx"
 
 export function Layout() {
-  const client = useClient()
-  const queryClient = useQueryClient()
-  const { shell } = useConfig()
-  // macOS draws the traffic lights over the top-left corner of a hidden-inset window.
-  const insetForTrafficLights = shell.kind === "desktop" && shell.platform === "darwin"
+  const phone = usePhone()
 
-  async function signOut() {
-    await client.signOut()
-    // Throw away everything cached for this user and refetch. The session comes
-    // back empty, so Gate shows the sign-in screen.
-    await queryClient.resetQueries()
+  if (phone) {
+    return (
+      <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top)]">
+        <main className="min-h-0 flex-1">
+          <Outlet />
+        </main>
+        <TabBar />
+      </div>
+    )
   }
 
-  const linkStyle = "rounded-md px-2 py-1 text-ui text-muted-foreground hover:text-foreground"
-  const activeLinkStyle = { className: cn(linkStyle, "bg-muted text-foreground") }
-
   return (
-    <div className="flex h-full flex-col">
-      <header
-        className={cn(
-          "drag flex h-12 shrink-0 items-center gap-4 border-b border-border px-4",
-          insetForTrafficLights && "pl-20",
-        )}
-      >
-        <span className="text-content font-semibold tracking-[-0.01em]">{brand.name}</span>
-        <nav className="flex items-center gap-1">
-          <Link to="/" className={linkStyle} activeProps={activeLinkStyle} activeOptions={{ exact: true }}>
-            Agents
-          </Link>
-          <Link to="/memory" className={linkStyle} activeProps={activeLinkStyle}>
-            Memory
-          </Link>
-          <Link to="/settings/providers" className={linkStyle} activeProps={activeLinkStyle}>
-            Providers
-          </Link>
-        </nav>
-        <div className="ml-auto">
-          <Button variant="ghost" size="sm" onClick={signOut}>
-            Sign out
-          </Button>
-        </div>
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">
+    <div className="flex h-dvh bg-sidebar">
+      <Sidebar />
+      <main className="min-w-0 flex-1 py-1 pr-1">
         <Outlet />
       </main>
     </div>

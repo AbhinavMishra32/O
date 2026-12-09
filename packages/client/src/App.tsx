@@ -11,7 +11,7 @@
  *   LiveProvider         useLive(): the live stream, while signed in
  */
 import { TooltipProvider } from "@app/ui"
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
   createHashHistory,
   createRootRoute,
@@ -22,8 +22,9 @@ import {
 import { useState } from "react"
 import { type ClientConfig, ConfigProvider } from "./config.tsx"
 import { ApiClient } from "./lib/client.ts"
-import { ClientProvider, useClient } from "./lib/context.tsx"
+import { ClientProvider } from "./lib/context.tsx"
 import { LiveProvider } from "./lib/live.tsx"
+import { useSession } from "./lib/use-session.ts"
 import { AgentPage } from "./screens/agent/AgentPage.tsx"
 import { ChatPage } from "./screens/chat/ChatPage.tsx"
 import { HomePage } from "./screens/home/HomePage.tsx"
@@ -127,19 +128,7 @@ function createQueryClient() {
 
 /** Asks the server "who am I?" and shows the right thing. */
 function Gate({ router }: { router: ReturnType<typeof createAppRouter> }) {
-  const client = useClient()
-
-  const session = useQuery({
-    queryKey: ["session"],
-    queryFn: async () => {
-      const result = await client.auth.getSession()
-      if (result.error) {
-        throw new Error(result.error.message ?? "Can't reach the server")
-      }
-      // null means "not signed in".
-      return result.data ?? null
-    },
-  })
+  const session = useSession()
 
   if (session.isPending) {
     return null
