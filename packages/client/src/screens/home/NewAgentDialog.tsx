@@ -86,7 +86,7 @@ export function NewAgentDialog({ onClose }: { onClose: () => void }) {
             <DialogDescription>Only the name is required. You can change everything later.</DialogDescription>
           </DialogHeader>
 
-          <FieldGroup className="py-4">
+          <FieldGroup className="py-5">
             <Field>
               <FieldLabel htmlFor="name">Name</FieldLabel>
               <Input id="name" name="name" maxLength={40} autoFocus required />
@@ -129,7 +129,7 @@ export function NewAgentDialog({ onClose }: { onClose: () => void }) {
           </FieldGroup>
 
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
             <Button type="submit" disabled={create.isPending}>

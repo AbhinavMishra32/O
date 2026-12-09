@@ -1,42 +1,35 @@
-/** One agent on the home page: its name, description and model, and "Working…" while it answers. Opens its chats. */
-import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@app/ui"
+/** One agent on the home page: its mark, name, what it's for and its model. Opens its chats. */
 import { ProviderIcon } from "@app/ui/thread"
 import { Link } from "@tanstack/react-router"
+import { AgentMark } from "../../components/AgentMark.tsx"
 import { modelName, useModelGroups } from "../../lib/model-groups.tsx"
 import { iconFor } from "../../lib/provider-icon.ts"
 import type { AgentInfo } from "../../lib/types.ts"
-import { useActiveRuns } from "../chat/use-chats.ts"
+import { useIsWorking } from "../chat/use-chats.ts"
 
 export function AgentCard({ agent }: { agent: AgentInfo }) {
-  const activeRuns = useActiveRuns()
-  let working = false
-  for (const run of activeRuns.data ?? []) {
-    if (run.agentId === agent.id && run.status === "running") {
-      working = true
-    }
-  }
-
-  let descriptionText = agent.description
-  if (descriptionText === "") {
-    descriptionText = "No description."
-  }
+  const working = useIsWorking({ agentId: agent.id })
 
   return (
     <Link
       to="/agents/$agentId"
       params={{ agentId: agent.id }}
-      className="block rounded-xl focus-visible:outline-2"
+      className="flex min-w-0 flex-col gap-3 rounded-2xl bg-card p-4 shadow-[0_0_0_var(--hairline)_var(--border-surface-strong)] outline-none transition-colors duration-[var(--motion-state)] hover:bg-[var(--card-hover)] focus-visible:ring-4 focus-visible:ring-[color:var(--focus-halo)]"
     >
-      <Card className="h-full transition-colors hover:bg-muted/40">
-        <CardHeader className="flex-1">
-          <CardTitle>{agent.name}</CardTitle>
-          <CardDescription className="line-clamp-3">{descriptionText}</CardDescription>
-        </CardHeader>
-        <CardFooter className="justify-between gap-2">
-          <ModelLabel provider={agent.provider} model={agent.model} />
-          {working && <span className="shrink-0 text-ui-sm text-muted-foreground">Working…</span>}
-        </CardFooter>
-      </Card>
+      <div className="flex min-w-0 items-center gap-3">
+        <AgentMark agent={agent} size="md" working={working} />
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate text-ui font-medium">{agent.name}</span>
+          {working ? (
+            <span className="text-ui-sm text-success">Working…</span>
+          ) : (
+            <ModelLabel provider={agent.provider} model={agent.model} />
+          )}
+        </div>
+      </div>
+      {agent.description !== "" && (
+        <p className="line-clamp-2 text-ui text-pretty text-muted-foreground">{agent.description}</p>
+      )}
     </Link>
   )
 }
@@ -45,12 +38,12 @@ function ModelLabel({ provider, model }: { provider: string | null; model: strin
   const { groups } = useModelGroups()
 
   if (!provider || !model) {
-    return <span className="text-ui-sm text-muted-foreground">No model</span>
+    return <span className="text-ui-sm text-muted-foreground">No model yet</span>
   }
 
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted-foreground">
-      <ProviderIcon provider={iconFor(provider)} className="size-3.5 shrink-0" />
+      <ProviderIcon provider={iconFor(provider)} className="size-3 shrink-0" />
       <span className="truncate">{modelName(groups, { provider, model })}</span>
     </span>
   )
