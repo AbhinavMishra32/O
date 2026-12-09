@@ -1,0 +1,282 @@
+/*
+ * O's look: neutral greys, hairlines, one blue.
+ *
+ * The values are Comma's (github.com/AFK-surf/Comma), named in our own words and
+ * set on Opaline's tokens, so every control picks them up by itself. Only values
+ * are taken, never its code. Where each group comes from, in its repository:
+ *
+ *   colours, radii, type, shadows, motion   clients/shared/tokens/theme.css
+ *   a button's sheen, the scrim             clients/packages/ui/src/styles.css
+ *   the page's sheet and its gutter         clients/packages/app/src/styles/{window-chrome,shell-layout}.css
+ *   control heights and paddings            clients/packages/ui/src/components (Button, input, menu, dialog)
+ *
+ *   the window   a quiet grey (--sidebar)
+ *   a page       a near-white sheet on it, with a hairline (--background)
+ *   a card       white, a hairline, no shadow (--card)
+ *   text         three steps: --foreground, --muted-foreground, --subtle
+ *   blue         what you press to go on, what's switched on, and focus. Nothing else
+ *
+ * The thread keeps its own ink, edges and sizes (.op-thread at the end): there,
+ * only the page's greys come through.
+ *
+ * Used by: styles.css
+ */
+
+/* Steps with a class of their own: rounded-*, text-*, and how thick `border` is. */
+@theme inline {
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
+  --radius-item: 0.375rem;
+  --radius-menu: 0.75rem;
+
+  --default-border-width: var(--edge);
+  --default-transition-duration: var(--motion-fast);
+
+  --color-subtle: var(--subtle);
+}
+@theme static {
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-xs--letter-spacing: -0.01em;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-sm--letter-spacing: -0.01em;
+  --text-md: 0.9375rem;
+  --text-md--line-height: 1.5rem;
+  --text-md--letter-spacing: 0em;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.875rem;
+  --text-xl--letter-spacing: -0.01em;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-2xl--letter-spacing: -0.02em;
+
+  /* The step Opaline sets under its controls' text: Comma's 12 on 18. */
+  --text-ui-sm--line-height: 1.125rem;
+}
+
+:root {
+  --op-font-sans:
+    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+    "Helvetica Neue", sans-serif;
+  /* Plain round corners, not squircles. */
+  --squircle-factor: 1;
+  /* A line is half a pixel where the screen can draw it. */
+  --edge: 1px;
+
+  --background: #fdfdfd;
+  --pane: #fdfdfd;
+  --foreground: #1a1b1e;
+  --muted-foreground: #5b5e63;
+  --subtle: #7f8286;
+  --placeholder: #b6b8bb;
+
+  --card: #ffffff;
+  --card-hover: #fafafa;
+  --field: #ffffff;
+  --dialog: #ffffff;
+  --popover: #ffffff;
+  --popover-foreground: #4a4c50;
+  --menu-active: #f1f1f1;
+  --secondary: #f1f1f1;
+  --secondary-foreground: #222326;
+  --muted: #f5f5f5;
+  --accent: #f1f1f1;
+  --accent-foreground: #1a1b1e;
+
+  --primary: #205bff;
+  --primary-hover: #1040f2;
+  --primary-edge: #1040f2;
+  --primary-edge-hover: #092fc0;
+  --primary-foreground: #ffffff;
+  --brand: #205bff;
+  --danger: #d92d20;
+  --danger-hover: #b42318;
+  --destructive: #d92d20;
+  --success: #079455;
+  --warning: #dc6803;
+
+  --border: #dfe0e2;
+  --border-strong: #dfe0e2;
+  --border-surface: #dfe0e2;
+  --border-surface-strong: #dfe0e2;
+  --input: #dfe0e2;
+  /* Focus: a blue edge, and a soft halo four pixels wide. */
+  --ring: #3b7cff;
+  --focus-halo: rgb(16 64 242 / 0.24);
+  --danger-halo: rgb(240 68 56 / 0.24);
+
+  --sidebar: #f5f5f5;
+  --sidebar-foreground: #4a4c50;
+  --sidebar-strong: #111213;
+  --sidebar-icon: #7f8286;
+  --sidebar-accent: #dfe0e2;
+  --sidebar-accent-active: #dfe0e2;
+  --sidebar-border: #dfe0e2;
+
+  --tooltip: #27282b;
+  --tooltip-edge: #343538;
+  --tooltip-foreground: #f6f6f6;
+  --tooltip-key: #54565a;
+  --tooltip-key-foreground: #d1d1d1;
+  --switch-off: #dfe0e2;
+
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.05);
+  --shadow-panel: 0 1px 2px rgb(16 24 40 / 0.05);
+  --shadow-sheet: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.1);
+  --shadow-overlay: 0 4px 6px -2px rgb(16 24 40 / 0.03), 0 12px 16px -4px rgb(16 24 40 / 0.08);
+  --shadow-menu: 0 4px 6px -2px rgb(16 24 40 / 0.03), 0 12px 16px -4px rgb(16 24 40 / 0.08);
+  --shadow-dialog: 0 2px 4px -2px rgb(16 24 40 / 0.06), 0 4px 8px -2px rgb(16 24 40 / 0.1);
+  --modal-scrim: rgb(0 0 0 / 0.1);
+
+  /* A button is lit from above; pressed, it's in shade. */
+  --button-sheen: linear-gradient(rgb(255 255 255 / 0.1), transparent);
+  --button-filled: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--shadow-card);
+  --button-filled-pressed: inset 0 1px 2px rgb(0 0 0 / 0.18);
+  --button-plain: inset 0 1px 0 rgb(255 255 255 / 0.72), var(--shadow-card);
+  --button-plain-pressed: inset 0 1px 1.5px rgb(0 0 0 / 0.06);
+
+  /* A control answers in 120ms, a state settles in 150, a dialog takes 250. */
+  --motion-fast: 120ms;
+  --motion-state: 150ms;
+  --motion-menu-in: 120ms;
+  --motion-menu-out: 80ms;
+  --motion-tooltip-in: 150ms;
+  --motion-tooltip-out: 125ms;
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-surface: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+
+  --dialog-width: 27.75rem;
+}
+
+@media (min-resolution: 2dppx) {
+  :root {
+    --edge: 0.5px;
+  }
+}
+
+.dark {
+  --background: #18191b;
+  --pane: #18191b;
+  --foreground: #f6f6f6;
+  --muted-foreground: #a4a5a9;
+  --subtle: #a4a5a9;
+  --placeholder: #7e8187;
+
+  --card: #27282b;
+  --card-hover: #2d2e31;
+  --field: #0f0f10;
+  --dialog: #1d1e20;
+  --popover: #2d2e31;
+  --popover-foreground: #d1d1d1;
+  --menu-active: #3a3b3f;
+  --secondary: #3a3b3f;
+  --secondary-foreground: #d1d1d1;
+  --muted: #27282b;
+  --accent: #2d2e31;
+  --accent-foreground: #ededed;
+
+  --primary: #205bff;
+  --primary-foreground: #ffffff;
+  --brand: #3b7cff;
+  --destructive: #f97066;
+  --success: #47cd89;
+  --warning: #fdb022;
+
+  --border: #3a3b3f;
+  --border-strong: #3a3b3f;
+  --border-surface: #3a3b3f;
+  --border-surface-strong: #3a3b3f;
+  --input: #3a3b3f;
+  --ring: #205bff;
+  /* Lighter and stronger than Comma's, which can hardly be seen on black. */
+  --focus-halo: rgb(59 124 255 / 0.45);
+
+  --sidebar: #0f0f10;
+  --sidebar-foreground: #d1d1d1;
+  --sidebar-strong: #ffffff;
+  --sidebar-icon: #b6b8bb;
+  --sidebar-accent: #222326;
+  --sidebar-accent-active: #222326;
+  --sidebar-border: #3a3b3f;
+
+  --tooltip: #343538;
+  --tooltip-edge: #54565a;
+  --switch-off: #7f8286;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.32);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.32);
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.48);
+  --shadow-overlay: 0 4px 6px -2px rgb(0 0 0 / 0.24), 0 12px 16px -4px rgb(0 0 0 / 0.4);
+  --shadow-menu: 0 4px 6px -2px rgb(0 0 0 / 0.24), 0 12px 16px -4px rgb(0 0 0 / 0.4);
+  --shadow-dialog: 0 2px 4px -2px rgb(0 0 0 / 0.36), 0 4px 8px -2px rgb(0 0 0 / 0.48);
+  --modal-scrim: rgb(0 0 0 / 0.3);
+
+  --button-plain: inset 0 0.5px 0 rgb(255 255 255 / 0.08), var(--shadow-card);
+}
+
+body {
+  font-weight: 450;
+  letter-spacing: -0.01em;
+}
+::placeholder {
+  color: var(--placeholder);
+}
+
+/* A menu is a plain sheet with a hairline: no glass, no bright rim. */
+.op-menu,
+.op-menu-opaque,
+.op-floating {
+  --accent: var(--menu-active);
+  background: var(--popover);
+  backdrop-filter: none;
+  box-shadow:
+    0 0 0 var(--hairline) var(--border),
+    var(--shadow-menu);
+}
+/* A tooltip is dark on both grounds. */
+.op-tooltip {
+  box-shadow:
+    0 0 0 var(--hairline) var(--tooltip-edge),
+    var(--shadow-card);
+}
+
+/* The thread is ink on the page: its send button is black, not blue; its lines and sizes are its own. */
+.op-thread {
+  --edge: 1px;
+  --border: #e8e9ea;
+  --border-surface-strong: #d5d6d9;
+  --muted-foreground: #6b6e74;
+  --popover-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --primary-edge: transparent;
+  --primary-edge-hover: transparent;
+  --primary-hover: color-mix(in oklab, var(--foreground) 86%, var(--background));
+  --button-sheen: none;
+  --ring: color-mix(in oklab, var(--foreground) 22%, transparent);
+  --focus-halo: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-xs--letter-spacing: normal;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-sm--letter-spacing: normal;
+  --text-ui-sm--line-height: 1rem;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.dark .op-thread {
+  --border: #2d2e31;
+  --border-surface-strong: #343538;
+  --muted-foreground: #a4a5a9;
+  --popover: #27282b;
+}
