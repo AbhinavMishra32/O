@@ -31,7 +31,7 @@ export function DocumentList({
     <nav className="flex flex-col gap-4">
       {groupsOf(documents).map((group) => (
         <div key={group.title} className="flex flex-col gap-0.5">
-          <p className="px-2 pb-1 text-ui-sm font-medium text-muted-foreground">{group.title}</p>
+          <p className="px-2.5 pb-1 text-ui-sm font-medium text-subtle">{group.title}</p>
           {group.documents.map((document) => {
             const place = placeOf(document)
             const isSelected =
@@ -42,8 +42,9 @@ export function DocumentList({
                 variant="ghost"
                 size="sm"
                 className={cn(
-                  "h-auto justify-between gap-3 py-1.5",
-                  isSelected && "bg-muted text-foreground",
+                  "justify-between gap-3 rounded-lg max-md:h-11",
+                  isSelected &&
+                    "bg-[var(--sidebar-accent-active)] text-foreground hover:bg-[var(--sidebar-accent-active)]",
                 )}
                 onClick={() => onSelect(place)}
                 aria-label={document.deleted ? `${document.path} (deleted)` : document.path}
@@ -52,7 +53,7 @@ export function DocumentList({
                   {shortName(document.path)}
                 </span>
                 {!document.deleted && (
-                  <span className="shrink-0 text-ui-sm text-muted-foreground">
+                  <span className="shrink-0 text-ui-sm font-normal text-subtle">
                     {formatBytes(document.bytes)}
                   </span>
                 )}

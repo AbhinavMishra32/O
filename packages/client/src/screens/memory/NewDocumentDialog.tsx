@@ -88,7 +88,7 @@ export function NewDocumentDialog({
             <DialogTitle>New memory document</DialogTitle>
           </DialogHeader>
 
-          <FieldGroup className="py-4">
+          <FieldGroup className="py-5">
             <Field>
               <FieldLabel>Who sees it</FieldLabel>
               <Select value={whose} onValueChange={setWhose}>
@@ -136,7 +136,7 @@ export function NewDocumentDialog({
           </FieldGroup>
 
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
             <Button type="submit" disabled={create.isPending || name.trim() === ""}>

@@ -26,9 +26,9 @@ export function DocumentPanel({ place, info }: { place: MemoryPlace; info: Memor
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 flex-col">
-          <h2 className="truncate font-mono text-content font-semibold">{shortName(info.path)}</h2>
+          <h2 className="truncate font-mono text-ui font-medium">{shortName(info.path)}</h2>
           <p className="text-ui-sm text-muted-foreground">
             {info.deleted
               ? "Deleted · restore it from its history"
@@ -52,7 +52,7 @@ export function DocumentPanel({ place, info }: { place: MemoryPlace; info: Memor
         <HistoryList place={place} currentVersion={info.deleted ? null : info.version} />
       ) : (
         <>
-          {document.isPending && <Skeleton className="h-80" />}
+          {document.isPending && <Skeleton className="h-80 rounded-2xl" />}
           {document.error && (
             <Alert variant="destructive">
               <AlertDescription>{document.error.message}</AlertDescription>

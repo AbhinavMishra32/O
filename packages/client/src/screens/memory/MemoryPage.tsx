@@ -10,6 +10,8 @@
  *   │ Deleted            │ │                                       │
  *   └────────────────────┘ └───────────────────────────────────────┘
  *
+ * On a phone the list and the document take turns.
+ *
  * It refreshes by itself when an agent saves something mid-chat.
  *
  * Uses:    screens/memory/* , use-memory.ts
@@ -20,13 +22,16 @@ import {
   Alert,
   AlertDescription,
   Button,
+  cn,
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
   Skeleton,
 } from "@app/ui"
+import { ChevronLeftIcon, PlusIcon } from "lucide-react"
 import { useState } from "react"
+import { Page } from "../../components/Page.tsx"
 import type { MemoryPlace } from "../../lib/types.ts"
 import { DocumentList } from "./DocumentList.tsx"
 import { DocumentPanel } from "./DocumentPanel.tsx"
@@ -47,21 +52,20 @@ export function MemoryPage() {
       (document.agentId ?? undefined) === selected.agentId,
   )
 
-  return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6 p-8">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-content-title font-semibold">Memory</h1>
-          <p className="text-ui text-muted-foreground">
-            What your agents remember about you. They write it themselves; you can change anything.
-          </p>
-        </div>
-        <Button variant="outline" onClick={() => setCreating(true)}>
-          New document
-        </Button>
-      </div>
+  const isOpen = selected !== null && info !== undefined
 
-      {documents.isPending && <Skeleton className="h-64" />}
+  return (
+    <Page
+      title="Memory"
+      description="What your agents remember about you. They write it themselves; you can change anything."
+      width="wide"
+      actions={
+        <Button variant="outline" onClick={() => setCreating(true)}>
+          <PlusIcon /> New
+        </Button>
+      }
+    >
+      {documents.isPending && <Skeleton className="h-64 rounded-2xl" />}
       {documents.error && (
         <Alert variant="destructive">
           <AlertDescription>{documents.error.message}</AlertDescription>
@@ -80,13 +84,26 @@ export function MemoryPage() {
       )}
 
       {documents.data && documents.data.length > 0 && (
-        <div className="grid grid-cols-[16rem_minmax(0,1fr)] gap-8">
-          <DocumentList documents={documents.data} selected={selected} onSelect={setSelected} />
+        // On a phone it's one or the other: the list, or the document you picked.
+        <div className="grid gap-8 md:grid-cols-[13rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]">
+          <div className={cn(isOpen && "max-md:hidden")}>
+            <DocumentList documents={documents.data} selected={selected} onSelect={setSelected} />
+          </div>
           <div className="min-w-0">
             {selected !== null && info ? (
-              <DocumentPanel key={`${info.agentId ?? ""}:${info.path}`} place={selected} info={info} />
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mb-2 -ml-2 md:hidden"
+                  onClick={() => setSelected(null)}
+                >
+                  <ChevronLeftIcon /> All documents
+                </Button>
+                <DocumentPanel key={`${info.agentId ?? ""}:${info.path}`} place={selected} info={info} />
+              </>
             ) : (
-              <p className="pt-2 text-ui text-muted-foreground">
+              <p className="pt-2 text-ui text-muted-foreground max-md:hidden">
                 Pick a document to read, edit or see its history.
               </p>
             )}
@@ -103,6 +120,6 @@ export function MemoryPage() {
           onClose={() => setCreating(false)}
         />
       )}
-    </div>
+    </Page>
   )
 }

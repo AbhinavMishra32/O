@@ -55,7 +55,7 @@ export function RedactDialog({ place, onClose }: { place: MemoryPlace; onClose: 
       }}
     >
       <DialogContent>
-        <form onSubmit={submit} className="flex flex-col gap-4">
+        <form onSubmit={submit} className="flex flex-col gap-5">
           <DialogHeader>
             <DialogTitle>Take text out</DialogTitle>
             <DialogDescription>
@@ -83,7 +83,7 @@ export function RedactDialog({ place, onClose }: { place: MemoryPlace; onClose: 
           )}
 
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
             <Button type="submit" variant="destructive" disabled={redact.isPending || text === ""}>

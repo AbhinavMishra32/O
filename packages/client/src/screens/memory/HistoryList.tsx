@@ -41,7 +41,7 @@ export function HistoryList({
   const history = useMemoryHistory(place)
 
   if (history.isPending) {
-    return <Skeleton className="h-32" />
+    return <Skeleton className="h-32 rounded-2xl" />
   }
   if (history.error) {
     return (
@@ -51,7 +51,7 @@ export function HistoryList({
     )
   }
   return (
-    <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
+    <div className="flex flex-col divide-y divide-border overflow-hidden rounded-2xl bg-card shadow-[0_0_0_var(--hairline)_var(--border-surface-strong)]">
       {history.data.map((change) => (
         <ChangeRow
           key={change.version}
@@ -77,7 +77,7 @@ function ChangeRow({
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent">
+      <CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors hover:bg-[var(--card-hover)] focus-visible:ring-4 focus-visible:ring-[color:var(--focus-halo)] focus-visible:ring-inset">
         <span className="w-8 shrink-0 font-mono text-ui-sm text-muted-foreground">v{change.version}</span>
         <span className="min-w-0 flex-1 truncate text-ui">
           {changeWords(change)}
@@ -112,7 +112,7 @@ function ChangeDetail({
   })
 
   return (
-    <div className="flex flex-col gap-2 px-3 pb-3">
+    <div className="flex flex-col gap-2 px-4 pb-4">
       {change.reason !== "" && <p className="text-ui-sm text-muted-foreground">“{change.reason}”</p>}
 
       {change.agentId !== null && change.chatId !== null && (
@@ -127,7 +127,7 @@ function ChangeDetail({
 
       {version.isPending && <Skeleton className="h-16" />}
       {version.data && (
-        <div className="overflow-hidden rounded-md border border-border">
+        <div className="overflow-hidden rounded-md border border-border bg-background">
           <LineDiffView
             before={version.data.before}
             after={version.data.after}

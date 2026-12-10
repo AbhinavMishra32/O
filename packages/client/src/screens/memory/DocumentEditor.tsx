@@ -113,10 +113,14 @@ export function DocumentEditor({ place, document }: { place: MemoryPlace; docume
       )}
 
       <div className="flex items-center gap-2">
-        <Button variant="ghost" className="text-destructive" onClick={() => setConfirmingDelete(true)}>
+        <Button
+          variant="outline"
+          className="text-destructive hover:text-destructive"
+          onClick={() => setConfirmingDelete(true)}
+        >
           Delete
         </Button>
-        <Button variant="ghost" onClick={() => setRedacting(true)}>
+        <Button variant="outline" onClick={() => setRedacting(true)}>
           Take text out…
         </Button>
         <Button className="ml-auto" disabled={save.isPending || !hasEdits} onClick={() => save.mutate()}>
@@ -138,7 +142,7 @@ export function DocumentEditor({ place, document }: { place: MemoryPlace; docume
             </Alert>
           )}
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmingDelete(false)}>
+            <Button variant="outline" onClick={() => setConfirmingDelete(false)}>
               Cancel
             </Button>
             <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate()}>
