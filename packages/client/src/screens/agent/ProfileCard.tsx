@@ -3,11 +3,8 @@ import {
   Alert,
   AlertDescription,
   Button,
-  Card,
   CardContent,
   CardFooter,
-  CardHeader,
-  CardTitle,
   Field,
   FieldDescription,
   FieldGroup,
@@ -17,6 +14,7 @@ import {
 import { ModelPicker } from "@app/ui/thread"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
+import { Section } from "../../components/Section.tsx"
 import { useClient } from "../../lib/context.tsx"
 import { firstModel, isModelAvailable, type ModelChoice, useModelGroups } from "../../lib/model-groups.tsx"
 import type { AgentChanges, AgentInfo } from "../../lib/types.ts"
@@ -77,13 +75,9 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
   }
 
   return (
-    <Card>
-      <form onSubmit={submit}>
-        <CardHeader>
-          <CardTitle>Profile</CardTitle>
-        </CardHeader>
-
-        <CardContent>
+    <form onSubmit={submit}>
+      <Section title="Profile">
+        <CardContent className="pt-4">
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="agent-name">Name</FieldLabel>
@@ -125,8 +119,8 @@ export function ProfileCard({ agent }: { agent: AgentInfo }) {
             {save.isPending ? "Saving…" : "Save"}
           </Button>
         </CardFooter>
-      </form>
-    </Card>
+      </Section>
+    </form>
   )
 }
 

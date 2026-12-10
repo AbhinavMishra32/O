@@ -3,11 +3,7 @@ import {
   Alert,
   AlertDescription,
   Button,
-  Card,
-  CardDescription,
-  CardHeader,
   CardRow,
-  CardTitle,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -18,6 +14,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
+import { RowText, Section } from "../../components/Section.tsx"
 import { useClient } from "../../lib/context.tsx"
 import type { AgentInfo } from "../../lib/types.ts"
 
@@ -25,22 +22,24 @@ export function DeleteAgentCard({ agent }: { agent: AgentInfo }) {
   const [isConfirming, setIsConfirming] = useState(false)
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Delete agent</CardTitle>
-        <CardDescription>
+    <Section title="Delete">
+      <CardRow className="py-4 max-sm:flex-col max-sm:items-start">
+        <RowText title="Delete agent">
           Deletes {agent.name} and its own memory documents. Memory shared with your other agents stays. This
           can't be undone.
-        </CardDescription>
-      </CardHeader>
-      <CardRow className="justify-end">
-        <Button variant="destructive" onClick={() => setIsConfirming(true)}>
+        </RowText>
+        <Button
+          variant="outline"
+          size="sm"
+          className="text-destructive hover:text-destructive"
+          onClick={() => setIsConfirming(true)}
+        >
           Delete {agent.name}
         </Button>
       </CardRow>
 
       {isConfirming && <ConfirmDeleteDialog agent={agent} onClose={() => setIsConfirming(false)} />}
-    </Card>
+    </Section>
   )
 }
 
@@ -83,7 +82,7 @@ function ConfirmDeleteDialog({ agent, onClose }: { agent: AgentInfo; onClose: ()
         )}
 
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate()}>

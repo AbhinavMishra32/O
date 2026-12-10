@@ -4,20 +4,10 @@
  * The text box shows the saved instructions until you type. Then "Save" and
  * "Discard" appear; nothing reaches the server until you save.
  */
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  Textarea,
-} from "@app/ui"
+import { Alert, AlertDescription, Button, CardContent, CardFooter, Textarea } from "@app/ui"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { Section } from "../../components/Section.tsx"
 import { useClient } from "../../lib/context.tsx"
 import type { AgentInfo } from "../../lib/types.ts"
 
@@ -40,16 +30,11 @@ export function InstructionsCard({ agent }: { agent: AgentInfo }) {
   const hasChanges = draft !== null && draft !== agent.instructions
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Instructions</CardTitle>
-        <CardDescription>
-          Its system prompt: who it is, how it works, its rules. The agent reads this at the start of every
-          conversation.
-        </CardDescription>
-      </CardHeader>
-
-      <CardContent className="flex flex-col gap-3">
+    <Section
+      title="Instructions"
+      note="Its system prompt: who it is, how it works, its rules. The agent reads this at the start of every conversation."
+    >
+      <CardContent className="flex flex-col gap-3 pt-4">
         <Textarea
           aria-label="Instructions"
           value={text}
@@ -67,7 +52,7 @@ export function InstructionsCard({ agent }: { agent: AgentInfo }) {
 
       <CardFooter className="justify-end">
         {hasChanges && (
-          <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
+          <Button type="button" variant="outline" onClick={() => setDraft(null)}>
             Discard changes
           </Button>
         )}
@@ -75,6 +60,6 @@ export function InstructionsCard({ agent }: { agent: AgentInfo }) {
           {save.isPending ? "Saving…" : "Save instructions"}
         </Button>
       </CardFooter>
-    </Card>
+    </Section>
   )
 }

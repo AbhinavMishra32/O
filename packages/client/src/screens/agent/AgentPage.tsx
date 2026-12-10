@@ -7,6 +7,8 @@
  */
 import { Alert, AlertDescription, Skeleton } from "@app/ui"
 import { Link, useParams } from "@tanstack/react-router"
+import { ChevronLeftIcon } from "lucide-react"
+import { Page } from "../../components/Page.tsx"
 import { DeleteAgentCard } from "./DeleteAgentCard.tsx"
 import { InstructionsCard } from "./InstructionsCard.tsx"
 import { ProfileCard } from "./ProfileCard.tsx"
@@ -17,16 +19,19 @@ export function AgentPage() {
   const agent = useAgent(agentId)
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-8">
-      <Link
-        to="/agents/$agentId"
-        params={{ agentId }}
-        className="text-ui text-muted-foreground hover:text-foreground"
-      >
-        ← Chats
-      </Link>
-
-      {agent.isPending && <Skeleton className="h-40" />}
+    <Page
+      title={agent.data?.name ?? ""}
+      back={
+        <Link
+          to="/agents/$agentId"
+          params={{ agentId }}
+          className="-ml-1 flex w-fit items-center gap-1 rounded-sm py-0.5 pr-1.5 text-ui text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-4 focus-visible:ring-[color:var(--focus-halo)]"
+        >
+          <ChevronLeftIcon className="size-4" /> Chats
+        </Link>
+      }
+    >
+      {agent.isPending && <Skeleton className="h-40 rounded-2xl" />}
 
       {agent.error && (
         <Alert variant="destructive">
@@ -36,12 +41,11 @@ export function AgentPage() {
 
       {agent.data && (
         <>
-          <h1 className="text-content-title font-semibold">{agent.data.name}</h1>
-          <ProfileCard agent={agent.data} />
-          <InstructionsCard agent={agent.data} />
+          <ProfileCard key={agent.data.id} agent={agent.data} />
+          <InstructionsCard key={`${agent.data.id}-instructions`} agent={agent.data} />
           <DeleteAgentCard agent={agent.data} />
         </>
       )}
-    </div>
+    </Page>
   )
 }
