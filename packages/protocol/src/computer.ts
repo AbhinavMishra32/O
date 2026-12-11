@@ -276,7 +276,8 @@ export interface BrowserTouch {
   words?: number
   /**
    * When it's on another tab than the last touch, or tabs came or went: the tabs as they were and are now, in order,
-   * and which it was on and is on.
+   * and which it was on and is on. A call's first touch says them too when there's more than one, though it's on the
+   * same one (from and to are alike).
    */
   tabs?: { list: (BrowserTab & { state?: "opened" | "closed" })[]; from: string; to: string }
   /** The same piece of page just after, when it's still there and looks different. */

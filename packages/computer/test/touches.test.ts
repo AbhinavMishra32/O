@@ -131,7 +131,9 @@ describe.skipIf(found === null)("what the agent touches", () => {
     expect((await run(`await page.goto(${JSON.stringify(other)})`))[0]?.fresh).toBe(false)
     expect(opened[0]?.tabs?.to).toBe(opened[0]?.tabs?.list[1]?.id)
     const same = await run(`await page.getByRole("button").click()`)
-    expect(same[0]?.tabs).toBeUndefined()
+    // Another call: it says which there are, though it's on the same one.
+    expect(same[0]?.tabs?.list).toHaveLength(2)
+    expect(same[0]?.tabs?.from).toBe(same[0]?.tabs?.to)
     const back = await run(`await closeTab(page); await first.keyboard.press("Tab")`)
     expect(back[0]?.tabs?.list.map(({ state }) => state)).toEqual([undefined, "closed"])
   }, 30_000)

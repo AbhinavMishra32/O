@@ -85,6 +85,8 @@ export interface Session {
   touches: TouchLog | null
   /** The tabs, and the one it was on, when it last touched something. */
   touchedTabs: { list: BrowserTab[]; on: string } | null
+  /** This call has said which tabs there are. */
+  toldTabs: boolean
   /** Its cookies when we last looked, to see what changed since. */
   seen: BrowserCookie[]
   lastUsedAt: number
@@ -157,6 +159,7 @@ export class BrowserSessions {
   ): Promise<ReplResult> {
     const session = await this.open(sessionId)
     session.lastUsedAt = Date.now()
+    session.toldTabs = false
     session.touches = onTouch === undefined ? null : new TouchLog(onTouch, (tab) => tabsChanged(session, tab))
     try {
       return await session.repl.run(code, signal)
@@ -322,6 +325,7 @@ export class BrowserSessions {
       repl: undefined as unknown as Repl,
       touches: null,
       touchedTabs: null,
+      toldTabs: false,
       seen: [],
       lastUsedAt: Date.now(),
       player: new Player(),
@@ -467,15 +471,21 @@ export function currentTab(session: Session): Tab | null {
   return session.current
 }
 
-/** What came of the tabs since the last touch, now there's one on `tab`; undefined when nothing did. */
+/**
+ * What came of the tabs since the last touch, now there's one on `tab`; undefined when nothing did, but a call's first
+ * touch says them anyway when there are several.
+ */
 async function tabsChanged(session: Session, tab: Tab): Promise<BrowserTouch["tabs"]> {
   const now = await tabsOf(session.browser.tabs)
   const before = session.touchedTabs
   session.touchedTabs = { list: now, on: tab.id }
-  if (before === null) return undefined
+  const told = session.toldTabs
+  session.toldTabs = true
+  const asBefore = !told && now.length > 1 ? { list: now, from: tab.id, to: tab.id } : undefined
+  if (before === null) return asBefore
   const opened = now.filter(({ id }) => !before.list.some((old) => old.id === id))
   const closed = before.list.filter(({ id }) => !now.some((one) => one.id === id))
-  if (opened.length === 0 && closed.length === 0 && before.on === tab.id) return undefined
+  if (opened.length === 0 && closed.length === 0 && before.on === tab.id) return asBefore
   return {
     list: [
       ...before.list.map(
