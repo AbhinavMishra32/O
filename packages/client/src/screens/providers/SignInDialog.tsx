@@ -111,7 +111,7 @@ export function SignInDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <FieldGroup className="py-4">
+        <FieldGroup className="py-5">
           {state === undefined && requestError === null && (
             <p className="text-ui text-muted-foreground">
               Opens {subscription.name} in your browser. Come back here when you're done.
@@ -138,7 +138,7 @@ export function SignInDialog({
           {isConnected && <Button onClick={onClose}>Done</Button>}
 
           {!isConnected && (
-            <Button variant="ghost" onClick={cancelAndClose}>
+            <Button variant="outline" onClick={cancelAndClose}>
               Cancel
             </Button>
           )}
@@ -176,7 +176,7 @@ function SignInSteps({
       {inProgress && state.code && (
         <div className="flex items-center gap-2">
           <span className="text-ui text-muted-foreground">Code</span>
-          <Kbd className="select-all text-base">{state.code}</Kbd>
+          <Kbd className="h-7 px-2 text-md select-all">{state.code}</Kbd>
         </div>
       )}
 

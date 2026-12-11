@@ -2,10 +2,11 @@
  * Sign in with a subscription you already pay for: ChatGPT, Claude or GitHub Copilot.
  * Each one signs in to the pi provider that serves its models.
  */
-import { Badge, Button, Card, CardDescription, CardHeader, CardRow, CardTitle } from "@app/ui"
+import { Badge, Button, CardRow } from "@app/ui"
 import { ProviderIcon } from "@app/ui/thread"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { Section } from "../../components/Section.tsx"
 import { useClient } from "../../lib/context.tsx"
 import { iconFor } from "../../lib/provider-icon.ts"
 import type { SavedCredential } from "../../lib/types.ts"
@@ -31,12 +32,7 @@ export function SubscriptionsCard() {
   const saved = providers.data?.saved
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Subscriptions</CardTitle>
-        <CardDescription>Sign in with a plan you already pay for instead of an API key.</CardDescription>
-      </CardHeader>
-
+    <Section title="Subscriptions" note="Sign in with a plan you already pay for instead of an API key.">
       <div>
         {SUBSCRIPTIONS.map((subscription) => (
           <SubscriptionRow
@@ -55,7 +51,7 @@ export function SubscriptionsCard() {
           onClose={() => setSigningInTo(null)}
         />
       )}
-    </Card>
+    </Section>
   )
 }
 
@@ -81,8 +77,8 @@ function SubscriptionRow({
     <CardRow>
       <div className="flex min-w-0 items-center gap-3">
         <ProviderIcon provider={iconFor(subscription.provider)} className="size-4 shrink-0" />
-        <span className="truncate">{subscription.name}</span>
-        {isSignedIn && <Badge>signed in</Badge>}
+        <span className="truncate font-medium">{subscription.name}</span>
+        {isSignedIn && <Badge variant="success">Signed in</Badge>}
       </div>
 
       {isSignedIn ? (

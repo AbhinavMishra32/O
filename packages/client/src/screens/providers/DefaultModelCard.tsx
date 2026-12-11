@@ -5,9 +5,10 @@
  * connected). If their saved choice stops being usable, for example because
  * they removed that key, the first available model is shown instead.
  */
-import { Card, CardDescription, CardHeader, CardRow, CardTitle } from "@app/ui"
+import { CardRow } from "@app/ui"
 import { ModelPicker, type ModelProvider } from "@app/ui/thread"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { RowText, Section } from "../../components/Section.tsx"
 import { useClient } from "../../lib/context.tsx"
 import { firstModel, isModelAvailable, type ModelChoice, useModelGroups } from "../../lib/model-groups.tsx"
 import type { UserSettings } from "../../lib/types.ts"
@@ -31,12 +32,11 @@ export function DefaultModelCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Default model</CardTitle>
-        <CardDescription>New agents start with this model. You can change it per agent.</CardDescription>
-      </CardHeader>
-      <CardRow>
+    <Section title="Models">
+      <CardRow className="py-4 max-sm:flex-col max-sm:items-start">
+        <RowText title="Default model">
+          New agents start with this model. You can change it per agent.
+        </RowText>
         {shownChoice ? (
           <ModelPicker
             providers={groups}
@@ -47,7 +47,7 @@ export function DefaultModelCard() {
           <span className="text-ui text-muted-foreground">{emptyText}</span>
         )}
       </CardRow>
-    </Card>
+    </Section>
   )
 }
 

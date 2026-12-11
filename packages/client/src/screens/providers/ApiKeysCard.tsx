@@ -2,20 +2,10 @@
  * The list of providers you can connect with an API key.
  * Popular ones are shown first; "Show all" reveals the rest.
  */
-import {
-  Alert,
-  AlertDescription,
-  Badge,
-  Button,
-  Card,
-  CardDescription,
-  CardHeader,
-  CardRow,
-  CardTitle,
-  Skeleton,
-} from "@app/ui"
+import { Alert, AlertDescription, Badge, Button, CardRow, Skeleton } from "@app/ui"
 import { ProviderIcon } from "@app/ui/thread"
 import { useState } from "react"
+import { Section } from "../../components/Section.tsx"
 import { iconFor } from "../../lib/provider-icon.ts"
 import type { ProviderInfo } from "../../lib/types.ts"
 import { ApiKeyDialog } from "./ApiKeyDialog.tsx"
@@ -39,16 +29,11 @@ export function ApiKeysCard() {
   const hasHiddenProviders = visible.length < allWithKeys.length
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>API keys</CardTitle>
-        <CardDescription>Keys are encrypted on the server. Agents never see them.</CardDescription>
-      </CardHeader>
-
+    <Section title="API keys" note="Keys are encrypted on the server. Agents never see them.">
       {providers.isPending && <LoadingRows />}
 
       {providers.error && (
-        <div className="px-4 pb-4">
+        <div className="p-4">
           <Alert variant="destructive">
             <AlertDescription>{providers.error.message}</AlertDescription>
           </Alert>
@@ -62,7 +47,7 @@ export function ApiKeysCard() {
             <CardRow key={provider.id}>
               <div className="flex min-w-0 items-center gap-3">
                 <ProviderIcon provider={iconFor(provider.id)} className="size-4 shrink-0" />
-                <span className="truncate">{provider.name}</span>
+                <span className="truncate font-medium">{provider.name}</span>
                 {credential && <Badge>{credential.hint}</Badge>}
               </div>
               <Button
@@ -78,7 +63,7 @@ export function ApiKeysCard() {
       </div>
 
       {(hasHiddenProviders || showAll) && (
-        <div className="px-2 py-2">
+        <div className="border-t border-border p-1.5">
           <Button variant="ghost" size="sm" onClick={() => setShowAll(!showAll)}>
             {showAll ? "Show fewer" : `Show all ${allWithKeys.length} providers`}
           </Button>
@@ -92,13 +77,13 @@ export function ApiKeysCard() {
           onClose={() => setEditing(null)}
         />
       )}
-    </Card>
+    </Section>
   )
 }
 
 function LoadingRows() {
   return (
-    <div className="flex flex-col gap-2 px-4 pb-4">
+    <div className="flex flex-col gap-2 p-4">
       <Skeleton className="h-10" />
       <Skeleton className="h-10" />
       <Skeleton className="h-10" />

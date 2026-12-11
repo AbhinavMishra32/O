@@ -74,7 +74,7 @@ export function ApiKeyDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <FieldGroup className="py-4">
+          <FieldGroup className="py-5">
             <Field>
               <FieldLabel htmlFor="key">{keyLabel}</FieldLabel>
               <Input id="key" name="key" type="password" autoComplete="off" autoFocus required />
