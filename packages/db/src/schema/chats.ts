@@ -12,12 +12,25 @@
  *   queued_message   what you said while the agent was working, not yet in front
  *                    of it (chat/message-queue.ts). Reaching the agent makes it a
  *                    message.completed event, and its row goes, in one transaction.
+ *   film_piece       a file of a web page the agent used (its HTML, a stylesheet, a picture),
+ *                    for the chat to draw the page again (chat/film-pieces.ts).
  *
  * A chat's messages aren't columns: they're its message.completed events,
  * read back in order. Deleting a chat deletes its runs and events.
  */
 import type { QueuedDelivery, RunStatus, SavedEventData, StopReason, UserMessage } from "@app/protocol"
-import { bigint, index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core"
+import {
+  bigint,
+  boolean,
+  customType,
+  index,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core"
 import { agent } from "./agents.ts"
 import { user } from "./auth.ts"
 
@@ -157,4 +170,21 @@ export const queuedMessage = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("queued_message_chat_client").on(table.chatId, table.clientMessageId)],
+)
+
+const bytes = customType<{ data: Uint8Array }>({ dataType: () => "bytea" })
+
+export const filmPiece = pgTable(
+  "film_piece",
+  {
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id, { onDelete: "cascade" }),
+    /** Its fingerprint: a file many pages use is here once. */
+    piece: text("piece").notNull(),
+    type: text("type").notNull(),
+    gzip: boolean("gzip").notNull(),
+    data: bytes("data").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.chatId, table.piece] })],
 )

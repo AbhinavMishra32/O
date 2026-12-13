@@ -15,6 +15,13 @@
       "when": 1798126032193,
       "tag": "0001_model_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798132662042,
+      "tag": "0002_film_pieces",
+      "breakpoints": true
     }
   ]
 }
