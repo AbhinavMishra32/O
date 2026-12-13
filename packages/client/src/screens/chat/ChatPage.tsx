@@ -4,36 +4,47 @@
  *   #/agents/<id>                  a new chat: the first message creates it
  *   #/agents/<id>/chats/<chatId>   a chat, live
  *
- *   ┌────────────┬──────────────────────────────┐
- *   │ Agent name │                              │
- *   │ New chat   │   the thread (Opaline)       │
- *   │ chats…     │                              │
- *   │ Settings   │   composer                   │
- *   └────────────┴──────────────────────────────┘
+ *   ╭ the chat's name   ◍ ⋯ ╮ ╭──────────────╮
+ *   │                       │ │ its browser, │
+ *   │   the thread          │ │ when you     │
+ *   │                       │ │ open it      │
+ *   │                       │ ╰──────────────╯
+ *   │   composer            │
+ *   ╰───────────────────────╯
  *
- * Once the agent has a page open, its browser sits beside the chat, live, with
- * its cursor (5.7), or under the reply when there's no room. Clicking it opens
- * it big, where you can take it over.
+ * The agent's other chats are in the sidebar (screens/shell/Sidebar.tsx), or
+ * behind a button in the header on a phone (ChatHeader.tsx).
+ *
+ * What the agent does in its browser is filmed in the thread, at the step it
+ * belongs to (BrowserScene.tsx). The live browser itself opens only when you ask,
+ * from the header (◍) or the film: beside the chat, or big when there's no room.
+ * Big, you can take it over (5.7).
  *
  * What you send while the agent works waits in the composer until it reads it:
  * at its next step, or after this reply (3.7). Stop puts it back in the field.
  *
- * Uses:    screens/chat/use-chat-thread.ts, use-chats.ts, use-browser-view.ts,
- *          AgentBrowser.tsx, WaitingMessages.tsx,
+ * Uses:    screens/chat/use-chat-thread.ts, ChatHeader.tsx, use-browser-view.ts,
+ *          AgentBrowser.tsx, chat-browser.ts, browser-step.tsx, WaitingMessages.tsx,
  *          @app/ui/thread (AgentThread)
  * Built:   3.6 · the live browser 5.7 · waiting messages 3.7
  */
 import type { QueuedDelivery, QueuedMessageInfo } from "@app/protocol"
-import { Alert, AlertDescription, Button, cn } from "@app/ui"
+import { Alert, AlertDescription, Button } from "@app/ui"
 import { AgentThread } from "@app/ui/thread"
-import { Link, useNavigate, useParams } from "@tanstack/react-router"
-import { useState, useSyncExternalStore } from "react"
+import { useNavigate, useParams } from "@tanstack/react-router"
+import { useMemo, useState } from "react"
+import { AgentMark } from "../../components/AgentMark.tsx"
+import { Pane } from "../../components/Pane.tsx"
 import { useClient } from "../../lib/context.tsx"
+import type { AgentInfo } from "../../lib/types.ts"
+import { useMedia } from "../../lib/use-media.ts"
 import { useAgent } from "../agent/use-agent.ts"
-import { AgentBrowser, hasScreen } from "./AgentBrowser.tsx"
+import { AgentBrowser, BrowserButton, hasScreen } from "./AgentBrowser.tsx"
+import { useChatTools } from "./browser-step.tsx"
+import { ChatHeader } from "./ChatHeader.tsx"
+import { ChatBrowser } from "./chat-browser.ts"
 import { useBrowserView } from "./use-browser-view.ts"
 import { useChatThread } from "./use-chat-thread.ts"
-import { useActiveRuns, useChats } from "./use-chats.ts"
 import { WaitingMessages } from "./WaitingMessages.tsx"
 
 export function ChatPage() {
@@ -41,69 +52,11 @@ export function ChatPage() {
   const agentId = params.agentId ?? ""
   const chatId = params.chatId
 
-  return (
-    <div className="flex h-full min-h-0">
-      <ChatList agentId={agentId} selectedChatId={chatId} />
-      <div className="min-w-0 flex-1">
-        {/* key: a different chat is a fresh thread, scroll and all. */}
-        {chatId ? (
-          <ChatThread key={chatId} agentId={agentId} chatId={chatId} />
-        ) : (
-          <NewChat agentId={agentId} />
-        )}
-      </div>
-    </div>
-  )
-}
-
-function ChatList({ agentId, selectedChatId }: { agentId: string; selectedChatId: string | undefined }) {
-  const agent = useAgent(agentId)
-  const chats = useChats(agentId)
-  const activeRuns = useActiveRuns()
-
-  const linkStyle =
-    "block truncate rounded-md px-2 py-1.5 text-ui text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-
-  return (
-    <aside className="flex w-60 shrink-0 flex-col gap-1 border-r border-border p-3">
-      <p className="truncate px-2 pb-2 text-content font-semibold">{agent.data?.name ?? ""}</p>
-
-      <Link
-        to="/agents/$agentId"
-        params={{ agentId }}
-        className={cn(linkStyle, selectedChatId === undefined && "bg-muted text-foreground")}
-      >
-        New chat
-      </Link>
-
-      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pt-2">
-        {chats.data?.map((chat) => {
-          let working = false
-          for (const run of activeRuns.data ?? []) {
-            if (run.chatId === chat.id && run.status === "running") {
-              working = true
-            }
-          }
-
-          return (
-            <Link
-              key={chat.id}
-              to="/agents/$agentId/chats/$chatId"
-              params={{ agentId, chatId: chat.id }}
-              className={cn(linkStyle, chat.id === selectedChatId && "bg-muted text-foreground")}
-            >
-              {chat.title}
-              {working && <span className="text-ui-sm text-muted-foreground"> · Working…</span>}
-            </Link>
-          )
-        })}
-      </nav>
-
-      <Link to="/agents/$agentId/settings" params={{ agentId }} className={linkStyle}>
-        Settings
-      </Link>
-    </aside>
-  )
+  // key: a different chat is a fresh thread, scroll and all.
+  if (chatId) {
+    return <ChatThread key={chatId} agentId={agentId} chatId={chatId} />
+  }
+  return <NewChat key={agentId} agentId={agentId} />
 }
 
 function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
@@ -113,7 +66,15 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
   /** You have the agent's browser. */
   const [taken, setTaken] = useState(false)
   const view = useBrowserView(chatId, chat.working || taken)
-  const wide = useWide()
+  const tools = useChatTools(agentId)
+  const wide = useMedia(ROOM_FOR_BROWSER)
+  /** You have opened its browser. */
+  const [watching, setWatching] = useState(false)
+  const there = hasScreen(view)
+  const door = useMemo(
+    () => (there ? { beside: wide && watching, open: () => setWatching(true) } : null),
+    [there, wide, watching],
+  )
   const [draft, setDraft] = useState("")
   /** While the agent works: does what you send reach it now, or after this reply? */
   const [delivery, setDelivery] = useState<QueuedDelivery>("steer")
@@ -155,11 +116,14 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
     }
   }
 
-  const browser = hasScreen(view) && (
+  const who = { id: agentId, name: agent.data?.name ?? "Agent" }
+  const browser = there && (watching || taken) && (
     <AgentBrowser
       chatId={chatId}
-      agent={{ id: agentId, name: agent.data?.name ?? "Agent" }}
+      agent={who}
       view={view}
+      beside={wide}
+      onClose={() => setWatching(false)}
       taken={taken}
       onTake={takeBrowser}
       onRelease={releaseBrowser}
@@ -168,8 +132,8 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
 
   const thread = (
     <AgentThread
-      className="h-full"
       messages={chat.messages}
+      tools={tools}
       onSend={send}
       onStop={async () => putBack(await chat.stop())}
       composer={{
@@ -188,7 +152,6 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
       }}
       footer={
         <>
-          {!wide && browser && <div className="max-w-md">{browser}</div>}
           {chat.cutOff && <p className="text-ui text-muted-foreground">{chat.cutOff}</p>}
           {chat.error && <ErrorNote message={chat.error} />}
         </>
@@ -197,13 +160,20 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
   )
 
   return (
-    <div className="flex h-full min-h-0">
-      <div className="min-w-0 flex-1">{thread}</div>
-      {wide && browser && (
-        <aside className="w-[clamp(20rem,30vw,30rem)] shrink-0 overflow-y-auto p-4 animate-in duration-300 fade-in-0 slide-in-from-right-4">
-          {browser}
-        </aside>
-      )}
+    <div className="flex h-full min-h-0 md:gap-2">
+      <Pane className="flex-1">
+        <ChatHeader
+          agentId={agentId}
+          chatId={chatId}
+          browser={
+            there && (
+              <BrowserButton agent={who} onClick={() => setWatching(!watching)} open={watching} view={view} />
+            )
+          }
+        />
+        <ChatBrowser value={door}>{thread}</ChatBrowser>
+      </Pane>
+      {browser}
     </div>
   )
 }
@@ -237,18 +207,8 @@ function DeliveryPicker({
   )
 }
 
-/** Whether there's room for the browser beside the chat. */
-function useWide(): boolean {
-  const query = "(min-width: 1100px)"
-  return useSyncExternalStore(
-    (changed) => {
-      const media = window.matchMedia(query)
-      media.addEventListener("change", changed)
-      return () => media.removeEventListener("change", changed)
-    },
-    () => window.matchMedia(query).matches,
-  )
-}
+/** Wide enough for the sidebar, the chat and the browser side by side. */
+const ROOM_FOR_BROWSER = "(min-width: 1180px)"
 
 /** No chat yet: the first message creates one, then opens it. */
 function NewChat({ agentId }: { agentId: string }) {
@@ -272,19 +232,33 @@ function NewChat({ agentId }: { agentId: string }) {
     }
   }
 
-  let greeting = "Start a chat"
-  if (agent.data) {
-    greeting = `Ask ${agent.data.name} anything`
-  }
-
   return (
-    <AgentThread
-      className="h-full"
-      messages={[]}
-      onSend={(text) => start(text)}
-      empty={<p className="text-content-title font-semibold">{greeting}</p>}
-      footer={error && <ErrorNote message={error} />}
-    />
+    <Pane>
+      <ChatHeader agentId={agentId} chatId={undefined} />
+      <AgentThread
+        messages={[]}
+        onSend={(text) => start(text)}
+        empty={agent.data && <Welcome agent={agent.data} />}
+        footer={error && <ErrorNote message={error} />}
+      />
+    </Pane>
+  )
+}
+
+/** Before the first message: who you're about to talk to. */
+function Welcome({ agent }: { agent: AgentInfo }) {
+  return (
+    <div className="flex flex-col items-center gap-4 pb-10 text-center">
+      <AgentMark agent={agent} size="lg" />
+      <div className="flex flex-col gap-1">
+        <h2 className="text-[1.375rem] leading-tight font-semibold tracking-[-0.02em]">
+          Ask {agent.name} anything
+        </h2>
+        {agent.description !== "" && (
+          <p className="max-w-sm text-ui text-pretty text-muted-foreground">{agent.description}</p>
+        )}
+      </div>
+    </div>
   )
 }
 

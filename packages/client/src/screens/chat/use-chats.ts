@@ -22,3 +22,12 @@ export function useActiveRuns() {
     queryFn: () => client.activeRuns(),
   })
 }
+
+/** Whether an agent (or one of its chats) is working right now. */
+export function useIsWorking(what: { agentId: string } | { chatId: string }): boolean {
+  const runs = useActiveRuns().data ?? []
+  return runs.some((run) => {
+    const same = "agentId" in what ? run.agentId === what.agentId : run.chatId === what.chatId
+    return same && run.status === "running"
+  })
+}
