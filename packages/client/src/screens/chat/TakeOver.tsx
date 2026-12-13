@@ -11,6 +11,9 @@
  * field, so a phone's keyboard, pasting and accents work: what lands in it is sent as text, Enter, Backspace, Tab
  * and the arrows as keys. On a phone the keyboard comes up from its button, so a drag doesn't bring it up.
  *
+ * A whole page on a phone is too small to tap: Zoom in makes it ZOOM times as wide. Then a swipe moves around the
+ * picture, and only a tap reaches the page.
+ *
  * What you type goes to the page and nowhere else: it isn't saved, and the agent doesn't see it.
  *
  * Uses:    lib/client.ts (browserInput, browserGo), @app/ui
@@ -18,12 +21,13 @@
  * Built:   5.7
  */
 import type { BrowserFrame, BrowserInput } from "@app/protocol"
-import { Button, Input } from "@app/ui"
+import { Button, cn, Input } from "@app/ui"
 import { useMutation } from "@tanstack/react-query"
-import { ArrowLeftIcon, KeyboardIcon } from "lucide-react"
+import { ArrowLeftIcon, KeyboardIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react"
 import {
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   useRef,
   useState,
@@ -33,6 +37,9 @@ import { useClient } from "../../lib/context.tsx"
 
 /** How often what you did is sent. */
 const BATCH_MS = 50
+
+/** How much wider than the screen the picture gets, zoomed in. */
+const ZOOM = 2.6
 
 /** Keys sent as keys; everything else typed arrives through the field as text. */
 const KEYS = new Set([
@@ -60,6 +67,7 @@ export function TakeOverScreen({ chatId, frame }: { chatId: string; frame: Brows
   /** A batch is on its way, or waiting BATCH_MS to go. */
   const busy = useRef(false)
   const [lost, setLost] = useState(false)
+  const [zoomed, setZoomed] = useState(false)
 
   /** Sends what's waiting, BATCH_MS from now, then whatever came meanwhile: one batch at a time, in order. */
   const sendSoon = () => {
@@ -115,6 +123,14 @@ export function TakeOverScreen({ chatId, frame }: { chatId: string; frame: Brows
     add({ type, ...at(event.clientX, event.clientY), t: event.timeStamp })
   }
 
+  /** Zoomed in, a swipe is the browser's own scroll: only a tap goes to the page, as a whole click. */
+  const tap = (event: MouseEvent<HTMLDivElement>) => {
+    const point = at(event.clientX, event.clientY)
+    for (const type of ["move", "down", "up"] as const) {
+      add({ type, ...point, t: event.timeStamp })
+    }
+  }
+
   const wheel = (event: WheelEvent<HTMLDivElement>) => {
     add({
       type: "wheel",
@@ -135,58 +151,67 @@ export function TakeOverScreen({ chatId, frame }: { chatId: string; frame: Brows
 
   return (
     <div className="flex flex-col gap-2">
-      <div
-        ref={area}
-        role="application"
-        aria-label="Your agent's browser"
-        className="relative mx-auto cursor-default touch-none overflow-hidden rounded-lg bg-muted select-none"
-        style={{
-          aspectRatio: `${frame.width} / ${frame.height}`,
-          // Never bigger than the page itself (a sign-in popup is small), nor taller than the screen has room for.
-          width: `min(100%, ${frame.width}px, calc(68dvh * ${frame.width / frame.height}))`,
-        }}
-        onPointerDown={pointer("down")}
-        onPointerMove={pointer("move")}
-        onPointerUp={pointer("up")}
-        onPointerCancel={pointer("up")}
-        onWheel={wheel}
-        onContextMenu={(event) => event.preventDefault()}
-      >
-        <img
-          src={`data:image/jpeg;base64,${frame.jpeg}`}
-          alt=""
-          draggable={false}
-          className="pointer-events-none size-full object-fill"
-        />
-        <input
-          ref={field}
-          aria-label="Type on the page"
-          autoCapitalize="off"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
-          className="pointer-events-none absolute top-0 left-0 size-px opacity-0"
-          onKeyDown={key}
-          onInput={(event) => {
-            const text = event.currentTarget.value
-            event.currentTarget.value = ""
-            if (text !== "") add({ type: "text", text, t: event.timeStamp })
+      <div className={cn(zoomed && "max-h-[60dvh] overflow-auto overscroll-contain")}>
+        <div
+          ref={area}
+          role="application"
+          aria-label="Your agent's browser"
+          className={cn(
+            "relative mx-auto cursor-default overflow-hidden bg-muted select-none md:rounded-lg",
+            zoomed ? "touch-pan-x touch-pan-y" : "touch-none",
+          )}
+          style={{
+            aspectRatio: `${frame.width} / ${frame.height}`,
+            // Never bigger than the page itself (a sign-in popup is small), nor taller than the screen has room for.
+            width: zoomed
+              ? `${ZOOM * 100}%`
+              : `min(100%, ${frame.width}px, calc(68dvh * ${frame.width / frame.height}))`,
           }}
-        />
-      </div>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="sm:hidden"
-          onClick={() => field.current?.focus({ preventScroll: true })}
+          {...(zoomed
+            ? { onClick: tap }
+            : {
+                onPointerDown: pointer("down"),
+                onPointerMove: pointer("move"),
+                onPointerUp: pointer("up"),
+                onPointerCancel: pointer("up"),
+                onWheel: wheel,
+              })}
+          onContextMenu={(event) => event.preventDefault()}
         >
+          <img
+            src={`data:image/jpeg;base64,${frame.jpeg}`}
+            alt=""
+            draggable={false}
+            className="pointer-events-none size-full object-fill"
+          />
+          <input
+            ref={field}
+            aria-label="Type on the page"
+            autoCapitalize="off"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            data-1p-ignore
+            data-lpignore="true"
+            className="pointer-events-none absolute top-0 left-0 size-px opacity-0"
+            onKeyDown={key}
+            onInput={(event) => {
+              const text = event.currentTarget.value
+              event.currentTarget.value = ""
+              if (text !== "") add({ type: "text", text, t: event.timeStamp })
+            }}
+          />
+        </div>
+      </div>
+      <div className="flex items-center gap-2 px-2 pb-2 md:hidden">
+        <Button variant="ghost" size="sm" onClick={() => field.current?.focus({ preventScroll: true })}>
           <KeyboardIcon /> Keyboard
         </Button>
-        {lost && <span className="text-sm text-destructive">Can't reach the browser. Trying again…</span>}
+        <Button variant="ghost" size="sm" onClick={() => setZoomed(!zoomed)}>
+          {zoomed ? <ZoomOutIcon /> : <ZoomInIcon />} {zoomed ? "Zoom out" : "Zoom in"}
+        </Button>
       </div>
+      {lost && <p className="px-4 pb-3 text-ui text-destructive">Can't reach the browser. Trying again…</p>}
     </div>
   )
 }

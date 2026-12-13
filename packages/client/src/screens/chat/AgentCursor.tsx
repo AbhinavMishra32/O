@@ -12,13 +12,13 @@
  * own screenshots stay as they are). Positions are kept as fractions of the picture, so it fits any size it's shown at.
  *
  * Motion, after cua's agent cursor: a gentle arc, timed by distance (Fitts: longer and smaller is slower), eased
- * out; a short comet trail; a squish on press and a ripple when it lands (two for a double click); the element it
- * acts on outlined for a moment. Keys and text show in its label, a password as dots. It fades after a while with
+ * out; a squish on press and a ripple when it lands (two for a double click). Nothing else is drawn on the page, and
+ * what it said goes when the page does (`page`). Keys and text show in its label, a password as dots. It fades after a while with
  * nothing to do. `onBusy(until)` says when it will have landed, so the picture can wait for it (the click's result
  * never shows before the click). With reduced motion it jumps.
  *
  * Uses:    lib/agent-hue.ts, @app/protocol (BrowserPointer), styles.css (.agent-ripple)
- * Used by: AgentBrowser.tsx
+ * Used by: AgentBrowser.tsx; the pointers: BrowserScene.tsx
  * Built:   5.7
  */
 import type { BrowserPointer } from "@app/protocol"
@@ -28,12 +28,8 @@ import { type CSSProperties, useEffect, useRef, useState } from "react"
 import { agentHue } from "../../lib/agent-hue.ts"
 import { typingMs } from "./view-player.ts"
 
-/** How long a trail point lasts, in ms. */
-const TRAIL_MS = 180
 /** Nothing to do for this long: it fades out. */
 const IDLE_MS = 12_000
-/** How long the element it acted on stays outlined after it lands. */
-const OUTLINE_MS = 900
 /** How long a press squishes it. */
 const PRESS_MS = 110
 
@@ -50,6 +46,7 @@ interface Ripple {
 
 export function AgentCursor({
   pointer,
+  page,
   width,
   height,
   agent,
@@ -58,6 +55,8 @@ export function AgentCursor({
   className,
 }: {
   pointer: { seq: number; event: BrowserPointer } | null
+  /** The tab and address in the picture. */
+  page: string
   /** The tab's viewport, the space the events are in. */
   width: number
   height: number
@@ -70,15 +69,12 @@ export function AgentCursor({
 }) {
   const hue = agentHue(agent.id)
   const cursor = useRef<HTMLDivElement>(null)
-  const trail = useRef<SVGPolylineElement>(null)
   /** Where it is now, as a fraction of the picture. */
   const at = useRef<Point | null>(null)
-  const points = useRef<{ x: number; y: number; t: number }[]>([])
   const frame = useRef<number | null>(null)
   const [shown, setShown] = useState(false)
   const [pressed, setPressed] = useState(false)
   const [ripples, setRipples] = useState<Ripple[]>([])
-  const [outline, setOutline] = useState<BrowserPointer["box"] | null>(null)
   /** Its label goes to the cursor's left past the middle, so it stays on the picture's side it has room on. */
   const [flip, setFlip] = useState(false)
   const [say, setSay] = useState<{ kind: BrowserPointer["kind"]; text: string; seq: number } | null>(null)
@@ -97,7 +93,6 @@ export function AgentCursor({
     setShown(true)
     // Whatever the last one left: its own timers are gone.
     setPressed(false)
-    setOutline(null)
     setSay(labelOf(event, seq))
     const target =
       event.x !== undefined && event.y !== undefined
@@ -114,7 +109,6 @@ export function AgentCursor({
       )
       travel(from, target, duration)
       later(duration, () => {
-        if (event.box) setOutline(event.box)
         if (event.kind === "click" || event.kind === "dblclick") {
           setPressed(true)
           later(PRESS_MS, () => setPressed(false))
@@ -128,10 +122,6 @@ export function AgentCursor({
             setRipples((old) => old.filter((ripple) => ripple.id !== seq * 2 && ripple.id !== seq * 2 + 1)),
           )
         }
-        later(
-          event.kind === "type" ? Math.max(OUTLINE_MS, typingMs(event.label ?? "") + 400) : OUTLINE_MS,
-          () => setOutline((old) => (old === event.box ? null : old)),
-        )
       })
     } else if (at.current === null) {
       // A key or a scroll before it has been anywhere: it waits in the middle.
@@ -144,6 +134,13 @@ export function AgentCursor({
     }
   }, [pointer])
 
+  // Another page: what it did was on the last one. An address it's going to is this one's.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the page changes.
+  useEffect(() => {
+    setRipples([])
+    setSay((old) => (old?.kind === "go" ? old : null))
+  }, [page])
+
   useEffect(
     () => () => {
       if (frame.current !== null) cancelAnimationFrame(frame.current)
@@ -151,7 +148,7 @@ export function AgentCursor({
     [],
   )
 
-  /** Glides along a gentle arc, eased out, leaving a short trail. */
+  /** Glides along a gentle arc, eased out. */
   function travel(from: Point, to: Point, duration: number) {
     if (frame.current !== null) cancelAnimationFrame(frame.current)
     const { width, height } = latest.current
@@ -173,19 +170,7 @@ export function AgentCursor({
       }
       at.current = point
       place(point)
-      points.current = [...points.current.filter((each) => now - each.t < TRAIL_MS), { ...point, t: now }]
-      drawTrail(now)
-      if (t < 1 || points.current.length > 1) {
-        frame.current = requestAnimationFrame(t < 1 ? step : fade)
-      } else {
-        frame.current = null
-      }
-    }
-    // Once there, the trail catches up and goes.
-    const fade = (now: number) => {
-      points.current = points.current.filter((each) => now - each.t < TRAIL_MS)
-      drawTrail(now)
-      frame.current = points.current.length > 1 ? requestAnimationFrame(fade) : null
+      frame.current = t < 1 ? requestAnimationFrame(step) : null
     }
     frame.current = requestAnimationFrame(step)
   }
@@ -197,50 +182,12 @@ export function AgentCursor({
     element.style.top = `${point.y * 100}%`
   }
 
-  function drawTrail(_now: number) {
-    const line = trail.current
-    if (line === null) return
-    line.setAttribute("points", points.current.map((each) => `${each.x * 1000},${each.y * 1000}`).join(" "))
-  }
-
   return (
     <div
       aria-hidden="true"
       className={cn("pointer-events-none absolute inset-0", className)}
       data-agent-cursor
     >
-      {outline && (
-        <span
-          className="absolute animate-in rounded-md duration-150 fade-in-0"
-          key={`${outline.x},${outline.y}`}
-          style={{
-            left: `${(outline.x / width) * 100}%`,
-            top: `${(outline.y / height) * 100}%`,
-            width: `${(outline.width / width) * 100}%`,
-            height: `${(outline.height / height) * 100}%`,
-            boxShadow: `0 0 0 2px ${hue}, 0 0 0 6px color-mix(in srgb, ${hue} 22%, transparent)`,
-            background: `color-mix(in srgb, ${hue} 8%, transparent)`,
-          }}
-        />
-      )}
-      <svg
-        aria-hidden="true"
-        className="absolute inset-0 size-full"
-        preserveAspectRatio="none"
-        viewBox="0 0 1000 1000"
-        style={{ opacity: shown ? 1 : 0 }}
-      >
-        <polyline
-          fill="none"
-          ref={trail}
-          stroke={hue}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeOpacity={0.38}
-          strokeWidth={7}
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
       {ripples.map((ripple) => (
         <span
           className="agent-ripple absolute size-24 rounded-full"
@@ -249,8 +196,7 @@ export function AgentCursor({
             {
               left: `${ripple.at.x * 100}%`,
               top: `${ripple.at.y * 100}%`,
-              borderColor: hue,
-              background: `color-mix(in srgb, ${hue} 16%, transparent)`,
+              background: `radial-gradient(circle, color-mix(in srgb, ${hue} 50%, transparent), transparent 70%)`,
               animationDelay: `${ripple.delay}ms`,
             } as CSSProperties
           }
@@ -262,23 +208,7 @@ export function AgentCursor({
         style={{ left: "50%", top: "62%", opacity: shown ? 1 : 0 }}
       >
         <div className={cn("origin-top-left", compact && "scale-[0.7]")}>
-          <svg
-            aria-hidden="true"
-            className={cn(
-              "-mt-[3px] -ml-[3px] size-[26px] drop-shadow-[0_2px_3px_rgb(0_0_0/0.35)] transition-transform duration-100",
-              pressed && "scale-[0.84]",
-            )}
-            style={{ transformOrigin: "3px 3px" }}
-            viewBox="0 0 26 26"
-          >
-            <path
-              d="M3.5 2.8c0-.6.7-.9 1.1-.5l15.6 13.4c.5.4.2 1.2-.4 1.2h-6.3c-.4 0-.8.2-1 .5l-3.9 5.4c-.4.5-1.2.3-1.2-.4L3.5 2.8Z"
-              fill={hue}
-              stroke="white"
-              strokeLinejoin="round"
-              strokeWidth={1.7}
-            />
-          </svg>
+          <CursorArrow hue={hue} pressed={pressed} />
           <div
             className={cn(
               "absolute top-[18px] flex max-w-64 items-center gap-1 rounded-full py-0.5 pr-2.5 pl-0.5 text-[12px] leading-5 font-medium whitespace-nowrap text-white shadow-[0_4px_14px_rgb(0_0_0/0.25)] transition-[left,right] duration-200",
@@ -299,6 +229,44 @@ export function AgentCursor({
         </div>
       </div>
     </div>
+  )
+}
+
+/** The pointer itself, its tip at the top left of where it's put. */
+export function CursorArrow({ hue, pressed = false }: { hue: string; pressed?: boolean }) {
+  const shape = "M4.7 4.4 19.4 11.3a.5.5 0 0 1-.1.95L12.9 14 9.9 20a.5.5 0 0 1-.93-.1Z"
+  return (
+    <svg
+      aria-hidden="true"
+      className={cn(
+        "-mt-[4px] -ml-[4px] block size-[30px] overflow-visible drop-shadow-[0_3px_5px_rgb(0_0_0/0.32)] transition-transform duration-150 ease-[var(--ease-surface)]",
+        pressed && "scale-[0.84]",
+      )}
+      style={{ transformOrigin: "4px 4px" }}
+      viewBox="0 0 24 24"
+    >
+      {/* Rounded by its own thick edge, with a white one around it. */}
+      <path d={shape} fill="white" stroke="white" strokeLinejoin="round" strokeWidth={5} />
+      <path d={shape} fill={hue} stroke={hue} strokeLinejoin="round" strokeWidth={2.2} />
+    </svg>
+  )
+}
+
+/** What a pointer is over words you can type in. Its middle is where it's put. */
+export function CursorBeam() {
+  const shape =
+    "M8.5 3.5c1.8 0 3.5.7 3.5 2.2v12.6c0 1.5-1.7 2.2-3.5 2.2M15.5 3.5c-1.8 0-3.5.7-3.5 2.2v12.6c0 1.5 1.7 2.2 3.5 2.2"
+  return (
+    <svg
+      aria-hidden="true"
+      className="absolute -top-[15px] -left-[15px] block size-[30px] drop-shadow-[0_2px_3px_rgb(0_0_0/0.25)]"
+      fill="none"
+      strokeLinecap="round"
+      viewBox="0 0 24 24"
+    >
+      <path d={shape} stroke="white" strokeWidth={4} />
+      <path d={shape} stroke="#17181c" strokeWidth={1.7} />
+    </svg>
   )
 }
 

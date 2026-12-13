@@ -1,29 +1,34 @@
 /**
- * The agent's browser beside the chat, live, with its cursor moving over it (AgentCursor).
+ * The agent's browser, live, with its cursor moving over it (AgentCursor). Only when you ask for it, from the button in
+ * the chat's header (BrowserButton) or the film in the thread: beside the chat, or big at once where there's no room.
  *
  *   ┌────────────────────────────┐
- *   │ (●) Hacker News          2▾│   a card: the tab the agent is on. There only once it has a page open,
- *   │ the tab, live, the cursor  │   and it stays, dimmed, where the agent ended up
+ *   │ the tab, live, the cursor  │   a card: the tab the agent is on. × closes it.
+ *   │        (Take over)         │   It stays, dimmed, where the agent ended up. Point at it to take over
+ *   ├────────────────────────────┤
+ *   │ ◍ Hacker News       2 tabs │
+ *   │   Stark is using the br…   │
  *   └────────────────────────────┘
  *
  * A click opens it big: every tab down the side (× closes one), the one picked large with its address, the cursor at
- * work on it. A picture that comes in while the cursor is still on its way waits for it, so a click's result never
+ * work on it. On a phone it comes up from the bottom, its tabs in a row. A picture that comes in while the cursor is still on its way waits for it, so a click's result never
  * shows before the click.
  *
  * Take over (in the big view) stops the agent and gives you its tab (TakeOver.tsx): to sign in, or finish what only a
  * person can. Hand back keeps the sign-ins and tells the agent to go on. Closing the view only keeps the sign-ins.
  *
- * Uses:    use-browser-view.ts, AgentCursor.tsx, TakeOver.tsx, lib/client.ts, @app/ui
+ * Uses:    use-browser-view.ts, AgentCursor.tsx, SiteIcon.tsx, TakeOver.tsx, lib/client.ts, @app/ui
  * Used by: ChatPage.tsx
  * Built:   5.7
  */
 import type { BrowserFrame } from "@app/protocol"
 import { Button, cn, Dialog, DialogContent, DialogDescription, DialogTitle } from "@app/ui"
-import { ChevronDownIcon, GlobeIcon, HandIcon, XIcon } from "lucide-react"
+import { GlobeIcon, HandIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { agentHue } from "../../lib/agent-hue.ts"
 import { useClient } from "../../lib/context.tsx"
 import { AgentCursor } from "./AgentCursor.tsx"
+import { SiteIcon } from "./SiteIcon.tsx"
 import { TakeOverAddress, TakeOverScreen } from "./TakeOver.tsx"
 import type { BrowserView } from "./use-browser-view.ts"
 
@@ -32,10 +37,49 @@ export function hasScreen(view: BrowserView): boolean {
   return Object.keys(view.frames).length > 0
 }
 
+/** In the chat's header: opens the agent's browser, and says it's being used. */
+export function BrowserButton({
+  agent,
+  view,
+  open,
+  onClick,
+}: {
+  agent: { id: string; name: string }
+  view: BrowserView
+  open: boolean
+  onClick: () => void
+}) {
+  const url = view.frames[view.current ?? ""]?.url ?? view.tabs[0]?.url ?? ""
+  return (
+    <Button
+      aria-label={`${open ? "Close" : "Open"} ${agent.name}'s browser`}
+      aria-pressed={open}
+      className={cn(
+        "gap-1.5 px-2.5 text-muted-foreground max-md:w-9 max-md:px-0",
+        open && "bg-accent text-foreground",
+      )}
+      onClick={onClick}
+      variant="ghost"
+    >
+      <span className="relative max-md:scale-125">
+        <SiteIcon url={url} />
+        {view.live && (
+          <span className="absolute -top-0.5 -right-1 grid rounded-full ring-2 ring-card">
+            <LiveDot color={agentHue(agent.id)} />
+          </span>
+        )}
+      </span>
+      <span className="max-md:hidden">Browser</span>
+    </Button>
+  )
+}
+
 export function AgentBrowser({
   chatId,
   agent,
   view,
+  beside,
+  onClose,
   taken,
   onTake,
   onRelease,
@@ -43,6 +87,9 @@ export function AgentBrowser({
   chatId: string
   agent: { id: string; name: string }
   view: BrowserView
+  /** There's room for it beside the chat; otherwise it's big at once. */
+  beside: boolean
+  onClose: () => void
   /** You have the browser. */
   taken: boolean
   /** Take over: stops the agent, if it's working. */
@@ -51,7 +98,8 @@ export function AgentBrowser({
   onRelease: (goOn: boolean) => Promise<void>
 }) {
   const client = useClient()
-  const [open, setOpen] = useState(false)
+  const [big, setBig] = useState(false)
+  const open = big || !beside
   const [picked, setPicked] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -78,8 +126,15 @@ export function AgentBrowser({
     }
   }
 
+  /** Out of the big view: back beside the chat, or away. */
+  function close() {
+    setBig(false)
+    if (!beside) onClose()
+  }
+
   function openChange(next: boolean) {
-    setOpen(next)
+    if (next) setBig(true)
+    else close()
     if (!next && taken) {
       void attempt(() => onRelease(false))
     }
@@ -100,40 +155,80 @@ export function AgentBrowser({
 
   return (
     <>
-      <button
-        aria-label={`Watch ${agent.name}'s browser: ${onTab.title || shownAddress(onTab.url)}`}
-        className="group block w-full rounded-2xl bg-card text-left transition-transform duration-200 hover:-translate-y-0.5"
-        onClick={() => {
-          setPicked(null)
-          setOpen(true)
-        }}
-        style={{
-          boxShadow: view.live
-            ? `0 0 0 1.5px color-mix(in srgb, ${hue} 55%, transparent), 0 12px 32px -14px rgb(0 0 0 / 0.3)`
-            : "0 0 0 var(--hairline) var(--border-surface-strong), 0 12px 32px -14px rgb(0 0 0 / 0.3)",
-        }}
-        type="button"
-      >
-        <span className="flex min-w-0 items-center gap-2 rounded-t-2xl bg-muted/70 px-3 py-2">
-          <SiteIcon url={onTab.url} />
-          <span className="min-w-0 flex-1 truncate text-ui-sm font-medium">
-            {onTab.title || shownAddress(onTab.url) || "New tab"}
-          </span>
-          {view.live && <LiveDot color={hue} />}
-          {tabs.length > 1 && (
-            <span className="flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-card px-1.5 text-[11px] text-muted-foreground tabular-nums group-hover:text-foreground">
-              {tabs.length}
-              <ChevronDownIcon className="size-3" />
-            </span>
-          )}
-        </span>
-        <span className="block overflow-hidden rounded-b-2xl">{screen(onTab.id, "card")}</span>
-      </button>
+      {beside && (
+        <aside className="op-scroll w-[clamp(20rem,34vw,38rem)] shrink-0 overflow-y-auto p-1 animate-in duration-300 fade-in-0 slide-in-from-right-4">
+          <div className="group/card relative overflow-hidden rounded-2xl bg-card shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),var(--shadow-card)]">
+            <button
+              aria-label={`Watch ${agent.name}'s browser: ${onTab.title || shownAddress(onTab.url)}`}
+              className="block w-full cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset"
+              onClick={() => {
+                setPicked(null)
+                setBig(true)
+              }}
+              type="button"
+            >
+              <span className="block overflow-hidden border-b border-border">{screen(onTab.id, "card")}</span>
+              <span className="flex min-w-0 items-center gap-2.5 px-3.5 py-2.5">
+                <SiteIcon url={onTab.url} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-ui font-medium">
+                    {onTab.title || shownAddress(onTab.url) || "New tab"}
+                  </span>
+                  <span
+                    className={cn(
+                      "block truncate text-xs text-muted-foreground",
+                      view.live && !taken && "op-shimmer",
+                    )}
+                  >
+                    {taken
+                      ? "You have the browser"
+                      : view.live
+                        ? `${agent.name} is using the browser`
+                        : shownAddress(onTab.url)}
+                  </span>
+                </span>
+                {tabs.length > 1 && (
+                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+                    {tabs.length} tabs
+                  </span>
+                )}
+              </span>
+            </button>
+            <button
+              aria-label="Close the browser"
+              className="absolute top-2 right-2 grid size-7 place-items-center rounded-full bg-card/85 text-muted-foreground shadow-[0_0_0_var(--hairline)_var(--border-surface-strong)] backdrop-blur-md transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              onClick={onClose}
+              type="button"
+            >
+              <XIcon className="size-4" />
+            </button>
+            {!taken && (
+              // Over the picture's foot, when you point at the card: a phone has it in the big view.
+              <div className="pointer-events-none absolute inset-x-0 bottom-[3.75rem] hidden justify-center pb-3 opacity-0 transition-[opacity,translate] duration-200 ease-[var(--ease-surface)] group-focus-within/card:translate-y-0 group-focus-within/card:opacity-100 group-hover/card:translate-y-0 group-hover/card:opacity-100 md:flex md:translate-y-2">
+                <Button
+                  className="pointer-events-auto rounded-full px-3 shadow-[var(--shadow-overlay)]"
+                  disabled={busy}
+                  onClick={() => {
+                    setPicked(null)
+                    setBig(true)
+                    void attempt(onTake)
+                  }}
+                  size="sm"
+                  tabIndex={-1}
+                  variant="outline"
+                >
+                  <HandIcon /> Take over
+                </Button>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
 
       <Dialog onOpenChange={openChange} open={open}>
         <DialogContent
           className={cn(
-            "grid max-h-[92vh] gap-0 overflow-hidden p-0 sm:max-w-[min(94vw,1480px)]",
+            "grid max-h-[92dvh] gap-0 overflow-hidden p-0 sm:max-w-[min(94vw,1480px)]",
             !taken && "md:grid-cols-[15rem_1fr]",
           )}
         >
@@ -176,8 +271,27 @@ export function AgentBrowser({
             </div>
           )}
 
-          <div className="flex min-w-0 flex-col">
-            <div className="flex min-h-12 items-center gap-2 border-b border-border px-4 py-2 pr-12 text-ui-sm text-muted-foreground">
+          <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
+            {!taken && tabs.length > 1 && (
+              // On a phone the tabs are a row to swipe through.
+              <div className="flex shrink-0 gap-1.5 overflow-x-auto p-3 pr-14 md:hidden">
+                {tabs.map((tab) => (
+                  <button
+                    className={cn(
+                      "flex h-8 max-w-44 shrink-0 items-center gap-1.5 rounded-full px-3 text-ui-sm",
+                      tab.id === shown.id ? "bg-foreground/10 font-medium" : "text-muted-foreground",
+                    )}
+                    key={tab.id}
+                    onClick={() => setPicked(tab.id)}
+                    type="button"
+                  >
+                    <SiteIcon url={tab.url} />
+                    <span className="truncate">{tab.title || shownAddress(tab.url) || "New tab"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex min-h-12 items-center gap-2 shrink-0 border-b border-border px-4 py-2 pr-14 text-ui-sm text-muted-foreground md:pr-12">
               {taken ? (
                 <TakeOverAddress chatId={chatId} url={shown.url} />
               ) : (
@@ -198,7 +312,7 @@ export function AgentBrowser({
                   onClick={() =>
                     attempt(async () => {
                       await onRelease(true)
-                      setOpen(false)
+                      close()
                     })
                   }
                   size="sm"
@@ -247,7 +361,7 @@ function TabScreen({
   size,
   still = false,
 }: {
-  frame: Pick<BrowserFrame, "jpeg" | "width" | "height"> | undefined
+  frame: Pick<BrowserFrame, "jpeg" | "width" | "height" | "tab" | "url"> | undefined
   pointer: BrowserView["pointer"]
   agent: { id: string; name: string }
   size: "card" | "thumb" | "big"
@@ -309,40 +423,14 @@ function TabScreen({
             onBusy={(until) => {
               busyUntil.current = until
             }}
+            // As it comes in, not as it's shown: what the cursor says next is about this one.
+            page={`${frame?.tab} ${frame?.url}`}
             pointer={pointer}
             width={width}
           />
         )}
       </span>
     </span>
-  )
-}
-
-/** The site's own icon (its /favicon.ico), or a globe when it has none. */
-function SiteIcon({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false)
-  let host = ""
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") host = parsed.host
-  } catch {
-    // Not a web address: the globe.
-  }
-  useEffect(() => {
-    void host
-    setFailed(false)
-  }, [host])
-  if (host === "" || failed) {
-    return <GlobeIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-  }
-  return (
-    <img
-      alt=""
-      className="size-3.5 shrink-0 rounded-[3px] object-contain"
-      onError={() => setFailed(true)}
-      referrerPolicy="no-referrer"
-      src={`https://${host}/favicon.ico`}
-    />
   )
 }
 
