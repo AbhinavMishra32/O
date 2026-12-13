@@ -121,8 +121,13 @@ describe.skipIf(found === null)("an agent using a website", () => {
     await followCursor()
     await say("Buy the blue mug")
 
+    // Nothing but the chat until you ask for the browser itself.
+    const open = page.getByRole("button", { name: "Open Milo's browser" })
+    await open.waitFor({ timeout: 12_000 })
     const card = page.getByRole("button", { name: /^Watch Milo's browser/ })
-    await card.waitFor({ timeout: 12_000 })
+    expect(await card.count()).toBe(0)
+    await open.click()
+    await card.waitFor()
     await expect.poll(async () => (await seen()).ripples, { timeout: 15_000 }).toBeGreaterThan(0)
     await shot("1-click")
     await expect
@@ -149,6 +154,25 @@ describe.skipIf(found === null)("an agent using a website", () => {
     await expect.poll(() => card.textContent()).toContain("Thank you")
   }, 90_000)
 
+  it("films all of it in the chat, and plays it back", async () => {
+    await openNewAgent("Lena")
+    await say("Read the mug guide")
+    await page.getByRole("img", { name: /words on|Went to/ }).waitFor({ timeout: 15_000 })
+    await page.getByText("Live", { exact: true }).waitFor()
+    await page.getByText("Warm it first, and it stays hot").waitFor({ timeout: 25_000 })
+
+    // Saved with the chat: it's there after a reload, folded, with every moment to pick.
+    await page.reload()
+    await page.getByRole("button", { name: /^Worked/ }).click()
+    const moment = page.getByRole("slider", { name: "Moment" })
+    await moment.waitFor()
+    expect(Number(await moment.getAttribute("max"))).toBeGreaterThanOrEqual(10)
+    await moment.fill("5")
+    await page.getByRole("img", { name: "Typed “Grace Hopper”" }).waitFor()
+    await shot("film-typed")
+    expect(failures).toEqual([])
+  }, 60_000)
+
   it("lets you take the browser over to sign in, and hands it back to the agent", async () => {
     await openNewAgent("Nova")
     await say("Sign in to the shop")
@@ -156,8 +180,10 @@ describe.skipIf(found === null)("an agent using a website", () => {
 
     // It's still there after a reload: the agent is waiting, its page is open.
     await page.reload()
-    await page.getByRole("button", { name: /^Watch Nova's browser/ }).click({ timeout: 15_000 })
-    await page.getByRole("button", { name: "Take over" }).click()
+    await page.getByRole("button", { name: "Open Nova's browser" }).click({ timeout: 15_000 })
+    await page.getByRole("button", { name: /^Watch Nova's browser/ }).click()
+    // The one in the big view: the card behind it has its own.
+    await page.getByRole("dialog").getByRole("button", { name: "Take over" }).click()
 
     const screen = page.getByRole("application")
     await screen.waitFor()

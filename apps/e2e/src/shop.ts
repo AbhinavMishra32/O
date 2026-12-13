@@ -3,6 +3,7 @@
  * the cursor has somewhere to go, and a sign-in only a person should do.
  *
  *   /          Add to basket shows a form; Enter in it places an order
+ *   /guide     a long read, with a link far down it
  *   /sign-in   name and password (any)
  *
  * `orders` and `signIns` are what the shop really got.
@@ -37,6 +38,22 @@ const HOME = `<!doctype html><title>Mug shop</title>${STYLE}<header>Mug shop</he
 <button id="add" onclick="this.remove(); document.getElementById('order').hidden = false">Add to basket</button>
 <form id="order" action="/order" hidden><p>In your basket: 1</p><input name="name" aria-label="Your name"></form>`
 
+const PARAGRAPH =
+  "A good mug is one you reach for without thinking. The handle has room for your hand, the lip is thin enough to drink from, and the weight sits low, so it stays where you put it. Glaze matters less than people say; what matters is the clay under it, and how slowly it was fired. Warm it first, and the tea stays hot for twice as long."
+
+const GUIDE = `<!doctype html><title>The mug guide</title><style>
+  body { margin: 0; font: 18px/1.6 Georgia, serif; color: #26221f; background: white }
+  header { height: 64px; padding: 0 48px; display: flex; align-items: center; font-weight: 700; background: #1d4ed8; color: white }
+  main { max-width: 680px; margin: 40px auto; } h1 { font-size: 42px; margin: 0 0 16px } h2 { margin-top: 40px; color: #1d4ed8 }
+</style><header>The mug guide</header><main><h1>How to choose a mug</h1><p>${PARAGRAPH}</p>
+${["The handle", "The clay", "The size", "The glaze"].map((title) => `<h2>${title}</h2><p>${PARAGRAPH}</p><p>${PARAGRAPH}</p>`).join("")}
+<h2>Where to go next</h2><p>Read about <a href="/guide/care">looking after a mug</a>, so it lasts.</p><p>${PARAGRAPH}</p></main>`
+
+const CARE = GUIDE.replaceAll("How to choose a mug", "Looking after a mug").replace(
+  "The mug guide</title>",
+  "Mug care</title>",
+)
+
 const SIGN_IN = `<!doctype html><title>Sign in</title>${STYLE}<header>Mug shop</header>
 <form class="fields" style="left:440px;top:220px" action="/signed-in" method="post">
 <input name="name" aria-label="Name" placeholder="Name"><input name="password" type="password" aria-label="Password" placeholder="Password">
@@ -54,6 +71,10 @@ export async function openShop(): Promise<Shop> {
       response.end(
         `<!doctype html><title>Thank you</title>${STYLE}<header>Mug shop</header><h1>Order ${orders.length} for ${orders.at(-1)}</h1>`,
       )
+    } else if (url.pathname === "/guide") {
+      response.end(GUIDE)
+    } else if (url.pathname === "/guide/care") {
+      response.end(CARE)
     } else if (url.pathname === "/sign-in") {
       response.end(SIGN_IN)
     } else if (url.pathname === "/signed-in") {

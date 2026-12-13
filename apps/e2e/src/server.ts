@@ -83,6 +83,22 @@ function answer(context: Context): AssistantMessage {
         `await openTab("${shop}/sign-in"); console.log((await snapshot(page)).tree)`,
       )
     }
+    if (said.includes("Read the mug guide")) {
+      // All of it in one call: every moment of it is shown, however many.
+      return browse(
+        "Reading up on mugs",
+        `const guide = await openTab("${shop}/guide")
+await snapshot(guide)
+await guide.getByRole("link", { name: "looking after a mug" }).click()
+const tab = await openTab("${shop}/")
+await tab.getByRole("button", { name: "Add to basket" }).click()
+await tab.getByLabel("Your name").fill("Grace Hopper")
+await guide.mouse.wheel(0, 900)
+await guide.locator("h2").first().innerText()
+for (let i = 0; i < 4; i++) await tab.keyboard.press("Tab")
+console.log("All read up")`,
+      )
+    }
     if (said.includes("done in the browser")) {
       return browse("Reading the page", "console.log((await snapshot(page)).tree)")
     }
@@ -102,6 +118,9 @@ function answer(context: Context): AssistantMessage {
       "Ordering it",
       `await page.locator("${ref}").fill("Ada Lovelace"); await page.locator("${ref}").press("Enter"); console.log((await snapshot(page)).tree)`,
     )
+  }
+  if (said.includes("All read up")) {
+    return fauxAssistantMessage("Warm it first, and it stays hot twice as long.")
   }
   const order = /Order \d+ for [A-Za-z ]+/.exec(said)?.[0]
   if (order !== undefined) {
