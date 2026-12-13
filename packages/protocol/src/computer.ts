@@ -137,10 +137,12 @@ export interface ComputerMethods {
    * `page`, `snapshot(page)`, `openTab`, `display` and the rest. Each chat
    * (session) has its own browser, tabs and REPL scope; the cookies (sign-ins)
    * are shared by all of them. Chunks are what the code touches, each a
-   * BrowserTouch as JSON.
+   * BrowserTouch as JSON. With `film`, the pages themselves too: their files
+   * (FilmPiece) come as chunks of their own. A server that doesn't know them
+   * doesn't ask, and gets none.
    */
   "browser.run": {
-    params: { session: string; code: string }
+    params: { session: string; code: string; film?: boolean }
     /** error: the code threw, timed out or was stopped; content is what it printed before. */
     result: { content: ReplPart[]; error?: string }
   }
@@ -249,6 +251,11 @@ export interface BrowserTouch {
   fresh?: boolean
   /** The site it's on: "en.wikipedia.org". */
   site: string
+  /**
+   * Where the element is in the window. It's sent with this alone as the agent sets off, so whoever watches sees it at
+   * once; the pictures and the page come right after, with the same id.
+   */
+  at?: { x: number; y: number; width: number; height: number }
   /** The element, cut out of the page just before: a JPEG, base64, and the size it has on the page (it's sharper than that). */
   picture?: { jpeg: string; width: number; height: number }
   /**
@@ -282,8 +289,43 @@ export interface BrowserTouch {
   tabs?: { list: (BrowserTab & { state?: "opened" | "closed" })[]; from: string; to: string }
   /** The same piece of page just after, when it's still there and looks different. */
   after?: string
+  /** The page itself, to be drawn again: as it was just before, and what came of it. Missing where that can't be had. */
+  shot?: PageShot
+  then?: PageShot
   /** Where the element is in the picture. */
   box?: { x: number; y: number; width: number; height: number }
+}
+
+/** A page as it stood (computer, browser/page-shot.ts). Its files are FilmPieces, named by their fingerprints. */
+export interface PageShot {
+  /** The piece that's its HTML. Pieces name each other as o-piece:<fingerprint>. */
+  html: string
+  url: string
+  /** The window, and how far the page was scrolled in it. */
+  width: number
+  height: number
+  scroll: { x: number; y: number }
+  /** What's in its fields, and lists scrolled inside it: by what they are and where on the page. */
+  fields: (PagePlace & { value?: string; checked?: boolean })[]
+  scrolled: (PagePlace & { left: number; top: number })[]
+}
+
+export interface PagePlace {
+  tag: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** One file of a page. A chunk of a browser.run is one of these, or a BrowserTouch; a touch comes after its pieces. */
+export interface FilmPiece {
+  /** Its fingerprint: 32 hex digits. */
+  piece: string
+  type: string
+  gzip?: boolean
+  /** Base64. */
+  data: string
 }
 
 export interface BrowserTabsEvent {
