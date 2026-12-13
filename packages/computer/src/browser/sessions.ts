@@ -45,7 +45,7 @@
  * Built:   5.6 · on browserheap (sleeping tabs, blocking)
  */
 
-import type { BrowserCookie, BrowserInput, BrowserTab, BrowserTouch } from "@app/protocol"
+import type { BrowserCookie, BrowserInput, BrowserTab, BrowserTouch, FilmPiece } from "@app/protocol"
 import { Mutex } from "async-mutex"
 import { type AgentBrowser, type BlockingOptions, launch, type Tab } from "browserheap"
 import { type Browser, type Cookie, chromium, type Page } from "playwright-core"
@@ -85,6 +85,8 @@ export interface Session {
   touches: TouchLog | null
   /** The tabs, and the one it was on, when it last touched something. */
   touchedTabs: { list: BrowserTab[]; on: string } | null
+  /** The files of pages the chat has been sent, by fingerprint (page-shot.ts). */
+  sentPieces: Set<string>
   /** This call has said which tabs there are. */
   toldTabs: boolean
   /** Its cookies when we last looked, to see what changed since. */
@@ -155,12 +157,16 @@ export class BrowserSessions {
     sessionId: string,
     code: string,
     signal: AbortSignal,
-    onTouch?: (touch: BrowserTouch) => void,
+    onTouch?: (touch: BrowserTouch | FilmPiece) => void,
+    film = false,
   ): Promise<ReplResult> {
     const session = await this.open(sessionId)
     session.lastUsedAt = Date.now()
     session.toldTabs = false
-    session.touches = onTouch === undefined ? null : new TouchLog(onTouch, (tab) => tabsChanged(session, tab))
+    session.touches =
+      onTouch === undefined
+        ? null
+        : new TouchLog(onTouch, (tab) => tabsChanged(session, tab), film ? session.sentPieces : null)
     try {
       return await session.repl.run(code, signal)
     } finally {
@@ -326,6 +332,7 @@ export class BrowserSessions {
       touches: null,
       touchedTabs: null,
       toldTabs: false,
+      sentPieces: new Set(),
       seen: [],
       lastUsedAt: Date.now(),
       player: new Player(),

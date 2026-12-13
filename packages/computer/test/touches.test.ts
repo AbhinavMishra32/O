@@ -4,7 +4,7 @@
  *
  * Needs a browser on this machine (find-browser.ts); skipped without one.
  */
-import type { BrowserTouch } from "@app/protocol"
+import type { BrowserTouch, FilmPiece } from "@app/protocol"
 import { afterAll, describe, expect, it } from "vitest"
 import { findBrowser } from "../src/browser/find-browser.ts"
 import { areaAround } from "../src/browser/touches.ts"
@@ -29,13 +29,27 @@ describe.skipIf(found === null)("what the agent touches", () => {
     await browser["browser.closeSession"]({ session: "t" }, call([]))
   })
 
-  function call(touches: BrowserTouch[]): HandlerCall {
-    return { signal: never, chunk: (data) => touches.push(JSON.parse(data)), unsentBytes: () => 0 }
+  /** What was said before there were pictures of it. */
+  const early: BrowserTouch[] = []
+  /** The files of the pages, by fingerprint. */
+  const pieces = new Set<string>()
+
+  function call(touches: BrowserTouch[], files = new Set<string>()): HandlerCall {
+    return {
+      signal: never,
+      chunk: (data) => {
+        const chunk: BrowserTouch | FilmPiece = JSON.parse(data)
+        if ("piece" in chunk) files.add(chunk.piece)
+        else if (chunk.at === undefined || chunk.picture !== undefined) touches.push(chunk)
+        else early.push(chunk)
+      },
+      unsentBytes: () => 0,
+    }
   }
 
   async function run(code: string): Promise<BrowserTouch[]> {
     const touches: BrowserTouch[] = []
-    const result = await browser["browser.run"]({ session: "t", code }, call(touches))
+    const result = await browser["browser.run"]({ session: "t", code, film: true }, call(touches, pieces))
     if (result.error !== undefined) throw new Error(result.error)
     return touches
   }
@@ -61,14 +75,22 @@ describe.skipIf(found === null)("what the agent touches", () => {
     const first = await pixel(picture.jpeg, middle)
     const second = await pixel(after.after, middle)
     expect(after?.around).toMatchObject({ width: 1280, height: 800 })
-    // It was 1500 pixels down: the way there, from the top.
-    expect(after?.scroll?.length).toBeGreaterThan(0)
-    expect(after?.scroll?.[0]?.top).toBeLessThan(-400)
+    // It was 1500 pixels down: the page itself is there, scrolled to it, so there are no pictures of the way.
+    expect(after?.shot?.scroll.y).toBeGreaterThan(400)
+    expect(after?.scroll).toBeUndefined()
     expect(after?.look).toMatchObject({ plain: false })
     expect(first.width).toBe(picture.width * 2.5)
     expect(first.color[1]).toBeGreaterThan(90)
     expect(first.color[0]).toBeLessThan(40)
     expect(second.color[0]).toBeGreaterThan(160)
+  }, 30_000)
+
+  it("says at once what it's about to touch, and where", async () => {
+    await run(`await page.goto(${JSON.stringify(PAGE)})`)
+    early.length = 0
+    const touches = await run(`await page.getByRole("button", { name: "Save" }).click()`)
+    expect(early).toMatchObject([{ id: 1, kind: "click", name: "Save", at: { width: 120, height: 40 } }])
+    expect(touches[0]).toMatchObject({ id: 1, at: early[0]?.at })
   }, 30_000)
 
   it("says what was typed, but never a password", async () => {
@@ -120,6 +142,22 @@ describe.skipIf(found === null)("what the agent touches", () => {
       ["scroll", -400],
       ["scroll", 300],
     ])
+  }, 30_000)
+
+  it("sends the page itself with a touch, as it was and what came of it, only when asked", async () => {
+    await run(`await page.goto(${JSON.stringify(PAGE)})`)
+    const code = `await page.getByLabel("City").fill("Oslo")`
+    const touch = (await run(code)).at(-1)
+    expect(touch?.shot?.fields).toEqual([])
+    expect(touch?.then?.fields).toMatchObject([{ tag: "input", value: "Oslo" }])
+    expect(pieces.has(touch?.shot?.html ?? "")).toBe(true)
+
+    const plain: BrowserTouch[] = []
+    const files = new Set<string>()
+    await browser["browser.run"]({ session: "t", code }, call(plain, files))
+    expect(files.size).toBe(0)
+    expect(plain.at(-1)?.shot).toBeUndefined()
+    expect(plain.at(-1)?.around).toBeDefined()
   }, 30_000)
 
   it("says when it's on another tab, and which came and went", async () => {

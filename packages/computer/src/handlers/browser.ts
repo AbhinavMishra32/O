@@ -1,7 +1,7 @@
 /**
  * browser.*: each chat's own browser, driven by the agent's JavaScript.
  *
- *   browser.run   { session, code }   runs the code in the chat's REPL (browser/repl.ts)
+ *   browser.run   { session, code, film? }   runs the code in the chat's REPL (browser/repl.ts)
  *                                     → { content: [text…, images…], error? }
  *   browser.view  { session }         the live view: the chat's tabs whenever they change,
  *                                     a frame (JPEG) of its current tab whenever the page
@@ -169,8 +169,14 @@ export function browserHandlers(options: BrowserOptions): {
   }
 
   const handlers: BrowserHandlers = {
-    "browser.run": async ({ session, code }, call) => {
-      return sessions.run(session, code, call.signal, (touch) => call.chunk(JSON.stringify(touch)))
+    "browser.run": async ({ session, code, film }, call) => {
+      return sessions.run(
+        session,
+        code,
+        call.signal,
+        (touch) => call.chunk(JSON.stringify(touch)),
+        film === true,
+      )
     },
 
     "browser.view": async ({ session }, call) => {

@@ -9,23 +9,28 @@
  *   const touch = await startTouch(tab, page, { kind: "click", name: "Sign in", box })     → sent, with its picture
  *   await touch?.after(box)                                                                 → sent again, with both
  *
+ * With each goes the page itself, to be drawn again (page-shot.ts): as it was, and what came of it.
+ *
  * A picture never holds up or breaks the agent: it's taken in PICTURE_MS or left out, and an error is no picture.
  * A password field gets no picture after it's filled, and its text is dots (agent-page.ts).
  *
  * The element is drawn bigger than the page has it, so it's sharp on any screen, and the page around it as it is, straight from Chromium
  * (Page.captureScreenshot), which changes nothing on the page.
  *
- * Uses:    @app/protocol (BrowserTouch), playwright-core, browserheap (Tab)
+ * Uses:    @app/protocol (BrowserTouch, FilmPiece), page-shot.ts, playwright-core, browserheap (Tab)
  * Used by: browser/agent-page.ts (takes them), browser/sessions.ts (one log for each call), handlers/browser.ts
  */
-import type { BrowserTouch } from "@app/protocol"
+import type { BrowserTouch, FilmPiece, PageShot } from "@app/protocol"
 import type { Tab } from "browserheap"
 import type { CDPSession, Locator, Page } from "playwright-core"
+import { pageShot } from "./page-shot.ts"
 
 type Box = { x: number; y: number; width: number; height: number }
 
 /** How long a picture may take. */
 const PICTURE_MS = 600
+/** And a page: it may have fonts to get. */
+const PAGE_MS = 1_500
 /** The page around the element, on every side. */
 const MARGIN = 8
 /** The biggest piece of page a picture shows. */
@@ -44,19 +49,23 @@ const MAX_STOPS = 4
 
 /** One call's touches, sent each time one starts or gets its second picture. */
 export class TouchLog {
-  private send: (touch: BrowserTouch) => void
+  private send: (touch: BrowserTouch | FilmPiece) => void
   private count = 0
   /** What came of the tabs since the last touch (sessions.ts). */
   readonly tabs: (tab: Tab) => Promise<BrowserTouch["tabs"]>
+  /** The files of pages the chat has already, by fingerprint. Null: it doesn't want pages, only pictures. */
+  readonly sent: Set<string> | null
   /** The page last read with nothing touched since: reading it again isn't news. */
   justRead: string | null = null
 
   constructor(
-    send: (touch: BrowserTouch) => void,
+    send: (touch: BrowserTouch | FilmPiece) => void,
     tabs: (tab: Tab) => Promise<BrowserTouch["tabs"]> = async () => undefined,
+    sent: Set<string> | null = null,
   ) {
     this.send = send
     this.tabs = tabs
+    this.sent = sent
   }
 
   /** The next touch's number. */
@@ -67,6 +76,17 @@ export class TouchLog {
 
   show(touch: BrowserTouch): void {
     this.send(touch)
+  }
+
+  /** The page as it stands, its new files sent ahead of it. */
+  async shot(page: Page): Promise<PageShot | undefined> {
+    if (this.sent === null) return undefined
+    try {
+      const connection = await connectionOf(page)
+      return await inTime(PAGE_MS, pageShot(page, connection, this.sent, this.send))
+    } catch {
+      return undefined
+    }
   }
 }
 
@@ -91,7 +111,10 @@ export interface StartedTouch {
 export async function startTouch(
   tab: Tab,
   page: Page,
-  touch: Omit<BrowserTouch, "id" | "site" | "picture" | "around" | "scroll" | "tabs" | "after"> & {
+  touch: Omit<
+    BrowserTouch,
+    "id" | "site" | "picture" | "around" | "scroll" | "tabs" | "after" | "shot" | "then"
+  > & {
     box?: Box
   },
   way?: Way,
@@ -104,6 +127,16 @@ export async function startTouch(
   const tabs = await log.tabs(tab).catch(() => undefined)
   const { box, ...about } = touch
   const address = page.url()
+  const said = {
+    id,
+    ...about,
+    ...(about.kind === "go" ? { fresh: address === "about:blank" } : {}),
+    site: siteOf(address),
+    ...(tabs === undefined ? {} : { tabs }),
+    ...(box === undefined ? {} : { at: box }),
+  }
+  // First that it's happening: the pictures take a moment.
+  if (box !== undefined) log.show(said)
   const area = box === undefined ? null : areaAround(box, page.viewportSize())
   const wide = area === null ? null : windowOf(page)
   // One after the other: Chromium lays the page out for each picture, and two at once get each other's.
@@ -114,12 +147,11 @@ export async function startTouch(
       : await pictureOf(page, wide, AROUND_SCALE, AROUND_QUALITY)
   const at = await placeOf(page)
   const scroll = wide === null || way === undefined ? [] : await wayTo(page, way, wide)
+  // Going somewhere starts from nothing.
+  const shot = about.kind === "go" ? undefined : await log.shot(page)
   const shown: BrowserTouch = {
-    id,
-    ...about,
-    ...(about.kind === "go" ? { fresh: address === "about:blank" } : {}),
-    site: siteOf(page.url()),
-    ...(tabs === undefined ? {} : { tabs }),
+    ...said,
+    ...(shot === undefined ? {} : { shot }),
     ...(picture === undefined || area === null || box === undefined
       ? {}
       : {
@@ -136,29 +168,48 @@ export async function startTouch(
                   y: area.y - wide.y,
                   ...at,
                 },
-                ...(scroll.length === 0 ? {} : { scroll }),
+                // The page itself scrolls, when it's there.
+                ...(scroll.length === 0 || shot !== undefined ? {} : { scroll }),
               }),
         }),
   }
   log.show(shown)
 
+  /** The element as it is now, when it's still there and looks different. */
+  async function afterPicture(now: Box | null): Promise<string | undefined> {
+    if (area === null || box === undefined || shown.picture === undefined || now === null) return undefined
+    // On another page now: something else that looks like it isn't it. Nor is one that's out of view.
+    const view = page.viewportSize() ?? WINDOW
+    if (page.url() !== address || now.y < 0 || now.y + now.height > view.height) return undefined
+    // The same piece around it, wherever it is now, so the two pictures lie over each other.
+    const there = { ...area, x: now.x - (box.x - area.x), y: now.y - (box.y - area.y) }
+    const jpeg = await pictureOf(page, there)
+    return jpeg === picture ? undefined : jpeg
+  }
+
   return {
     async after(now) {
-      if (area === null || box === undefined || shown.picture === undefined || now === null) return
-      // On another page now: something else that looks like it isn't it. Nor is one that's out of view.
-      const view = page.viewportSize() ?? WINDOW
-      if (page.url() !== address || now.y < 0 || now.y + now.height > view.height) return
-      // The same piece around it, wherever it is now, so the two pictures lie over each other.
-      const there = { ...area, x: now.x - (box.x - area.x), y: now.y - (box.y - area.y) }
-      const jpeg = await pictureOf(page, there)
-      if (jpeg !== undefined && jpeg !== picture) log.show({ ...shown, after: jpeg })
+      const then = shot === undefined ? undefined : await log.shot(page)
+      const after = await afterPicture(now)
+      if (then === undefined && after === undefined) return
+      log.show({
+        ...shown,
+        ...(after === undefined ? {} : { after }),
+        ...(then === undefined ? {} : { then }),
+      })
     },
     async arrived() {
       const all = windowOf(page)
       const jpeg = await pictureOf(page, all, 1, AROUND_QUALITY)
       if (jpeg === undefined) return
       const at = await placeOf(page)
-      log.show({ ...shown, site: siteOf(page.url()), around: { ...all, jpeg, ...at } })
+      const then = await log.shot(page)
+      log.show({
+        ...shown,
+        site: siteOf(page.url()),
+        around: { ...all, jpeg, ...at },
+        ...(then === undefined ? {} : { then }),
+      })
     },
   }
 }
@@ -233,9 +284,11 @@ export async function filmScroll<T>(tab: Tab, page: Page, scroll: () => Promise<
     const tabs = await log.tabs(tab)
     log.justRead = null
     const id = log.next()
+    const then = await log.shot(page)
     log.show({
       id,
       kind: "scroll",
+      ...(then === undefined ? {} : { shot: { ...then, scroll: { ...then.scroll, y: from } }, then }),
       site: siteOf(page.url()),
       ...(tabs === undefined ? {} : { tabs }),
       around: { ...area, jpeg, page: { url: page.url(), x: 0, y: to } },
@@ -276,10 +329,12 @@ export async function noteRead(tab: Tab, page: Page, part?: Locator): Promise<vo
     const area = windowOf(page)
     const tabs = await log.tabs(tab)
     const jpeg = await pictureOf(page, area, 1.3, AROUND_QUALITY)
+    const shot = await log.shot(page)
     log.justRead = page.url()
     log.show({
       id,
       kind: "read",
+      ...(shot === undefined ? {} : { shot }),
       site: siteOf(page.url()),
       words,
       ...(tabs === undefined ? {} : { tabs }),
@@ -376,12 +431,7 @@ async function pictureOf(
   quality = QUALITY,
 ): Promise<string | undefined> {
   const work = async () => {
-    let connection = connections.get(page)
-    if (connection === undefined) {
-      connection = page.context().newCDPSession(page)
-      connections.set(page, connection)
-    }
-    const session = await connection
+    const session = await connectionOf(page)
     const { cssVisualViewport: view } = await session.send("Page.getLayoutMetrics")
     const { data } = await session.send("Page.captureScreenshot", {
       format: "jpeg",
@@ -391,15 +441,31 @@ async function pictureOf(
     })
     return data
   }
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), PICTURE_MS)
-  })
   try {
-    return await Promise.race([work(), late])
+    return await inTime(PICTURE_MS, work())
   } catch {
     connections.delete(page)
     return undefined
+  }
+}
+
+function connectionOf(page: Page): Promise<CDPSession> {
+  let connection = connections.get(page)
+  if (connection === undefined) {
+    connection = page.context().newCDPSession(page)
+    connections.set(page, connection)
+  }
+  return connection
+}
+
+/** What comes of it, or undefined when it takes too long. */
+async function inTime<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms)
+  })
+  try {
+    return await Promise.race([work, late])
   } finally {
     clearTimeout(timer)
   }
