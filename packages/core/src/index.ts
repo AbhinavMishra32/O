@@ -12,6 +12,7 @@
  *   core.jobs       work due later, kept in the database
  *   core.computers  each user's computers: their cloud computer and desktops
  *   core.browserCookies  the browser sign-ins a user's agents share
+ *   core.films           the files of the web pages agents used, to play them again
  *   core.hub        the computers connected now, and requests to them
  *   core.machines   cloud computers started when needed, stopped when idle
  *   core.models     providers, API keys, which models a user can use
@@ -25,6 +26,7 @@ import { AgentService } from "./agents/service.ts"
 import { ChatService } from "./chat/chat-service.ts"
 import { ChatCompaction } from "./chat/compaction.ts"
 import { EventLog } from "./chat/event-log.ts"
+import { FilmPieces } from "./chat/film-pieces.ts"
 import { MessageQueue } from "./chat/message-queue.ts"
 import { RunService } from "./chat/run-service.ts"
 import { Runner } from "./chat/runner.ts"
@@ -76,6 +78,7 @@ export interface Core {
   computers: ComputerService
   /** The browser's sign-ins, shared by a user's agents (5.6). */
   browserCookies: BrowserCookieService
+  films: FilmPieces
   hub: ComputerHub
   machines: CloudMachines
   models: ModelsService
@@ -116,6 +119,7 @@ export async function createCore(options: CoreOptions): Promise<Core> {
   // files and browser, when cloud computers are set up; and the countdown, for
   // trying tools out.
   const tools: ToolDef<unknown>[] = []
+  const films = new FilmPieces(db)
   if (agentMemory.coreDocs) {
     tools.push(createMemoryTool(agentMemory.coreDocs))
   }
@@ -126,7 +130,7 @@ export async function createCore(options: CoreOptions): Promise<Core> {
       tools.push(createShellTool(cloudComputer))
       tools.push(...createFileTools(cloudComputer))
     }
-    tools.push(createBrowserTool(cloudComputer, hasFiles))
+    tools.push(createBrowserTool(cloudComputer, hasFiles, (chatId, piece) => films.save(chatId, piece)))
   }
   tools.push(createCountdownTool())
   const runner = new Runner({
@@ -156,6 +160,7 @@ export async function createCore(options: CoreOptions): Promise<Core> {
     jobs,
     computers,
     browserCookies,
+    films,
     hub,
     machines,
     models,

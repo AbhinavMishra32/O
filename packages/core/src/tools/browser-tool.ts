@@ -26,7 +26,7 @@
  * Used by: index.ts (when computers are set up)
  * Built:   5.6 · code instead of coordinates 5.7
  */
-import type { BrowserTouch } from "@app/protocol"
+import type { BrowserTouch, FilmPiece } from "@app/protocol"
 import { Type } from "typebox"
 import { type CloudComputer, computerErrorResult } from "./cloud-computer.ts"
 import type { ToolDef, ToolImage } from "./tool.ts"
@@ -75,8 +75,15 @@ console.log(s1.tree)
 \`\`\``
 }
 
-/** `hasFiles`: this computer has the agent's files too, so they can be uploaded. */
-export function createBrowserTool(computer: CloudComputer, hasFiles = true): ToolDef<BrowserArgs> {
+/**
+ * `hasFiles`: this computer has the agent's files too, so they can be uploaded. `savePiece`: keeps a file of a page the
+ * agent used (chat/film-pieces.ts).
+ */
+export function createBrowserTool(
+  computer: CloudComputer,
+  hasFiles = true,
+  savePiece: (chatId: string, piece: FilmPiece) => Promise<void> = async () => {},
+): ToolDef<BrowserArgs> {
   return {
     name: "browser",
     description: describe(hasFiles),
@@ -97,18 +104,28 @@ export function createBrowserTool(computer: CloudComputer, hasFiles = true): Too
     async run(args, context) {
       /** What the code touched, by number: the chat shows the elements themselves in the step. */
       const touches = new Map<number, BrowserTouch>()
+      /** One after another, so a page's files are there before the touch that shows it. */
+      let saving = Promise.resolve()
       const shown = () => (touches.size > 0 ? { shown: keep([...touches.values()]) } : {})
       try {
         const result = await computer.request(
           context,
           "browser.run",
-          { session: context.chatId, code: args.code },
+          { session: context.chatId, code: args.code, film: true },
           (data) => {
-            const touch = JSON.parse(data) as BrowserTouch
-            touches.set(touch.id, touch)
-            context.show(String(touch.id), touch)
+            const chunk = JSON.parse(data) as BrowserTouch | FilmPiece
+            if ("piece" in chunk) {
+              saving = saving
+                .then(() => savePiece(context.chatId, chunk))
+                .catch((error) => console.error("Browser: a page's file couldn't be kept", error))
+              return
+            }
+            touches.set(chunk.id, chunk)
+            saving = saving.then(() => context.show(String(chunk.id), chunk))
           },
         )
+
+        await saving
 
         const texts: string[] = []
         const images: ToolImage[] = []
@@ -138,6 +155,7 @@ export function createBrowserTool(computer: CloudComputer, hasFiles = true): Too
           ...(result.error !== undefined ? { isError: true } : {}),
         }
       } catch (error) {
+        await saving
         const failed = computerErrorResult(error)
         if (failed === null) {
           throw error

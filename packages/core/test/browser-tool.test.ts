@@ -37,7 +37,9 @@ describe("the browser tool", () => {
       ],
     })
     expect(await run()).toEqual({ text: "one\ntwo" })
-    expect(asked).toEqual([{ method: "browser.run", params: { session: "chat-1", code: "console.log(1)" } }])
+    expect(asked).toEqual([
+      { method: "browser.run", params: { session: "chat-1", code: "console.log(1)", film: true } },
+    ])
   })
 
   it("keeps what was printed before an error", async () => {
