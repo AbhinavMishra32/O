@@ -5,6 +5,7 @@
  *                                                  BrowserViewEvent as JSON (its tabs, a frame of a tab, the
  *                                                  agent's pointer), until you close it. With ?viewer=<random id>,
  *                                                  each frame has an `id:` the viewer says it got
+ *   GET    /api/chats/:chatId/browser/film/:piece  a file of a page the agent used, by its fingerprint
  *   POST   /api/browser-seen                       { viewer, frame }: it got that frame
  *   DELETE /api/chats/:chatId/browser/tabs/:tabId  close one of its tabs
  *   POST   /api/chats/:chatId/browser/input        { events: BrowserInput[] }: you, having taken it over
@@ -24,7 +25,7 @@
  * Used by: app.ts, routes/chats.ts (closeBrowser)
  * Built:   5.7
  */
-import { ConflictError } from "@app/core"
+import { ConflictError, NotFoundError } from "@app/core"
 import { Hono } from "hono"
 import { type SSEStreamingApi, streamSSE } from "hono/streaming"
 import { z } from "zod"
@@ -115,6 +116,19 @@ browserSeenRoute.post(
     return c.body(null, 204)
   },
 )
+
+/** Its fingerprint is its name, so it never changes. Only ever read by the app: opened by itself, it can do nothing. */
+browserRoutes.get("/film/:piece", async (c) => {
+  const found = await core.films.load(c.get("userId"), c.req.param("chatId") ?? "", c.req.param("piece"))
+  if (found === null) throw new NotFoundError("That piece of a page isn't here.")
+  return c.body(new Uint8Array(found.data), 200, {
+    "Content-Type": found.type,
+    ...(found.gzip ? { "Content-Encoding": "gzip" } : {}),
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+  })
+})
 
 browserRoutes.delete("/tabs/:tabId", async (c) => {
   const chatId = c.req.param("chatId") ?? ""

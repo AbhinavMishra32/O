@@ -232,6 +232,12 @@ export class ApiClient {
     await this.send("POST", "/api/browser-seen", { viewer, frame })
   }
 
+  /** A file of a page the agent used, for the chat's film of it. */
+  async filmPiece(chatId: string, piece: string): Promise<Blob> {
+    const response = await this.send("GET", `${chatPath(chatId)}/browser/film/${piece}`)
+    return response.blob()
+  }
+
   async closeBrowserTab(chatId: string, tabId: string) {
     await this.send("DELETE", `${chatPath(chatId)}/browser/tabs/${encodeURIComponent(tabId)}`)
   }
