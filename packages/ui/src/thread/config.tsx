@@ -257,12 +257,18 @@ const Context = React.createContext<ThreadConfig>({})
  */
 export function ThreadProvider({ children, ...config }: ThreadConfig & { children: React.ReactNode }) {
   const outer = React.useContext(Context)
-  const value: ThreadConfig = {
-    ...outer,
-    ...stripUndefined(config),
-    tools: { ...outer.tools, ...config.tools },
-    labels: { ...outer.labels, ...config.labels },
-  }
+  /* The same settings are the same object: everything in the thread reads
+     them, and a new one draws every message again, at every letter typed. */
+  const own = useSame(config)
+  const value = React.useMemo<ThreadConfig>(
+    () => ({
+      ...outer,
+      ...stripUndefined(own),
+      tools: { ...outer.tools, ...own.tools },
+      labels: { ...outer.labels, ...own.labels },
+    }),
+    [outer, own],
+  )
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 
@@ -277,6 +283,23 @@ export function useThreadConfig(): ResolvedConfig {
       reduced: systemReduced || config.animate === false,
     }),
     [config, systemReduced],
+  )
+}
+
+/** The object from last time, while everything in it is still the same. */
+function useSame<T extends object>(value: T): T {
+  const [kept, setKept] = React.useState(value)
+  if (kept === value || sameEntries(kept, value)) return kept
+  setKept(value)
+  return value
+}
+
+/** Whether both have the same things in them, one level deep. */
+export function sameEntries(one: object, other: object): boolean {
+  const entries = Object.entries(one)
+  return (
+    entries.length === Object.keys(other).length &&
+    entries.every(([key, entry]) => key in other && Object.is(entry, (other as Record<string, unknown>)[key]))
   )
 }
 

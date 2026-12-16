@@ -15,10 +15,10 @@ import { cn } from "../lib/utils"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/tooltip"
-import { useThreadConfig } from "./config"
+import { sameEntries, useThreadConfig } from "./config"
 import { useThreadEvents, type ThreadEvents } from "./events"
 import { WorkFold } from "./fold"
-import { groupActivity, groupParts, isOutcome, isRecovered, type PartRow, splitScenes, summarizeActivity } from "./group"
+import { groupActivity, groupParts, isOutcome, isRecovered, type PartRow, summarizeActivity } from "./group"
 import { Markdown } from "./markdown"
 import { MESSAGE_ACTION_ROW, MessageAction, MessageActionButton } from "./MessageActions"
 import { formatQuestionAnswers, questionExchange } from "./question-exchange"
@@ -29,7 +29,7 @@ import { Exchanges } from "./tool-views"
 import { IconDot } from "./threadIcons"
 import { resolveTool } from "./tools"
 import { clockTime } from "./user-message"
-import type { AssistantMessage as AssistantMessageData, MessagePart, QuestionPart, ToolPart } from "./types"
+import type { AssistantMessage as AssistantMessageData, MessagePart, QuestionPart, ToolPart, ToolRegistry } from "./types"
 
 export { SystemMessage } from "./system"
 export { UserMessage, AttachmentThumbnail, clockTime } from "./user-message"
@@ -157,19 +157,7 @@ function Activity({ rows, live, folds }: { rows: PartRow[]; live: boolean; folds
       )}
       <CollapsibleContent gap={headed ? 4 : 0}>
         <div className={cn("min-w-0", headed && "pl-7")}>
-          {splitScenes(rows, config.tools).map((piece, index, pieces) => {
-            const last = index === pieces.length - 1
-            const steps = <Steps live={live && last} rows={piece.rows} />
-            const scene =
-              piece.type === "scene"
-                ? config.tools[piece.tool]?.scene?.({ parts: toolParts(piece.rows), live: live && last, steps })
-                : undefined
-            return (
-              <div className={cn("min-w-0", scene && "py-1.5")} key={piece.rows[0]!.part.id}>
-                {scene ?? steps}
-              </div>
-            )
-          })}
+          <Steps live={live} rows={rows} />
         </div>
       </CollapsibleContent>
     </Collapsible>
@@ -209,7 +197,7 @@ function Peek({ parts }: { parts: readonly MessagePart[] }) {
 }
 
 /** One grouped row of a turn, drawn by its part's type. */
-function PartView({
+const PartView = React.memo(function PartView({
   row,
   continues,
   last,
@@ -255,6 +243,11 @@ function PartView({
       )
     }
   }
+}, samePart)
+
+/** A turn is grouped anew at every word; the parts that didn't change are the same, and stay as they're drawn. */
+function samePart(one: { row: PartRow }, other: { row: PartRow }): boolean {
+  return one.row.part === other.row.part && sameEntries({ ...one, row: null }, { ...other, row: null })
 }
 
 /**
@@ -311,8 +304,27 @@ function isLive(part: MessagePart): boolean {
   )
 }
 
+/** Longer than this, or more than one paragraph, and it's the answer. */
+const A_FEW_WORDS = 320
+
+function aFewWords(parts: readonly MessagePart[]): boolean {
+  const text = parts.map((part) => (part.type === "text" ? part.text : "")).join("\n\n").trim()
+  return parts.every((part) => part.type === "text") && text.length <= A_FEW_WORDS && !text.includes("\n\n")
+}
+
+/** The turn's calls to each tool that draws all of them as one thing (its `scene`). */
+function scenesOf(parts: readonly MessagePart[], tools: ToolRegistry): { tool: string; parts: ToolPart[] }[] {
+  const scenes = new Map<string, ToolPart[]>()
+  for (const part of parts) {
+    if (part.type !== "tool" || !tools[part.name]?.scene) continue
+    scenes.set(part.name, [...(scenes.get(part.name) ?? []), part])
+  }
+  return [...scenes].map(([tool, calls]) => ({ tool, parts: calls }))
+}
+
 /**
- * An agent's turn: the work, folded, then the answer.
+ * An agent's turn: the work, folded, then what a tool draws of all its calls
+ * (its `scene`: one for the whole turn, that stays put), then the answer.
  *
  * The same component draws a turn live and read back from storage, so a turn
  * looks the same after it lands as it did while it ran.
@@ -321,7 +333,12 @@ export const AssistantMessage = React.memo(function AssistantMessage({ message, 
   const config = useThreadConfig()
   const events = useThreadEvents()
   const live = message.status === "streaming"
-  const { work, reply } = splitTurn(message)
+  const scenes = scenesOf(message.parts, config.tools)
+  const split = splitTurn(message)
+  /* With a scene in it, a few words between two calls are still work: were they
+     taken for the answer, the work would shut and open again at every one. */
+  const talking = live && scenes.length > 0 && message.replyFrom === undefined && aFewWords(split.reply)
+  const { work, reply } = talking ? { work: message.parts, reply: [] } : split
   const outcomes = config.fold === "none" ? [] : work.filter(isOutcome)
   const deferred = (message.deferredSteps ?? 0) > 0 && Boolean(events.onLoadWork)
   const replyText = reply.filter((part) => part.type === "text").map((part) => part.text).join("\n\n")
@@ -330,7 +347,7 @@ export const AssistantMessage = React.memo(function AssistantMessage({ message, 
   const observed = React.useRef<number | undefined>(undefined)
   if (live && reply.length > 0 && observed.current === undefined) observed.current = Date.now()
   if (live && reply.length === 0) observed.current = undefined
-  const replyStartedAt = message.replyStartedAt ?? (live ? observed.current : undefined)
+  const replyStartedAt = talking ? undefined : (message.replyStartedAt ?? (live ? observed.current : undefined))
 
   const waiting = live && replyStartedAt === undefined && !work.some(isLive)
   const shows = waiting || work.length > 0 || deferred
@@ -381,6 +398,16 @@ export const AssistantMessage = React.memo(function AssistantMessage({ message, 
             {steps}
           </WorkFold>
         ))}
+      {scenes.map(({ tool, parts }) => {
+        const scene = config.tools[tool]?.scene?.({ parts, live: live && reply.length === 0 })
+        return (
+          scene && (
+            <div className="min-w-0" key={tool} style={{ marginTop: PROSE_GAP }}>
+              {scene}
+            </div>
+          )
+        )
+      })}
       {outcomes.length > 0 && (
         <div className="min-w-0" style={{ marginTop: PROSE_GAP }}>
           <Outcomes parts={outcomes} />

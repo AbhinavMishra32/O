@@ -269,10 +269,10 @@ export type ToolDefinition<TInput = any, TOutput = any> = {
    */
   summary?: (parts: ToolPart[]) => string
   /**
-   * A run of these calls drawn as one thing instead of a row each: what the browser did, played like a film. Thoughts
-   * between the calls are part of it. `steps` is the rows it stands in for, for it to offer. `undefined` draws the rows.
+   * All of the tool's calls in one turn, drawn as one thing: under the turn's work, where it stays put while the agent
+   * goes on talking and calling, and once the work has folded away. The steps stay in the work. Nothing: only those.
    */
-  scene?: (props: { parts: ToolPart[]; live: boolean; steps: React.ReactNode }) => React.ReactNode
+  scene?: (props: { parts: ToolPart[]; live: boolean }) => React.ReactNode
   /** A run of these calls at a glance, beside the line it's folded into. */
   peek?: (parts: ToolPart[]) => React.ReactNode
   /** Draw `render` without the block surface — for conversational tools. */

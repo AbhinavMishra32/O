@@ -108,27 +108,6 @@ function isStep(part: MessagePart): boolean {
   return part.type === "reasoning" || part.type === "status" || (part.type === "custom" && part.inline === true)
 }
 
-/** Part of an activity: rows as they are, or a run of one tool's calls that the tool draws as one (its `scene`). */
-export type ActivityPiece = { type: "rows"; rows: PartRow[] } | { type: "scene"; tool: string; rows: PartRow[] }
-
-/** An activity, with the runs that a tool draws as one thing set apart. A thought between two of its calls is inside. */
-export function splitScenes(rows: readonly PartRow[], tools: ToolRegistry): ActivityPiece[] {
-  const pieces: ActivityPiece[] = []
-  for (const row of rows) {
-    const last = pieces.at(-1)
-    const { part } = row
-    if (part.type === "tool" && tools[part.name]?.scene) {
-      if (last?.type === "scene" && last.tool === part.name) last.rows.push(row)
-      else pieces.push({ type: "scene", tool: part.name, rows: [row] })
-    } else if (last && (last.type === "rows" || part.type !== "tool")) {
-      last.rows.push(row)
-    } else {
-      pieces.push({ type: "rows", rows: [row] })
-    }
-  }
-  return pieces
-}
-
 /** Whether a failed step was made good: the same tool worked later in the same activity. */
 export function isRecovered(rows: readonly PartRow[], index: number): boolean {
   const failed = rows[index]?.part
