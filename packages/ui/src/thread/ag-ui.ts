@@ -386,6 +386,9 @@ export function messagesFromAGUI(history: AGUIMessage[]): ThreadMessage[] {
   return finished
 }
 
+/** How long words are gathered before they're drawn: short enough to look like a stream. */
+const TOGETHER_MS = 40
+
 /**
  * The thread's messages in React state, with AG-UI going in.
  *
@@ -396,19 +399,39 @@ export function messagesFromAGUI(history: AGUIMessage[]): ThreadMessage[] {
  *   <AgentThread messages={thread.messages} … />
  */
 export function useAGUIThread(initial: ThreadMessage[] = []) {
-  const [messages, setMessages] = React.useState<ThreadMessage[]>(initial)
+  const [messages, setNow] = React.useState<ThreadMessage[]>(initial)
 
-  const apply = React.useCallback((event: AGUIEvent | OtherAGUIEvent, runId?: string) => {
-    setMessages((current) => applyAGUIEvent(current, event, runId))
+  /* Words come in far quicker than they need drawing. What came in a moment is
+     drawn at once, and gives way to typing and to whatever moves on screen. */
+  const waiting = React.useRef<((current: ThreadMessage[]) => ThreadMessage[])[]>([])
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const change = React.useCallback((next: (current: ThreadMessage[]) => ThreadMessage[]) => {
+    waiting.current.push(next)
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined
+      const changes = waiting.current
+      waiting.current = []
+      React.startTransition(() => setNow((current) => changes.reduce((made, one) => one(made), current)))
+    }, TOGETHER_MS)
   }, [])
 
-  const applyMessage = React.useCallback((message: AGUIMessage, runId?: string) => {
-    setMessages((current) => applyAGUIMessage(current, message, runId))
-  }, [])
+  const apply = React.useCallback(
+    (event: AGUIEvent | OtherAGUIEvent, runId?: string) => change((current) => applyAGUIEvent(current, event, runId)),
+    [change],
+  )
 
-  const load = React.useCallback((history: AGUIMessage[]) => {
-    setMessages(messagesFromAGUI(history))
-  }, [])
+  const applyMessage = React.useCallback(
+    (message: AGUIMessage, runId?: string) => change((current) => applyAGUIMessage(current, message, runId)),
+    [change],
+  )
+
+  const load = React.useCallback((history: AGUIMessage[]) => change(() => messagesFromAGUI(history)), [change])
+
+  /* In line with the rest: what came before it is there first. */
+  const setMessages = React.useCallback(
+    (next: React.SetStateAction<ThreadMessage[]>) => change((current) => (typeof next === "function" ? next(current) : next)),
+    [change],
+  )
 
   return { messages, setMessages, apply, applyMessage, load }
 }

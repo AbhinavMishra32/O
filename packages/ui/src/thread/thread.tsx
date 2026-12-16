@@ -117,7 +117,10 @@ function useStickToBottom(scrollKey?: string): ScrollState {
     if (node && pinnedRef.current && restoring.current === null) node.scrollTop = node.scrollHeight
   }, [])
 
-  return { viewport, column, pinned, edges, scrollToLatest, stick }
+  return React.useMemo(
+    () => ({ viewport, column, pinned, edges, scrollToLatest, stick }),
+    [pinned, edges, scrollToLatest, stick],
+  )
 }
 
 /* ---- Compound parts ------------------------------------------------------------ */
@@ -261,7 +264,7 @@ export function ThreadScrollButton({ className }: { className?: string }) {
  * While a turn is running, user messages cannot be edited: rewinding under a
  * turn that is still writing would cut the transcript out from beneath it.
  */
-export function ThreadMessages({ messages }: { messages: ThreadMessage[] }) {
+export const ThreadMessages = React.memo(function ThreadMessages({ messages }: { messages: ThreadMessage[] }) {
   const scroll = React.useContext(Scroll)
   /* Pinned before paint, so a new row never shows a frame short of the edge. */
   React.useLayoutEffect(() => scroll?.stick(), [messages, scroll])
@@ -295,7 +298,7 @@ export function ThreadMessages({ messages }: { messages: ThreadMessage[] }) {
       })}
     </AnimatePresence>
   )
-}
+})
 
 /** How long a live turn takes to dissolve when the host takes it away. */
 const LIVE_TURN_EXIT_S = 0.22
