@@ -1,160 +1,176 @@
 /**
- * The film of the agent in the browser: where the camera is held, how long each thing takes, and what a run of steps
- * is called when it's folded (screens/chat/TouchShot.tsx, Touches.tsx, browser-step.tsx).
+ * The film of the agent in the browser: what's shown when, how the camera and the cursor get there, and what a run of
+ * steps is called when it's folded (screens/chat/film/, Touches.tsx, browser-step.tsx).
  */
 import type { BrowserTouch } from "@app/protocol"
 import { describe, expect, it } from "vitest"
-import { paceFor } from "../src/screens/chat/BrowserScene.tsx"
 import { browsed } from "../src/screens/chat/browser-step.tsx"
-import { middleOf, placeTabs, tabsAt } from "../src/screens/chat/SceneTabs.tsx"
-import { clockOf, whatItDid } from "../src/screens/chat/Touches.tsx"
-import { frameShot, hasShape } from "../src/screens/chat/TouchShot.tsx"
+import { held } from "../src/screens/chat/film/FilmStage.tsx"
+import { picturesBy, placeTabs } from "../src/screens/chat/film/FilmTabs.tsx"
+import { CAMERA, settle, springPath } from "../src/screens/chat/film/motion.ts"
+import { filmOf } from "../src/screens/chat/film/timeline.ts"
+import { whatItDid } from "../src/screens/chat/Touches.tsx"
 
-function click(y: number, more: Partial<BrowserTouch> = {}): BrowserTouch {
+const PAGE = { width: 1280, height: 800 }
+
+function shot(html: string, y = 0) {
+  return { html, url: `https://${html}.com/`, ...PAGE, scroll: { x: 0, y }, fields: [], scrolled: [] }
+}
+
+function click(id: number, x: number, y: number, more: Partial<BrowserTouch> = {}): BrowserTouch {
   return {
-    id: 1,
+    id,
     kind: "click",
     name: "Save",
     site: "a.com",
-    picture: { jpeg: "", width: 116, height: 56 },
-    box: { x: 8, y: 8, width: 100, height: 40 },
-    around: { jpeg: "", width: 1000, height: 560, x: 450, y, page: { url: "https://a.com/", x: 0, y: 0 } },
+    at: { x, y, width: 120, height: 40 },
+    shot: shot("a"),
     ...more,
   }
 }
 
-describe("the camera", () => {
-  it("comes close to the element, where the page fills the shot", () => {
-    const { wide, close, seen } = frameShot(click(250), 600, 270)
-    expect(close.scale).toBeGreaterThan(wide.scale)
-    expect(close.left).toBeLessThanOrEqual(0)
-    expect(close.top).toBeLessThanOrEqual(0)
-    expect(close.left + 1000 * close.scale).toBeGreaterThanOrEqual(600)
-    expect((seen?.x ?? 0) + (seen?.width ?? 0) / 2).toBeCloseTo(300)
+describe("played back", () => {
+  it("shows the whole page first, goes in close, presses, and ends with the whole page", () => {
+    const film = filmOf([click(1, 600, 300)])
+    const press = film.presses[0]?.at ?? 0
+    const close = film.camera.find(({ zoom }) => zoom > 1.3)
+    expect(film.camera[0]?.zoom).toBe(1)
+    expect(close?.at).toBeGreaterThan(300)
+    expect(press).toBeGreaterThan(close?.at ?? 0)
+    expect(film.camera.at(-1)?.zoom).toBe(1)
+    expect(film.length).toBeGreaterThan(press)
   })
 
-  it("shows all of the website when there's nothing to go in for", () => {
-    const { whole, close, wide } = frameShot({ ...click(250), picture: undefined, box: undefined }, 600, 336)
-    // A window in the middle of the stage, with the wallpaper all around it.
-    expect(whole.scale).toBeLessThan(0.6)
-    expect(whole.left).toBeGreaterThan(0)
-    expect(whole.left * 2 + 1000 * whole.scale).toBeCloseTo(600)
-    expect(close).toEqual(whole)
-    expect(wide).toEqual(whole)
-    expect(frameShot(click(250), 600, 336).wide).toEqual(whole)
-  })
-
-  it("goes straight on from the last thing on the same page, and all the way out for one far away", () => {
-    const first = click(100)
-    const next = frameShot(click(160), 600, 336, first)
-    expect(next.wide.scale).toBeCloseTo(next.close.scale)
-    expect(next.between?.scale).toBeGreaterThan(next.whole.scale)
-    const far = click(500)
-    if (far.around) far.around.x = 40
-    expect(frameShot(far, 600, 336, click(20)).between?.scale).toBeCloseTo(next.whole.scale)
-  })
-
-  it("starts from the whole website on another page, or once it had gone back out", () => {
-    const first = click(100)
-    const back = frameShot(click(400), 600, 336, first, true)
-    expect(back).toMatchObject({ continues: true, between: null, wide: back.whole })
-    const elsewhere = click(400)
-    if (elsewhere.around?.page) elsewhere.around.page.url = "https://b.com/"
-    expect(frameShot(elsewhere, 600, 336, first)).toMatchObject({ continues: false, between: null })
-  })
-})
-
-describe("the clock", () => {
-  it("makes time for tabs and scrolling, and hurries at a quicker pace", () => {
-    const plain = clockOf(click(100))
-    const far = clockOf(click(100, { scroll: [{ jpeg: "", top: -2000, height: 800 }] }))
-    const tabbed = clockOf(click(100, { tabs: { list: [], from: "a", to: "b" } }))
-    expect(far.arrive).toBeGreaterThan(plain.arrive)
-    expect(tabbed.arrive).toBeGreaterThan(plain.arrive)
-    expect(clockOf(click(100), 0.5).all).toBeCloseTo(plain.all / 2)
-    expect(paceFor(0)).toBe(1)
-    expect(paceFor(6)).toBeLessThan(paceFor(3))
-  })
-})
-
-describe("what's lifted off the page", () => {
-  it("is only a thing with its own shape, pictured whole", () => {
-    const shape = { radius: 6, plain: false, ground: "white" }
-    expect(hasShape(click(1, { look: shape }))).toBe(true)
-    expect(hasShape(click(1, { look: { ...shape, plain: true } }))).toBe(false)
-    expect(hasShape(click(1, { look: shape, box: { x: -300, y: 8, width: 900, height: 40 } }))).toBe(false)
-    expect(hasShape(click(1))).toBe(false)
-  })
-})
-
-describe("an address", () => {
-  it("is typed only in a new tab", () => {
-    const go: BrowserTouch = {
-      id: 1,
-      kind: "go",
-      site: "",
-      text: "https://a.com/a/long/address",
-      fresh: true,
+  it("does one thing after another, each in its own time", () => {
+    const { scenes } = filmOf([click(1, 100, 100), click(2, 900, 500), click(3, 100, 700)])
+    expect(scenes).toHaveLength(3)
+    for (const [index, { at, end }] of scenes.entries()) {
+      expect(end).toBeGreaterThan(at)
+      expect(at).toBeGreaterThanOrEqual(scenes[index - 1]?.end ?? 0)
     }
-    expect(clockOf(go).all).toBeGreaterThan(clockOf({ ...go, fresh: false }).all + 500)
+  })
+
+  it("scrolls the page to where the agent did", () => {
+    const { scrolls } = filmOf([click(1, 100, 100), click(2, 100, 400, { shot: shot("a", 1_400) })])
+    expect(scrolls.some(({ from, to, ms }) => from === 0 && to === 1_400 && ms > 0)).toBe(true)
+  })
+
+  it("types an address only in a new tab", () => {
+    const go: BrowserTouch = { id: 1, kind: "go", site: "", text: "https://a.com/x", fresh: true }
+    expect(filmOf([go]).notes.map(({ text }) => text)).toEqual(["a.com/x"])
+    expect(filmOf([{ ...go, fresh: false }]).notes).toEqual([])
+  })
+})
+
+describe("live", () => {
+  it("turns to a new touch the moment it comes, and drops what was still to be shown", () => {
+    const touches = [click(1, 100, 100), click(2, 900, 500)]
+    const film = filmOf(touches, [{ at: 0 }, { at: 300 }])
+    expect(film.scenes[1]?.at).toBe(300)
+    expect(film.cursor.some(({ at, x }) => at === 300 && x > 850)).toBe(true)
+    // The first was never pressed: the agent was gone before the cursor got there.
+    expect(film.presses.every(({ at }) => at > 300)).toBe(true)
+  })
+
+  it("keeps what has been seen as it was", () => {
+    const first = [click(1, 100, 100)]
+    const before = filmOf(first, [{ at: 0 }])
+    const after = filmOf([...first, click(2, 900, 500)], [{ at: 0 }, { at: 900 }])
+    const seen = (list: { at: number }[]) => list.filter(({ at }) => at <= 900)
+    expect(seen(after.camera).slice(0, seen(before.camera).length)).toEqual(seen(before.camera))
+  })
+
+  it("stays further back the quicker the agent is", () => {
+    const touches = [1, 2, 3, 4].map((id) => click(id, id * 200, 300))
+    const closest = (gap: number) =>
+      filmOf(
+        touches,
+        touches.map((_, index) => ({ at: index * gap })),
+      ).camera.findLast(({ zoom }) => zoom > 1)?.zoom ?? 0
+    expect(closest(300)).toBeGreaterThan(1)
+    expect(closest(300)).toBeLessThan(closest(4_000) - 0.2)
+  })
+})
+
+describe("the springs", () => {
+  const path = springPath(
+    [
+      { at: 0, to: [0] },
+      { at: 500, to: [100] },
+      { at: 700, to: [-50] },
+    ],
+    4_000,
+    CAMERA,
+  )
+
+  it("never jump, not even when they're sent elsewhere halfway", () => {
+    let last = path.at(0)[0] ?? 0
+    let step = 0
+    for (let time = 8; time < 4_000; time += 8) {
+      const now = path.at(time)[0] ?? 0
+      // Nor does the speed: it bends.
+      expect(Math.abs(now - last - step)).toBeLessThan(0.6)
+      step = now - last
+      last = now
+    }
+  })
+
+  it("get there, and stop", () => {
+    expect(path.at(3_900)[0]).toBeCloseTo(-50, 0)
+    expect(path.still(3_900)).toBe(true)
+    expect(path.still(800)).toBe(false)
+    expect(settle(0, 500)).toBe(0)
+    expect(settle(900, 500)).toBeCloseTo(1, 1)
+  })
+})
+
+describe("the camera", () => {
+  it("shows a whole page as a window on the wallpaper, and fills the stage up close", () => {
+    const whole = held([640, 400, 0], PAGE, 700, 500, 62)
+    expect(whole.left).toBeGreaterThan(10)
+    expect(whole.left * 2 + PAGE.width * whole.scale).toBeCloseTo(700)
+    const close = held([640, 400, 700], PAGE, 700, 500, 62)
+    expect(close.left).toBeLessThan(0)
+    expect(close.left + PAGE.width * close.scale).toBeGreaterThan(700)
+  })
+})
+
+describe("the tabs", () => {
+  const tab = (id: string) => ({ id, url: `https://${id}.com/`, title: id })
+
+  it("keep the one the agent is on in view, however many there are", () => {
+    const list = Array.from({ length: 15 }, (_, index) => tab(`t${index}`))
+    const { shown, at } = placeTabs({ list, on: "t14" }, 600)
+    expect(shown.some(({ id }) => id === "t14")).toBe(true)
+    expect(at("t14")).toBeGreaterThan(0)
+    expect(at("t14") + 72).toBeLessThan(600)
+  })
+
+  it("have a picture once there's one worth showing, or the one from an earlier film", () => {
+    const tabs = { list: [tab("a"), tab("b")], from: "a", to: "a" }
+    const picture = (length: number) => ({
+      around: { jpeg: "x".repeat(length), ...PAGE, x: 0, y: 0 },
+      shot: undefined,
+    })
+    const known = new Map([["b", "earlier"]])
+    const empty = filmOf([click(1, 0, 0, { tabs, ...picture(900) })])
+    expect([...picturesBy(empty, 9, known)]).toEqual([["b", "earlier"]])
+    const full = filmOf([click(1, 0, 0, { tabs, ...picture(90_000) })])
+    expect(picturesBy(full, 9, known).has("a")).toBe(true)
   })
 })
 
 describe("in words", () => {
   it("says what each was", () => {
     expect(whatItDid({ id: 1, kind: "read", site: "a.com", words: 1204 })).toBe("Read 1,204 words on a.com")
-    expect(whatItDid(click(1))).toBe("Clicked Save")
+    expect(whatItDid(click(1, 0, 0))).toBe("Clicked Save")
   })
 
   it("names the sites, from either way touches were kept", () => {
     const go: BrowserTouch = { id: 2, kind: "go", site: "", text: "https://www.b.com/x" }
     const part = { type: "tool" as const, id: "t", name: "browser", status: "done" as const }
-    expect(browsed([{ ...part, shown: { 1: click(1), 2: go } }])).toBe("browsed a.com and b.com")
-    expect(browsed([{ ...part, shown: { touches: [click(1)] } }])).toBe("browsed a.com")
+    expect(browsed([{ ...part, shown: { 1: click(1, 0, 0), 2: go } }])).toBe("browsed a.com and b.com")
+    expect(browsed([{ ...part, shown: { touches: [click(1, 0, 0)] } }])).toBe("browsed a.com")
     expect(browsed([part])).toBe("used the browser")
-  })
-})
-
-describe("the tabs", () => {
-  const tab = (id: string, title = id) => ({ id, url: `https://${id}.com/`, title })
-  const touch = (id: number, more: Partial<BrowserTouch> = {}): BrowserTouch => ({
-    id,
-    kind: "click",
-    site: "a.com",
-    ...more,
-  })
-
-  it("keeps the one it goes to in view, however many there are", () => {
-    const list = Array.from({ length: 15 }, (_, index) => tab(`t${index}`))
-    const place = placeTabs(list, ["t2", "t14"], 600)
-    expect(place.shown.some(({ id }) => id === "t14")).toBe(true)
-    expect(place.at("t14")).toBeGreaterThan(0)
-    expect(middleOf(place.at("t14")).x).toBeLessThan(600)
-  })
-
-  it("are there from the second one on, by where they are until their name is known", () => {
-    const film = [
-      touch(1),
-      touch(2, {
-        kind: "go",
-        text: "https://b.com/x",
-        tabs: { list: [tab("a"), { ...tab("b"), state: "opened" }], from: "a", to: "b" },
-      }),
-      touch(3),
-      touch(4, { tabs: { list: [tab("a"), { ...tab("b"), state: "closed" }], from: "b", to: "a" } }),
-    ]
-    expect(tabsAt(film, 0)).toBeNull()
-    expect(tabsAt(film, 2)).toMatchObject({
-      on: "b",
-      list: [{ title: "a" }, { url: "https://b.com/x", title: "" }],
-    })
-    // Closed again: the row stays, with the one that's left.
-    expect(tabsAt(film, 3)).toMatchObject({ on: "a", list: [{ id: "a" }] })
-  })
-
-  it("only take time when it goes to another", () => {
-    const list = [tab("a"), tab("b")]
-    expect(clockOf(touch(1, { tabs: { list, from: "a", to: "a" } })).tabs).toBe(0)
-    expect(clockOf(touch(1, { tabs: { list, from: "a", to: "b" } })).tabs).toBeGreaterThan(0)
   })
 })

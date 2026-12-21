@@ -66,7 +66,7 @@ function ChatThread({ agentId, chatId }: { agentId: string; chatId: string }) {
   /** You have the agent's browser. */
   const [taken, setTaken] = useState(false)
   const view = useBrowserView(chatId, chat.working || taken)
-  const tools = useChatTools(agentId)
+  const tools = useChatTools(agentId, chatId)
   const wide = useMedia(ROOM_FOR_BROWSER)
   /** You have opened its browser. */
   const [watching, setWatching] = useState(false)

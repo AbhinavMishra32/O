@@ -1,47 +1,52 @@
 /**
  * How the chat draws the browser tool's steps (Opaline's ToolDefinition):
  *
- *   a run of steps     one stage that plays them (BrowserScene.tsx); its steps, a click away:
+ *   the whole answer   one film of all of it, under its steps (BrowserScene.tsx)
  *   beside the words   what the call touched (Touches.tsx)
  *   opened             the code and what it printed, folded away
  *   folded             the last elements as a small stack, and "Browsed wikipedia.org and news.ycombinator.com"
  *
- *   <AgentThread tools={useChatTools(agentId)} … />
+ *   <AgentThread tools={useChatTools(agentId, chatId)} … />
  *
- * Uses:    BrowserScene.tsx, Touches.tsx, lib/agent-hue.ts, @app/ui/thread
+ * Uses:    BrowserScene.tsx, Touches.tsx, film/page-files.ts, lib/agent-hue.ts, @app/ui/thread
  * Used by: ChatPage.tsx
  */
 import type { BrowserTouch } from "@app/protocol"
 import { CodeBlock, defineTools, type ToolPart, type ToolRegistry } from "@app/ui/thread"
 import { ChevronRightIcon } from "lucide-react"
-import { type ReactNode, useMemo } from "react"
+import { type ReactNode, useEffect, useMemo } from "react"
 import { agentHue } from "../../lib/agent-hue.ts"
+import { useClient } from "../../lib/context.tsx"
 import { BrowserPeek, BrowserScene } from "./BrowserScene.tsx"
+import { PageFiles } from "./film/page-files.ts"
 import { Touches } from "./Touches.tsx"
 
-export function useChatTools(agentId: string): ToolRegistry {
+export function useChatTools(agentId: string, chatId: string): ToolRegistry {
+  const client = useClient()
+  const files = useMemo(() => new PageFiles((piece) => client.filmPiece(chatId, piece)), [client, chatId])
+  useEffect(() => () => files.close(), [files])
   return useMemo(() => {
     const hue = agentHue(agentId)
     return defineTools({
       browser: {
         aside: ({ part }) => {
           const touches = touchesOf(part)
-          return touches.length > 0 ? <Touches hue={hue} touches={touches} /> : undefined
+          return touches.length > 0 ? <Touches files={files} hue={hue} touches={touches} /> : undefined
         },
-        scene: ({ parts, live, steps }) => {
+        scene: ({ parts, live }) => {
           const slides = parts.flatMap((part) =>
             touchesOf(part).map((touch) => ({ key: `${part.id}-${touch.id}`, part, touch })),
           )
           // Nothing touched (or an old chat, from before there were pictures): the steps, as they are.
           if (slides.length === 0) return undefined
-          return <BrowserScene hue={hue} live={live} parts={parts} slides={slides} steps={steps} />
+          return <BrowserScene files={files} hue={hue} live={live} parts={parts} slides={slides} />
         },
         peek: (parts) => <BrowserPeek touches={parts.flatMap(touchesOf)} />,
         summary: browsed,
         render: ({ input, output }) => <BrowserPanel code={codeOf(input)} printed={output} />,
       },
     })
-  }, [agentId])
+  }, [agentId, files])
 }
 
 function BrowserPanel({ code, printed }: { code: string; printed: unknown }) {
