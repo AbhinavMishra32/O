@@ -161,14 +161,32 @@ describe.skipIf(found === null)("an agent using a website", () => {
     await page.getByText("Live", { exact: true }).waitFor()
     await page.getByText("Warm it first, and it stays hot").waitFor({ timeout: 25_000 })
 
-    // Saved with the chat: it's there after a reload, folded, with every moment to pick.
+    // One film for the whole answer, saved with the chat: there after a reload, to be wound to any moment.
     await page.reload()
-    await page.getByRole("button", { name: /^Worked/ }).click()
     const moment = page.getByRole("slider", { name: "Moment" })
     await moment.waitFor()
-    expect(Number(await moment.getAttribute("max"))).toBeGreaterThanOrEqual(10)
-    await moment.fill("5")
-    await page.getByRole("img", { name: "Typed “Grace Hopper”" }).waitFor()
+    expect(await moment.count()).toBe(1)
+    const length = Number(await moment.getAttribute("max"))
+    expect(length).toBeGreaterThan(10_000)
+    const typed = page.getByRole("img", { name: "Typed “Grace Hopper”" })
+    for (let at = 0.4; at < 0.9 && !(await typed.isVisible()); at += 0.02) {
+      await moment.fill(String(Math.round(length * at)))
+      await page.waitForTimeout(60)
+    }
+    // The page itself, in a frame that can run nothing, with the name in its own field.
+    await expect
+      .poll(async () => {
+        await moment.fill(String(Number(await moment.inputValue()) + 150))
+        const frames = page.frames().filter((frame) => frame !== page.mainFrame())
+        const fields = await Promise.all(
+          frames.map((frame) =>
+            frame.locator("input").evaluateAll((all) => all.map((one) => (one as HTMLInputElement).value)),
+          ),
+        )
+        return fields.flat()
+      })
+      .toContain("Grace Hopper")
+    expect(await page.locator("iframe:not([sandbox=allow-same-origin])").count()).toBe(0)
     await shot("film-typed")
     expect(failures).toEqual([])
   }, 60_000)
