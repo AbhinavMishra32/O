@@ -81,6 +81,7 @@ export class TouchLog {
   /** The page as it stands, its new files sent ahead of it. */
   async shot(page: Page): Promise<PageShot | undefined> {
     if (this.sent === null) return undefined
+    await picturesThere(page)
     try {
       const connection = await connectionOf(page)
       return await inTime(PAGE_MS, pageShot(page, connection, this.sent, this.send))
@@ -88,6 +89,39 @@ export class TouchLog {
       return undefined
     }
   }
+}
+
+/** How long a page that has just opened may take to get the pictures in its window. */
+const PICTURES_MS = 1_500
+/** The address each page was last waited for at: once is enough. */
+const waited = new WeakMap<Page, string>()
+
+/** A page is there before its pictures are: it would be kept with holes in it. */
+async function picturesThere(page: Page): Promise<void> {
+  if (waited.get(page) === page.url()) return
+  waited.set(page, page.url())
+  await inTime(PICTURES_MS + 200, page.evaluate(untilPictures, PICTURES_MS)).catch(() => undefined)
+}
+
+/** Runs in the page: until the pictures in its window have come, or `most` ms have gone by. */
+async function untilPictures(most: number): Promise<void> {
+  const coming = Array.from(document.images).filter((picture) => {
+    const { top, bottom, width } = picture.getBoundingClientRect()
+    return !picture.complete && width > 0 && bottom > 0 && top < window.innerHeight
+  })
+  if (coming.length === 0) return
+  await Promise.race([
+    Promise.all(
+      coming.map(
+        (picture) =>
+          new Promise((resolve) => {
+            picture.addEventListener("load", resolve, { once: true })
+            picture.addEventListener("error", resolve, { once: true })
+          }),
+      ),
+    ),
+    new Promise((resolve) => setTimeout(resolve, most)),
+  ])
 }
 
 const logs = new WeakMap<Tab, () => TouchLog | null>()
@@ -199,6 +233,7 @@ export async function startTouch(
       })
     },
     async arrived() {
+      if (log.sent !== null) await picturesThere(page)
       const all = windowOf(page)
       const jpeg = await pictureOf(page, all, 1, AROUND_QUALITY)
       if (jpeg === undefined) return
