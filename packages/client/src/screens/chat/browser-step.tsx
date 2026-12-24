@@ -4,7 +4,7 @@
  *   the whole answer   one film of all of it, under its steps (BrowserScene.tsx)
  *   beside the words   what the call touched (Touches.tsx)
  *   opened             the code and what it printed, folded away
- *   folded             the last elements as a small stack, and "Browsed wikipedia.org and news.ycombinator.com"
+ *   folded             "Browsed wikipedia.org and news.ycombinator.com"
  *
  *   <AgentThread tools={useChatTools(agentId, chatId)} … />
  *
@@ -17,7 +17,7 @@ import { ChevronRightIcon } from "lucide-react"
 import { type ReactNode, useEffect, useMemo } from "react"
 import { agentHue } from "../../lib/agent-hue.ts"
 import { useClient } from "../../lib/context.tsx"
-import { BrowserPeek, BrowserScene } from "./BrowserScene.tsx"
+import { BrowserScene } from "./BrowserScene.tsx"
 import { PageFiles } from "./film/page-files.ts"
 import { Touches } from "./Touches.tsx"
 
@@ -44,7 +44,6 @@ export function useChatTools(agentId: string, chatId: string): ToolRegistry {
           if (slides.length === 0) return undefined
           return <BrowserScene files={files} hue={hue} live={live} parts={parts} slides={slides} />
         },
-        peek: (parts) => <BrowserPeek touches={parts.flatMap(touchesOf)} />,
         summary: browsed,
         render: ({ input, output }) => <BrowserPanel code={codeOf(input)} printed={output} />,
       },

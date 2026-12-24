@@ -10,6 +10,7 @@ import { picturesBy, placeTabs } from "../src/screens/chat/film/FilmTabs.tsx"
 import { CAMERA, settle, springPath } from "../src/screens/chat/film/motion.ts"
 import { onlyWhatsHere } from "../src/screens/chat/film/page-files.ts"
 import { filmOf, lineAt } from "../src/screens/chat/film/timeline.ts"
+import { mainOf, numbersOf, siteOf, visitsOf } from "../src/screens/chat/film/visits.ts"
 import { whatItDid } from "../src/screens/chat/Touches.tsx"
 
 const PAGE = { width: 1280, height: 800 }
@@ -251,5 +252,60 @@ describe("in words", () => {
     expect(browsed([{ ...part, shown: { 1: click(1, 0, 0), 2: go } }])).toBe("browsed a.com and b.com")
     expect(browsed([{ ...part, shown: { touches: [click(1, 0, 0)] } }])).toBe("browsed a.com")
     expect(browsed([part])).toBe("used the browser")
+  })
+})
+
+describe("what's left once it's over", () => {
+  const full = "x".repeat(30_000)
+  const on = (host: string) => ({ ...shot("a"), url: `https://${host}/page` })
+  const around = { jpeg: full, ...PAGE, x: 0, y: 0 }
+  const picture = { jpeg: "small", width: 120, height: 40 }
+  const box = { x: 0, y: 0, width: 120, height: 40 }
+  const used = (id: number, host: string, name: string) =>
+    click(id, 600, 300, { name, site: host, shot: on(host), around, picture, box })
+
+  it("puts the parts and languages of a website together", () => {
+    const site = (host: string) => siteOf(click(1, 0, 0, { shot: on(host) }))
+    expect(site("ja.wikipedia.org")).toBe("wikipedia.org")
+    expect(site("www.bbc.co.uk")).toBe("bbc.co.uk")
+    expect(site("127.0.0.1:4000")).toBe("127.0.0.1:4000")
+    expect(siteOf({ id: 1, kind: "go", site: "", text: "nowhere" })).toBe("")
+  })
+
+  it("shows each website with what was used there, and not a notice closed", () => {
+    const touches = [
+      used(1, "en.a.com", "Learn more"),
+      used(2, "de.a.com", "Accept all cookies"),
+      used(3, "b.com", "Buy"),
+    ]
+    const visits = visitsOf(touches, filmOf(touches))
+    expect(visits.map(({ site, did }) => [site, did])).toEqual([
+      ["a.com", "Clicked Learn more"],
+      ["b.com", "Clicked Buy"],
+    ])
+    expect(visits[0]?.page).toBe(full)
+    expect(visits[0]?.press?.x).toBeCloseTo(600 / 1280)
+    expect(visits.map(({ last }) => last)).toEqual([false, true])
+  })
+
+  it("keeps the few with the most to show, and always the one it ended on, in the order it went", () => {
+    const bare: BrowserTouch = { id: 9, kind: "go", site: "empty.com", text: "https://empty.com" }
+    const seen: BrowserTouch = {
+      id: 5,
+      kind: "go",
+      site: "e.com",
+      text: "https://e.com",
+      shot: on("e.com"),
+      around,
+    }
+    const touches = [bare, used(1, "a.com", "One"), used(2, "b.com", "Two"), used(3, "c.com", "Three"), seen]
+    const { main, extra } = mainOf(visitsOf(touches, filmOf(touches)), 3)
+    expect(main.map(({ site }) => site)).toEqual(["a.com", "b.com", "e.com"])
+    expect(extra.map(({ site }) => site)).toEqual(["empty.com", "c.com"])
+  })
+
+  it("says the trip in numbers", () => {
+    const read: BrowserTouch = { id: 2, kind: "read", site: "b.com", words: 1_240 }
+    expect(numbersOf([used(1, "a.com", "One"), read])).toEqual(["2 sites", "1 click", "1.2K words read"])
   })
 })

@@ -162,7 +162,13 @@ describe.skipIf(found === null)("an agent using a website", () => {
     await page.getByText("Warm it first, and it stays hot").waitFor({ timeout: 25_000 })
 
     // One film for the whole answer, saved with the chat: there after a reload, to be wound to any moment.
+    // It's folded into the websites it was on; played again from there.
     await page.reload()
+    await page
+      .getByRole("button", { name: /Play from here$/ })
+      .first()
+      .waitFor()
+    await page.getByRole("button", { name: "Replay" }).click()
     const moment = page.getByRole("slider", { name: "Moment" })
     await moment.waitFor()
     expect(await moment.count()).toBe(1)

@@ -90,9 +90,7 @@ export function FilmStage({
   const roof = film.rows.length > 0 ? ROOF : 0
   const [width, setWidth] = useState(0)
   const [seen, setSeen] = useState({ view: -1, row: -1 })
-  /** All of it is in view, with the words around it: on a low window, more wallpaper beside the page. */
-  const [most, setMost] = useState(0)
-  const height = Math.min(roof + width * 0.625, Math.max(240, most))
+  const [height, setHeight] = useState(0)
 
   /** The camera's and the cursor's ways, for this film on a stage this big. */
   const paths = useMemo(() => {
@@ -144,7 +142,7 @@ export function FilmStage({
     if (element === null) return
     const measure = () => {
       setWidth(element.offsetWidth)
-      setMost(Math.round(window.innerHeight * 0.55))
+      setHeight(stageHeight(element.offsetWidth, roof))
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -154,7 +152,7 @@ export function FilmStage({
       observer.disconnect()
       window.removeEventListener("resize", measure)
     }
-  }, [])
+  }, [roof])
 
   const run = useRef({
     /** Opens the pages around `view`, nearest first, and closes the ones further off. */
@@ -511,6 +509,11 @@ export function FilmStage({
       </div>
     </div>
   )
+}
+
+/** All of it is in view, with the words around it: on a low window, more wallpaper beside the page. */
+export function stageHeight(width: number, roof: number): number {
+  return Math.min(roof + width * 0.625, Math.max(240, Math.round(window.innerHeight * 0.55)))
 }
 
 /** Where a page is on the stage, and how big. */

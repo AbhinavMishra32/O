@@ -11,25 +11,30 @@
  *   │  ◍ Searching for Alan Turing      ▶ ━━━●───── │   the words of the step, and where in the film it is
  *   ╰───────────────────────────────────────────────╯
  *
+ * Once it's done the card goes, and the websites are left in the thread as small windows, with a line that says what it was
+ * (film/Visits.tsx). Played again from there it opens, and folds up once more at its end.
+ *
  * An answer has one film, from the first thing done in the browser to the last. While the agent works it's live: whatever
  * it does is there at once, the camera turning to it from wherever it was. Once it's over the same film can be played
  * and wound to any moment. The steps themselves, with their code and what went wrong, are in the thread above it.
  *
  * Live, a click opens the browser itself beside the chat; while it's there, only the words are left here.
  *
- * Uses:    film/FilmStage.tsx, film/timeline.ts, Touches.tsx (whatItDid), SiteIcon.tsx, chat-browser.ts
+ * Uses:    film/FilmStage.tsx, film/Visits.tsx, film/timeline.ts, Touches.tsx (whatItDid), SiteIcon.tsx, chat-browser.ts
  * Used by: browser-step.tsx
  */
 import type { BrowserTouch } from "@app/protocol"
 import { cn } from "@app/ui"
 import type { ToolPart } from "@app/ui/thread"
-import { PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
-import { type CSSProperties, useContext, useEffect, useMemo, useRef, useState } from "react"
-import { pictureUrl } from "../../lib/picture-url.ts"
+import { ChevronsDownUpIcon, PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
+import { type CSSProperties, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ChatBrowser } from "./chat-browser.ts"
-import { FilmStage, type Moment, type Projector } from "./film/FilmStage.tsx"
+import { FilmStage, type Moment, type Projector, stageHeight } from "./film/FilmStage.tsx"
+import { ROOF } from "./film/FilmTabs.tsx"
 import type { PageFiles } from "./film/page-files.ts"
 import { type Came, filmOf } from "./film/timeline.ts"
+import { Visits, visitsHeight } from "./film/Visits.tsx"
+import { numbersOf, type Visit, visitsOf } from "./film/visits.ts"
 import { SiteIcon } from "./SiteIcon.tsx"
 import { whatItDid } from "./Touches.tsx"
 
@@ -39,6 +44,9 @@ export interface Slide {
   part: ToolPart
   touch: BrowserTouch
 }
+
+/** The end of the film is looked at this long before it's folded up. */
+const LINGER = 900
 
 export function BrowserScene({
   slides,
@@ -96,8 +104,64 @@ export function BrowserScene({
       ),
     [touched, cut, wentOn],
   )
-  // Joining while the agent works starts at what it does now; a finished one starts at the beginning.
-  const [start] = useState(() => (live ? (film.scenes.at(-1)?.at ?? 0) : 0))
+  // Joining while the agent works starts at what it does now; a finished one where it's opened.
+  const [start, setStart] = useState(() => (live ? (film.scenes.at(-1)?.at ?? 0) : 0))
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the film is made anew whenever they change.
+  const visits = useMemo(
+    () =>
+      visitsOf(
+        slides.map(({ touch }) => touch),
+        film,
+      ),
+    [film],
+  )
+  /** Folded up: from the start for one that was done already, thrown down from the film when it was on just now. */
+  const [folded, setFolded] = useState<false | "before" | "now">(live ? false : "before")
+  const isFolded = folded !== false && !live && visits.length > 0
+  /** The end was played to, not wound to: whoever holds the slider wants to look. */
+  const played = useRef(live)
+  if (moment.playing) played.current = true
+
+  useEffect(() => {
+    if (live || folded !== false || !moment.ended || !played.current) return
+    const timer = setTimeout(() => {
+      setFolded("now")
+      setCut(true)
+    }, LINGER)
+    return () => clearTimeout(timer)
+  }, [live, folded, moment.ended])
+
+  // It was watched beside the chat: nothing to see end here.
+  const wasElsewhere = useRef(elsewhere)
+  useEffect(() => {
+    if (!live && wasElsewhere.current) setFolded("before")
+    wasElsewhere.current = elsewhere
+  }, [live, elsewhere])
+
+  function open(from: Visit | null) {
+    setStart(from?.at ?? 0)
+    setMoment({ scene: 0, playing: true, ended: false })
+    setCut(true)
+    setFolded(false)
+  }
+
+  // It grows and shrinks between the two, and what's under it goes along.
+  const table = useRef<HTMLDivElement>(null)
+  const wasFolded = useRef(isFolded)
+  const roof = film.rows.length > 0 ? ROOF : 0
+  useLayoutEffect(() => {
+    const element = table.current
+    if (element === null || wasFolded.current === isFolded) return
+    wasFolded.current = isFolded
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const width = element.offsetWidth
+    const [small, big] = [`${visitsHeight(visits, width)}px`, `${stageHeight(width, roof)}px`]
+    element.animate([{ height: isFolded ? big : small }, { height: isFolded ? small : big }], {
+      duration: isFolded ? 760 : 520,
+      easing: "cubic-bezier(0.3, 0.9, 0.25, 1)",
+    })
+  }, [isFolded, roof, visits])
 
   useEffect(() => {
     if (!cut || goTo.current === null) return
@@ -109,6 +173,7 @@ export function BrowserScene({
 
   /** Goes there in the film; the live one is cut into the one to look back at first. */
   function wind(place: number) {
+    played.current = false
     if (!cut) {
       goTo.current = place
       setCut(true)
@@ -125,36 +190,49 @@ export function BrowserScene({
   // Once the film has caught up, the words are those of what the agent is doing right now.
   const latest = parts.at(-1)
   const part = live && (moment.ended || elsewhere) && latest !== undefined ? latest : now.part
-  const words = wordsOf(part)
+  const words = isFolded ? "" : wordsOf(part)
   const Icon = moment.playing ? PauseIcon : moment.ended ? RotateCcwIcon : PlayIcon
 
   return (
     <div className="scene min-w-0" style={{ "--touch-hue": hue } as CSSProperties}>
-      <div className="rounded-2xl bg-card shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),var(--shadow-card)]">
+      <div
+        className={cn(
+          "rounded-2xl transition-[background-color,box-shadow] duration-500",
+          !isFolded &&
+            "bg-card shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),var(--shadow-card)]",
+        )}
+      >
         {!elsewhere && (
-          <div className="relative">
-            <FilmStage
-              className="film-top"
-              film={film}
-              files={files}
-              hue={hue}
-              label={whatItDid(now.touch)}
-              live={live}
-              onMoment={setMoment}
-              onTime={(time, read) => {
-                if (scrub.current !== null) {
-                  scrub.current.value = String(time)
-                  scrub.current.style.setProperty("--at", `${(time / Math.max(1, film.length)) * 100}%`)
-                }
-                if (count.current !== null) {
-                  const said =
-                    read === null ? "" : `${Math.round(read.words * read.taken).toLocaleString()} words`
-                  if (count.current.textContent !== said) count.current.textContent = said
-                }
-              }}
-              projector={projector}
-              start={start}
-            />
+          <div className={cn("relative", !isFolded && "film-top overflow-hidden")} ref={table}>
+            {isFolded && (
+              <>
+                {folded === "now" && <div className="film-wall film-wall-gone film-top absolute inset-0" />}
+                <Visits film={film} fromFilm={folded === "now"} onOpen={open} visits={visits} />
+              </>
+            )}
+            {!isFolded && (
+              <FilmStage
+                film={film}
+                files={files}
+                hue={hue}
+                label={whatItDid(now.touch)}
+                live={live}
+                onMoment={setMoment}
+                onTime={(time, read) => {
+                  if (scrub.current !== null) {
+                    scrub.current.value = String(time)
+                    scrub.current.style.setProperty("--at", `${(time / Math.max(1, film.length)) * 100}%`)
+                  }
+                  if (count.current !== null) {
+                    const said =
+                      read === null ? "" : `${Math.round(read.words * read.taken).toLocaleString()} words`
+                    if (count.current.textContent !== said) count.current.textContent = said
+                  }
+                }}
+                projector={projector}
+                start={start}
+              />
+            )}
             {live && browser !== null && (
               <button
                 className="group/open absolute inset-0 z-40 grid cursor-pointer place-items-end justify-center pb-4 outline-none"
@@ -168,51 +246,84 @@ export function BrowserScene({
             )}
           </div>
         )}
-        <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/60 px-4 max-sm:pt-2.5">
-          <SiteIcon url={now.touch.kind === "go" ? (now.touch.text ?? "") : `https://${now.touch.site}`} />
-          <span aria-live="polite" className="grid min-w-0 flex-1">
-            <span
-              className={cn("scene-words col-start-1 row-start-1 truncate text-thread", live && "op-shimmer")}
-              key={words}
+        {isFolded && (
+          <div className="flex min-h-9 items-center gap-2 text-ui-sm text-muted-foreground tabular-nums">
+            {numbersOf(slides.map(({ touch }) => touch)).join(" · ")}
+            <button
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
+              onClick={() => open(null)}
+              type="button"
             >
-              {words}
-            </span>
-          </span>
-          {!elsewhere && (
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums empty:hidden" ref={count} />
-          )}
-          {live ? (
-            <LiveMark />
-          ) : (
-            // On a phone, a row of their own: the words keep theirs.
-            <span className="flex shrink-0 items-center justify-center gap-1.5 max-sm:order-last max-sm:w-full max-sm:pb-2.5">
-              <button
-                aria-label={moment.playing ? "Pause" : moment.ended ? "Play again" : "Play"}
-                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                onClick={() => {
-                  if (moment.ended) wind(0)
-                  else if (moment.playing) projector.current?.pause()
-                  else projector.current?.play()
-                }}
-                type="button"
+              <PlayIcon className="size-3" /> Replay
+            </button>
+          </div>
+        )}
+        {!isFolded && (
+          <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/60 px-4 max-sm:pt-2.5">
+            <SiteIcon url={now.touch.kind === "go" ? (now.touch.text ?? "") : `https://${now.touch.site}`} />
+            <span aria-live="polite" className="grid min-w-0 flex-1">
+              <span
+                className={cn(
+                  "scene-words col-start-1 row-start-1 truncate text-thread",
+                  live && "op-shimmer",
+                )}
+                key={words}
               >
-                <Icon className="size-3.5" />
-              </button>
-              <input
-                aria-label="Moment"
-                aria-valuetext={`${moment.scene + 1} of ${slides.length}: ${whatItDid(now.touch)}`}
-                className="scene-scrub w-28 max-sm:w-52"
-                defaultValue={0}
-                max={Math.round(film.length)}
-                min={0}
-                onChange={(event) => wind(Number(event.target.value) / Math.max(1, film.length))}
-                ref={scrub}
-                step={1}
-                type="range"
-              />
+                {words}
+              </span>
             </span>
-          )}
-        </div>
+            {!elsewhere && (
+              <span
+                className="shrink-0 text-xs text-muted-foreground tabular-nums empty:hidden"
+                ref={count}
+              />
+            )}
+            {live ? (
+              <LiveMark />
+            ) : (
+              // On a phone, a row of their own: the words keep theirs.
+              <span className="flex shrink-0 items-center justify-center gap-1.5 max-sm:order-last max-sm:w-full max-sm:pb-2.5">
+                <button
+                  aria-label={moment.playing ? "Pause" : moment.ended ? "Play again" : "Play"}
+                  className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  onClick={() => {
+                    if (moment.ended) wind(0)
+                    else if (moment.playing) projector.current?.pause()
+                    else projector.current?.play()
+                  }}
+                  type="button"
+                >
+                  <Icon className="size-3.5" />
+                </button>
+                <input
+                  aria-label="Moment"
+                  aria-valuetext={`${moment.scene + 1} of ${slides.length}: ${whatItDid(now.touch)}`}
+                  className="scene-scrub w-28 max-sm:w-52"
+                  defaultValue={0}
+                  max={Math.round(film.length)}
+                  min={0}
+                  onChange={(event) => wind(Number(event.target.value) / Math.max(1, film.length))}
+                  ref={scrub}
+                  step={1}
+                  type="range"
+                />
+                {visits.length > 0 && (
+                  <button
+                    aria-label="Fold up"
+                    className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    onClick={() => {
+                      setCut(true)
+                      setFolded("before")
+                    }}
+                    type="button"
+                  >
+                    <ChevronsDownUpIcon className="size-3.5" />
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -223,31 +334,6 @@ function LiveMark() {
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
       <span className="scene-live size-1.5 rounded-full bg-[var(--touch-hue)]" /> Live
-    </span>
-  )
-}
-
-/** The last few websites it was on, as a small fanned stack, for the line the work is folded into. */
-export function BrowserPeek({ touches }: { touches: BrowserTouch[] }) {
-  const bySite = new Map<string, string>()
-  for (const { site, around } of touches) {
-    if (around === undefined || site === "") continue
-    bySite.delete(site)
-    bySite.set(site, around.jpeg)
-  }
-  const sites = [...bySite].slice(-3)
-  if (sites.length === 0) return null
-  return (
-    <span aria-hidden className="ml-1.5 mr-0.5 flex shrink-0 items-center">
-      {sites.map(([site, jpeg], index) => (
-        <span
-          className="touch-in -ml-2 block h-5.5 w-9 overflow-hidden rounded-[5px] bg-white shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),0_1px_3px_rgb(0_0_0/0.12)] transition-[margin,rotate] duration-300 ease-[var(--ease-surface)] first:ml-0 group-hover/fold:ml-1 group-hover/fold:rotate-0! group-hover/row:ml-1 group-hover/row:rotate-0!"
-          key={site}
-          style={{ rotate: `${(index - (sites.length - 1) / 2) * 7}deg` }}
-        >
-          <img alt="" className="size-full object-cover object-top" src={pictureUrl(jpeg)} />
-        </span>
-      ))}
     </span>
   )
 }
