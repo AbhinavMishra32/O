@@ -18,6 +18,7 @@ const found = findBrowser()
 const PAGE = `<!doctype html><title>Tea</title><meta name="csrf" content="secret-token"><link rel="stylesheet" href="/look/tea.css">
 <body style="margin:0"><script>window.ran = "script-was-here"</script><!-- a note -->
 <h1>Tea</h1><div class="cup" style="height:80px"></div><img src="/cup.svg" width="40" height="40">
+<img alt="cut" src="/cut.svg?rect=0,5,20,10&amp;w=40" srcset="/cut.svg?rect=0,5,20,10&amp;w=20 1x, /cut.svg?rect=0,5,20,10&amp;w=40 2x" width="20" height="10">
 <input aria-label="Kind" style="width:200px;height:30px"><input type="checkbox" checked>
 <input type="password" value="hunter1"><input type="hidden" name="t" value="secret-token">
 <div id="list" style="height:60px;overflow:auto"><div style="height:900px">long</div></div><div style="height:3000px"></div>`
@@ -36,7 +37,10 @@ describe.skipIf(found === null)("a page written out", () => {
         "/look/tea.css": ["text/css", ".cup { background: url(../cup.svg) } h1 { color: rgb(1, 2, 3) }"],
         "/cup.svg": ["image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'],
       }
-      const [type, body] = files[request.url ?? ""] ?? ["text/plain", ""]
+      const [type, body] = files[(request.url ?? "").replace(/^\/cut\.svg.*/, "/cup.svg")] ?? [
+        "text/plain",
+        "",
+      ]
       response.writeHead(200, { "Content-Type": type }).end(body)
     }).listen(0, "127.0.0.1")
     await new Promise((resolve) => server.once("listening", resolve))
@@ -73,6 +77,11 @@ describe.skipIf(found === null)("a page written out", () => {
     expect(html).toMatch(/<img[^>]*src="o-piece:[0-9a-f]{32}"/)
     expect(all).toMatch(/background[^}]*url\("?o-piece:[0-9a-f]{32}"?\)/)
     expect(all).not.toMatch(/secret-token|hunter1|script-was-here|a note/)
+  })
+
+  it("keeps a picture whose address has commas in it", async () => {
+    const { shot } = await shoot()
+    expect(textOf(shot.html)).toMatch(/<img[^>]*alt="cut"[^>]*src(?:set)?="o-piece:[0-9a-f]{32}/)
   })
 
   it("sends only what's new, and says what's in the fields and how far it's scrolled", async () => {

@@ -107,12 +107,23 @@ function withPieces(
   base: string,
   nameOf: (url: string) => string | null,
 ): string {
-  const whole = text.replace(
-    /(["'(=,\s]|&quot;)((?:https?:|cid:)[^"'()\s<>]+?)(?=["')\s,>]|&quot;|$)/g,
-    (all, before: string, url: string) => {
+  // A comma ends an address, or is part of it (…?rect=0,5,20,10): the longest one that's a part of the page is meant.
+  const named = (run: string): string => {
+    for (let end = run.length; end > 0; end = run.lastIndexOf(",", end - 1)) {
+      const url = run.slice(0, end)
       const name = nameOf(html ? url.replaceAll("&amp;", "&") : url)
-      return name === null ? all : `${before}o-piece:${name}`
-    },
+      if (name !== null) return `o-piece:${name}${others(run.slice(end))}`
+    }
+    return others(run)
+  }
+  /** What comes after it, which may be more of them. */
+  const others = (run: string): string => {
+    const next = run.search(/,(?:https?:|cid:)/)
+    return next === -1 ? run : run.slice(0, next + 1) + named(run.slice(next + 1))
+  }
+  const whole = text.replace(
+    /(["'(=,\s]|&quot;)((?:https?:|cid:)(?:(?!&quot;)[^"'()\s<>])+)/g,
+    (_, before: string, run: string) => before + named(run),
   )
   if (html) return whole
   return whole.replace(
