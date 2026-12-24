@@ -10,10 +10,11 @@
  * It's cut like a screen recording made with care: a page is first seen whole, the camera goes in to what's used, straight on to
  * the next thing on the same page, and back out before anything else.
  *
- * Live, nothing waits its turn: the moment a touch comes, whatever was still to be shown of the one before is dropped,
- * and the camera and the cursor turn to the new one from where they are (motion.ts). `came` says where the film was as
- * each one came. What has been seen doesn't change. The quicker the agent, the wider the camera stays, sweeping over
- * what it does; as it slows down, it goes in close again.
+ * Live, a touch is shown the moment it comes, from wherever the camera and the cursor are (motion.ts). An agent does a
+ * whole job in seconds, though: so each gets a turn, long enough to see what it was (turnOf), and the further behind the
+ * film is, the shorter. What was still to be shown of the one before is dropped; what came of it is there. `came` says
+ * where the film was as each one came. What has been seen doesn't change. The quicker the agent, the wider the camera
+ * stays, sweeping over what it does; as it slows down, it goes in close again.
  *
  * Places are in the agent's own window (1280 × 800), wherever the page is drawn.
  *
@@ -100,6 +101,15 @@ export interface Came {
   after?: number
 }
 
+/** Live: how long a touch is shown at the least, before the next one, in ms. */
+function turnOf({ kind, tabs }: BrowserTouch): number {
+  const own = kind === "read" ? 1_500 : kind === "type" ? 1_350 : 950
+  return own + (tabs !== undefined && tabs.from !== tabs.to ? 350 : 0)
+}
+
+/** The page something came to, live: seen for at least this long. */
+const ARRIVED = 700
+
 export function filmOf(touches: BrowserTouch[], came?: Came[]): Film {
   const live = came !== undefined
   const film: Film = {
@@ -178,9 +188,19 @@ export function filmOf(touches: BrowserTouch[], came?: Came[]): Film {
 
   touches.forEach((touch, index) => {
     const box = boxOf(touch)
-    const began = came?.[index]?.at ?? 0
-    if (live && index > 0) {
+    let began = came?.[index]?.at ?? 0
+    const last = touches[index - 1]
+    if (live && last !== undefined) {
       const gap = began - (came[index - 1]?.at ?? 0)
+      const shown = film.scenes.at(-1)?.at ?? 0
+      const behind = shown + turnOf(last) - began
+      const pace = behind < 1_500 ? 1 : behind < 3_500 ? 0.75 : 0.55
+      const arrived = last.then === undefined ? undefined : came[index - 1]?.after
+      began = Math.max(
+        began,
+        shown + turnOf(last) * pace,
+        arrived === undefined ? 0 : Math.max(shown, arrived) + ARRIVED * pace,
+      )
       hurry = hurry * 0.4 + Math.min(1, Math.max(0, (1_700 - gap) / 1_300)) * 0.6
       drop(began)
     }
@@ -235,7 +255,11 @@ export function filmOf(touches: BrowserTouch[], came?: Came[]): Film {
         film.notes.push({ at, end: at + ms + 260, ms, kind: "address", text })
         at += ms + 200
       }
-      if (hasPage(touch, "then")) see({ ...pageOf(touch, "then"), at, how: "load" })
+      if (hasPage(touch, "then")) {
+        // Live, not before it was there.
+        at = Math.max(at, came?.[index]?.after ?? 0)
+        see({ ...pageOf(touch, "then"), at, how: "load" })
+      }
       film.cursor.push({ at: at + 100, x: size.width * 0.62, y: size.height * 0.6 })
       at += 1_000
     } else {

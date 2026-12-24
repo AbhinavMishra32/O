@@ -8,6 +8,7 @@ import { browsed } from "../src/screens/chat/browser-step.tsx"
 import { held } from "../src/screens/chat/film/FilmStage.tsx"
 import { picturesBy, placeTabs } from "../src/screens/chat/film/FilmTabs.tsx"
 import { CAMERA, settle, springPath } from "../src/screens/chat/film/motion.ts"
+import { onlyWhatsHere } from "../src/screens/chat/film/page-files.ts"
 import { filmOf } from "../src/screens/chat/film/timeline.ts"
 import { whatItDid } from "../src/screens/chat/Touches.tsx"
 
@@ -63,13 +64,31 @@ describe("played back", () => {
 })
 
 describe("live", () => {
-  it("turns to a new touch the moment it comes, and drops what was still to be shown", () => {
-    const touches = [click(1, 100, 100), click(2, 900, 500)]
-    const film = filmOf(touches, [{ at: 0 }, { at: 300 }])
-    expect(film.scenes[1]?.at).toBe(300)
-    expect(film.cursor.some(({ at, x }) => at === 300 && x > 850)).toBe(true)
-    // The first was never pressed: the agent was gone before the cursor got there.
-    expect(film.presses.every(({ at }) => at > 300)).toBe(true)
+  it("turns to a new touch the moment it comes, when nothing else is going on", () => {
+    const film = filmOf([click(1, 100, 100), click(2, 900, 500)], [{ at: 0 }, { at: 2_600 }])
+    expect(film.scenes[1]?.at).toBe(2_600)
+    expect(film.cursor.some(({ at, x }) => at === 2_600 && x > 850)).toBe(true)
+  })
+
+  it("shows every one of a burst, each for a moment, and hurries to catch up", () => {
+    const touches = Array.from({ length: 8 }, (_, index) => click(index + 1, index * 100, 300))
+    const { scenes, presses } = filmOf(
+      touches,
+      touches.map((_, index) => ({ at: index * 100 })),
+    )
+    const turns = scenes.slice(1).map(({ at }, index) => at - (scenes[index]?.at ?? 0))
+    expect(Math.min(...turns)).toBeGreaterThan(450)
+    expect(turns.at(-1)).toBeLessThan(turns[0] ?? 0)
+    // Each is pressed before the next one's turn.
+    expect(presses).toHaveLength(8)
+  })
+
+  it("shows a page only once it has come, and long enough to be seen", () => {
+    // biome-ignore lint/suspicious/noThenProperty: it's what a touch calls the page it came to.
+    const go: BrowserTouch = { id: 1, kind: "go", site: "a.com", text: "https://a.com/", then: shot("a") }
+    const film = filmOf([go, click(2, 100, 100)], [{ at: 0, after: 2_000 }, { at: 2_050 }])
+    expect(film.views.find(({ shot }) => shot !== undefined)?.at).toBe(2_000)
+    expect(film.scenes[1]?.at).toBeGreaterThanOrEqual(2_600)
   })
 
   it("keeps what has been seen as it was", () => {
@@ -132,6 +151,17 @@ describe("the camera", () => {
     const close = held([640, 400, 700], PAGE, 700, 500, 62)
     expect(close.left).toBeLessThan(0)
     expect(close.left + PAGE.width * close.scale).toBeGreaterThan(700)
+  })
+})
+
+describe("a page's files", () => {
+  it("has each picture in the one size that was kept, whatever the screen would choose", () => {
+    const page = onlyWhatsHere(
+      '<link rel="preload" href="https://a.com/x.css"><picture><source srcset="https://a.com/b.webp 2x"><img ' +
+        'srcset="blob:here 1x, https://a.com/i?rect=0,5,20,10&amp;w=3840 2x" src="https://a.com/i"></picture>',
+    )
+    expect(page).toContain('srcset="blob:here"')
+    expect(page).not.toContain("https:")
   })
 })
 

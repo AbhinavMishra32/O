@@ -90,7 +90,9 @@ export function FilmStage({
   const roof = film.rows.length > 0 ? ROOF : 0
   const [width, setWidth] = useState(0)
   const [seen, setSeen] = useState({ view: -1, row: -1 })
-  const height = roof + width * 0.625
+  /** All of it is in view, with the words around it: on a low window, more wallpaper beside the page. */
+  const [most, setMost] = useState(0)
+  const height = Math.min(roof + width * 0.625, Math.max(240, most))
 
   /** The camera's and the cursor's ways, for this film on a stage this big. */
   const paths = useMemo(() => {
@@ -140,11 +142,18 @@ export function FilmStage({
   useLayoutEffect(() => {
     const element = stage.current
     if (element === null) return
-    const measure = () => setWidth(element.offsetWidth)
+    const measure = () => {
+      setWidth(element.offsetWidth)
+      setMost(Math.round(window.innerHeight * 0.55))
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
-    return () => observer.disconnect()
+    window.addEventListener("resize", measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", measure)
+    }
   }, [])
 
   const run = useRef({
@@ -523,18 +532,31 @@ export function held(
   const whole = Math.min(width / page.width, room / page.height) * WHOLE
   const scale = whole * Math.exp(zoom / 1_000)
   const side = (width - page.width * whole) / 2
-  const above = roof + (room - page.height * whole) * (roof > 0 ? 0.25 : 0.5)
-  const below = height - above - page.height * whole
+  const over = room - page.height * whole
+  const above = over * (roof > 0 ? 0.25 : 0.5)
+  /** Close, the page goes right up to the edges: no strip of wallpaper beside it. */
+  const rim = 1 - clamp((Math.exp(zoom / 1_000) - 1) / 0.45)
   return {
     scale,
-    left: within(width / 2 - x * scale, width - side - page.width * scale, side),
-    top: within(roof + room / 2 - y * scale, height - below - page.height * scale, above),
+    left: along(width / 2 - x * scale, page.width * scale, width, side, side, rim),
+    top: roof + along(room / 2 - y * scale, page.height * scale, room, above, over - above, rim),
   }
 }
 
-/** Never more of the wallpaper beside it than there is with the page seen whole. */
-function within(value: number, least: number, most: number): number {
-  return Math.max(Math.min(least, most), Math.min(Math.max(least, most), value))
+/**
+ * Where a page starts along one side of the stage: where it's wanted, but with no more wallpaper before and after it
+ * than `rim` of what there is when it's seen whole. One that doesn't fill the stage stays in its place in it.
+ */
+function along(
+  wanted: number,
+  page: number,
+  room: number,
+  before: number,
+  after: number,
+  rim: number,
+): number {
+  if (page + (before + after) * rim <= room) return ((room - page) * before) / Math.max(1, before + after)
+  return Math.max(room - after * rim - page, Math.min(before * rim, wanted))
 }
 
 function between(from: Placed, to: Placed, done: number): Placed {

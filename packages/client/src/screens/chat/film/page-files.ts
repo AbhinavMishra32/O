@@ -19,6 +19,25 @@ const PIECE = /o-piece:([0-9a-f]{32})/g
 /** Nothing from outside, nothing moving by itself, and no bars: they weren't in the agent's window. */
 const RULES = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline' data: blob:; font-src data: blob:; media-src 'none'; form-action 'none'"><style>*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important;caret-color:transparent!important}html{scroll-behavior:auto!important;-webkit-text-size-adjust:100%}*{scrollbar-width:none!important;scroll-behavior:auto!important}::-webkit-scrollbar{display:none!important}</style>`
 
+const NOTHING = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
+
+/**
+ * The page asking only for files it came with. A picture comes in many sizes (srcset), and only the one the agent's
+ * browser chose was kept: a sharper screen would pick another, and show nothing.
+ */
+export function onlyWhatsHere(html: string): string {
+  return html
+    .replace(/\s(?:image)?srcset=(["'])([\s\S]*?)\1/gi, (_, quote: string, sizes: string) => {
+      const kept = sizes.split(/,\s+|,(?=blob:|https?:)/).find((size) => size.trim().startsWith("blob:"))
+      return kept === undefined ? "" : ` srcset=${quote}${kept.trim().split(/\s/)[0]}${quote}`
+    })
+    .replace(/<link\b[^>]*>/gi, (link) => (/\shref=["']?https?:/i.test(link) ? "" : link))
+    .replace(/<img\b[^>]*>/gi, (image) =>
+      image.replace(/\ssrc=(["']?)(?:https?:|blob:https:)[^"'\s>]*\1/i, ` src="${NOTHING}"`),
+    )
+    .replace(/\sposter=(["'])https?:[^"']*\1/gi, "")
+}
+
 export class PageFiles {
   /** What each of the chat's tabs last looked like, by its id: a film may begin with tabs opened before it. */
   readonly tabs = new Map<string, string>()
@@ -37,6 +56,7 @@ export class PageFiles {
       page = this.load(html)
         .then((blob) => blob.text())
         .then((text) => this.filled(text))
+        .then(onlyWhatsHere)
         // Its own <!doctype> decides how it's laid out: an old page without one stays an old page.
         .then((text) => (/^\s*<!doctype/i.test(text) ? RULES : RULES.replace("<!doctype html>", "")) + text)
       this.pages.set(html, page)
