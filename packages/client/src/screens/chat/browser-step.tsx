@@ -29,6 +29,9 @@ export function useChatTools(agentId: string, chatId: string): ToolRegistry {
     const hue = agentHue(agentId)
     return defineTools({
       browser: {
+        // As the call is still being written its title is there before the server has given the step its words.
+        title: ({ input }) => titleOf(input) || "Using the browser",
+        subject: () => undefined,
         aside: ({ part }) => {
           const touches = touchesOf(part)
           return touches.length > 0 ? <Touches files={files} hue={hue} touches={touches} /> : undefined
@@ -102,6 +105,11 @@ function touchesOf(part: ToolPart): BrowserTouch[] {
   return (all as BrowserTouch[])
     .filter((touch) => typeof touch?.id === "number")
     .sort((one, other) => one.id - other.id)
+}
+
+function titleOf(input: unknown): string {
+  const title = (input as { title?: unknown } | undefined)?.title
+  return typeof title === "string" ? title.trim() : ""
 }
 
 function codeOf(input: unknown): string {

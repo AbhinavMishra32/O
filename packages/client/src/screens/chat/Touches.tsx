@@ -12,7 +12,7 @@
  */
 import type { BrowserTouch } from "@app/protocol"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@app/ui"
-import { BookOpenTextIcon } from "lucide-react"
+import { BookOpenTextIcon, MousePointer2Icon } from "lucide-react"
 import { type CSSProperties, useMemo } from "react"
 import { pictureUrl } from "../../lib/picture-url.ts"
 import { FilmStage } from "./film/FilmStage.tsx"
@@ -65,28 +65,42 @@ function TouchChip({ touch, hue, files }: { touch: BrowserTouch; hue: string; fi
   const width = Math.min(picture.width, box.x + box.width) - left
   const height = Math.min(picture.height, box.y + box.height) - top
   const scale = Math.min(1, CHIP_HEIGHT / height)
+  // Only words, or too much to fit: its name says it better than a piece of it.
+  const named = touch.kind !== "type" && (touch.look?.plain === true || width * scale > CHIP_MAX_WIDTH)
   return (
     <HoverCard openDelay={120}>
       <HoverCardTrigger asChild>
-        <button
-          aria-label={whatItDid(touch)}
-          className="touch-in relative block shrink-0 cursor-default overflow-hidden rounded-[6px] bg-white shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),0_1px_2px_rgb(0_0_0/0.06)] outline-none transition-[box-shadow] hover:shadow-[0_0_0_1.5px_var(--touch-hue)] focus-visible:shadow-[0_0_0_1.5px_var(--touch-hue)]"
-          style={
-            {
-              width: Math.min(CHIP_MAX_WIDTH, Math.max(16, width * scale)),
-              height: Math.max(14, height * scale),
-              "--touch-hue": hue,
-            } as CSSProperties
-          }
-          type="button"
-        >
-          <img
-            alt=""
-            className="absolute max-w-none"
-            src={pictureUrl(touch.kind === "type" ? (touch.after ?? picture.jpeg) : picture.jpeg)}
-            style={{ width: picture.width * scale, left: -left * scale, top: -top * scale }}
-          />
-        </button>
+        {named ? (
+          <button
+            aria-label={whatItDid(touch)}
+            className="touch-in inline-flex h-6 min-w-0 max-w-64 cursor-default items-center gap-1.5 rounded-full bg-accent px-2.5 text-xs text-foreground/80 outline-none transition-[box-shadow] hover:shadow-[0_0_0_1.5px_var(--touch-hue)] focus-visible:shadow-[0_0_0_1.5px_var(--touch-hue)]"
+            style={{ "--touch-hue": hue } as CSSProperties}
+            type="button"
+          >
+            <MousePointer2Icon aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">{touch.text ?? touch.name ?? "Clicked"}</span>
+          </button>
+        ) : (
+          <button
+            aria-label={whatItDid(touch)}
+            className="touch-in relative block shrink-0 cursor-default overflow-hidden rounded-[6px] bg-white shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),0_1px_2px_rgb(0_0_0/0.06)] outline-none transition-[box-shadow] hover:shadow-[0_0_0_1.5px_var(--touch-hue)] focus-visible:shadow-[0_0_0_1.5px_var(--touch-hue)]"
+            style={
+              {
+                width: Math.min(CHIP_MAX_WIDTH, Math.max(16, width * scale)),
+                height: Math.max(14, height * scale),
+                "--touch-hue": hue,
+              } as CSSProperties
+            }
+            type="button"
+          >
+            <img
+              alt=""
+              className="absolute max-w-none"
+              src={pictureUrl(touch.kind === "type" ? (touch.after ?? picture.jpeg) : picture.jpeg)}
+              style={{ width: picture.width * scale, left: -left * scale, top: -top * scale }}
+            />
+          </button>
+        )}
       </HoverCardTrigger>
       <HoverCardContent className="w-auto overflow-hidden rounded-2xl p-0" side="top">
         <TouchFilm files={files} hue={hue} touch={touch} />

@@ -223,31 +223,25 @@ function LiveMark() {
   )
 }
 
-/** The last few elements touched, as a small fanned stack, for the line the work is folded into. */
+/** The last few websites it was on, as a small fanned stack, for the line the work is folded into. */
 export function BrowserPeek({ touches }: { touches: BrowserTouch[] }) {
-  // The last three different ones: a field typed in and then left is one thing.
-  const byName = new Map<string, BrowserTouch>()
-  for (const touch of touches) {
-    if (touch.picture === undefined) continue
-    const name = `${touch.site} ${touch.name ?? `${touch.picture.width}x${touch.picture.height}`}`
-    byName.delete(name)
-    byName.set(name, touch)
+  const bySite = new Map<string, string>()
+  for (const { site, around } of touches) {
+    if (around === undefined || site === "") continue
+    bySite.delete(site)
+    bySite.set(site, around.jpeg)
   }
-  const pictured = [...byName.values()].slice(-3)
-  if (pictured.length === 0) return null
+  const sites = [...bySite].slice(-3)
+  if (sites.length === 0) return null
   return (
     <span aria-hidden className="ml-1.5 mr-0.5 flex shrink-0 items-center">
-      {pictured.map((touch, index) => (
+      {sites.map(([site, jpeg], index) => (
         <span
-          className="touch-in -ml-2 grid h-5.5 w-10 place-items-center overflow-hidden rounded-[5px] bg-white shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),0_1px_3px_rgb(0_0_0/0.12)] transition-[margin,rotate] duration-300 ease-[var(--ease-surface)] first:ml-0 group-hover/fold:ml-1 group-hover/fold:rotate-0! group-hover/row:ml-1 group-hover/row:rotate-0!"
-          key={`${touch.id}-${touch.picture?.jpeg.length}`}
-          style={{ rotate: `${(index - (pictured.length - 1) / 2) * 7}deg` }}
+          className="touch-in -ml-2 block h-5.5 w-9 overflow-hidden rounded-[5px] bg-white shadow-[0_0_0_var(--hairline)_var(--border-surface-strong),0_1px_3px_rgb(0_0_0/0.12)] transition-[margin,rotate] duration-300 ease-[var(--ease-surface)] first:ml-0 group-hover/fold:ml-1 group-hover/fold:rotate-0! group-hover/row:ml-1 group-hover/row:rotate-0!"
+          key={site}
+          style={{ rotate: `${(index - (sites.length - 1) / 2) * 7}deg` }}
         >
-          <img
-            alt=""
-            className={cn("size-full object-cover", touch.kind === "type" ? "object-left" : "object-center")}
-            src={pictureUrl(touch.after ?? touch.picture?.jpeg ?? "")}
-          />
+          <img alt="" className="size-full object-cover object-top" src={pictureUrl(jpeg)} />
         </span>
       ))}
     </span>
