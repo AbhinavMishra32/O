@@ -75,6 +75,10 @@ export function BrowserScene({
     if (known === undefined) came.current?.push({ at: time })
     else if (known.after === undefined && touch.then !== undefined) known.after = time
   })
+  // On to its next step already, or to its answer: it won't stay with the last thing.
+  const last = came.current.at(-1)
+  const wentOn = !live || parts.at(-1)?.id !== slides.at(-1)?.part.id
+  if (wentOn && last !== undefined) last.left ??= projector.current?.time() ?? 0
 
   // The thread draws again with every word that's written; the film only changes with what was touched.
   const touched = slides
@@ -83,14 +87,14 @@ export function BrowserScene({
         `${key}${touch.then ? "t" : ""}${touch.shot ? "s" : ""}${touch.around ? "a" : ""}${touch.after ? "b" : ""}`,
     )
     .join(" ")
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `touched` says when the slides have changed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `touched` and `wentOn` say when there's something new.
   const film = useMemo(
     () =>
       filmOf(
         slides.map(({ touch }) => touch),
         cut ? undefined : (came.current ?? []),
       ),
-    [touched, cut],
+    [touched, cut, wentOn],
   )
   // Joining while the agent works starts at what it does now; a finished one starts at the beginning.
   const [start] = useState(() => (live ? (film.scenes.at(-1)?.at ?? 0) : 0))

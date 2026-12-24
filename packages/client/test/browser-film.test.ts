@@ -9,7 +9,7 @@ import { held } from "../src/screens/chat/film/FilmStage.tsx"
 import { picturesBy, placeTabs } from "../src/screens/chat/film/FilmTabs.tsx"
 import { CAMERA, settle, springPath } from "../src/screens/chat/film/motion.ts"
 import { onlyWhatsHere } from "../src/screens/chat/film/page-files.ts"
-import { filmOf } from "../src/screens/chat/film/timeline.ts"
+import { filmOf, lineAt } from "../src/screens/chat/film/timeline.ts"
 import { whatItDid } from "../src/screens/chat/Touches.tsx"
 
 const PAGE = { width: 1280, height: 800 }
@@ -162,6 +162,55 @@ describe("a page's files", () => {
     )
     expect(page).toContain('srcset="blob:here"')
     expect(page).not.toContain("https:")
+  })
+})
+
+describe("reading, live", () => {
+  const lines = Array.from({ length: 24 }, (_, index) => ({
+    x: 100,
+    y: 60 + index * 28,
+    width: 700,
+    height: 20,
+  }))
+  const read: BrowserTouch = { id: 1, kind: "read", site: "a.com", words: 900, lines, shot: shot("a") }
+
+  it("goes at its ease while the agent stays, slower and slower", () => {
+    const [one] = filmOf([read], [{ at: 0 }]).reads
+    if (one === undefined) throw new Error("nothing read")
+    const early = lineAt(one, one.at + 1_000)
+    expect(early).toBeGreaterThan(2)
+    expect(lineAt(one, one.at + 5_000) - lineAt(one, one.at + 4_000)).toBeLessThan(early)
+  })
+
+  it("races through the rest once the agent goes on, from where it was", () => {
+    const before = filmOf([read], [{ at: 0 }]).reads[0]
+    const film = filmOf([read, click(2, 900, 500)], [{ at: 0 }, { at: 2_000 }])
+    const [one] = film.reads
+    if (one === undefined || before === undefined) throw new Error("nothing read")
+    expect(lineAt(one, 1_500)).toBeCloseTo(lineAt(before, 1_500))
+    expect(lineAt(one, 2_000)).toBeCloseTo(lineAt(before, 2_000))
+    expect(lineAt(one, 2_700)).toBe(24)
+    expect(film.scenes[1]?.at).toBeLessThan(2_800)
+  })
+
+  it("keeps up with an agent that goes through page after page", () => {
+    const touches = Array.from({ length: 6 }, (_, index) => ({
+      ...read,
+      id: index + 1,
+      shot: shot(`p${index}`),
+    }))
+    const film = filmOf(
+      touches,
+      touches.map((_, index) => ({ at: index * 1_000 })),
+    )
+    for (const [index, { at }] of film.scenes.entries()) expect(at).toBeLessThan(index * 1_000 + 500)
+    for (const one of film.reads.slice(0, -1)) expect(lineAt(one, one.end)).toBe(24)
+  })
+
+  it("is finished as the answer begins", () => {
+    const [one] = filmOf([read], [{ at: 0, left: 1_500 }]).reads
+    if (one === undefined) throw new Error("nothing read")
+    expect(lineAt(one, 2_200)).toBe(24)
   })
 })
 

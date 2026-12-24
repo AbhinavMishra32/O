@@ -16,6 +16,9 @@
  * where the film was as each one came. What has been seen doesn't change. The quicker the agent, the wider the camera
  * stays, sweeping over what it does; as it slows down, it goes in close again.
  *
+ * What it reads has no speed of its own either: while the agent stays with a page its lines are gone along at ease, slower
+ * and slower, and the moment it goes on (`left`, or the next touch) the rest is raced through.
+ *
  * Places are in the agent's own window (1280 × 800), wherever the page is drawn.
  *
  * Uses:    @app/protocol (BrowserTouch, PageShot)
@@ -57,6 +60,17 @@ export interface Row {
   on: string
 }
 
+/** Lines being read. `pace` is how far it is, in lines, at some moments; in between it goes evenly. */
+export interface Read {
+  /** The camera sets off; the first line; and when it's over. */
+  start: number
+  at: number
+  end: number
+  pace: { at: number; line: number }[]
+  lines: Box[]
+  words: number
+}
+
 export interface Film {
   length: number
   /** One for each touch. */
@@ -76,7 +90,7 @@ export interface Film {
   presses: { at: number; box?: Box; solid?: boolean }[]
   scrolls: { at: number; ms: number; from: number; to: number }[]
   typings: { at: number; ms: number; text: string; box: Box }[]
-  reads: { at: number; end: number; line: number; lines: Box[]; words: number }[]
+  reads: Read[]
   /** A key pressed, or an address typed in a new tab. */
   notes: { at: number; end: number; ms: number; kind: "key" | "address"; text: string }[]
   rows: (Row & { at: number })[]
@@ -99,11 +113,13 @@ const FAR = 420
 export interface Came {
   at: number
   after?: number
+  /** The agent went on: to its next step, or to its answer. */
+  left?: number
 }
 
 /** Live: how long a touch is shown at the least, before the next one, in ms. */
 function turnOf({ kind, tabs }: BrowserTouch): number {
-  const own = kind === "read" ? 1_500 : kind === "type" ? 1_350 : 950
+  const own = kind === "read" ? ARRIVED : kind === "type" ? 1_350 : 950
   return own + (tabs !== undefined && tabs.from !== tabs.to ? 350 : 0)
 }
 
@@ -196,9 +212,11 @@ export function filmOf(touches: BrowserTouch[], came?: Came[]): Film {
       const behind = shown + turnOf(last) - began
       const pace = behind < 1_500 ? 1 : behind < 3_500 ? 0.75 : 0.55
       const arrived = last.then === undefined ? undefined : came[index - 1]?.after
+      const read =
+        last.kind === "read" ? finishRead(Math.min(began, came[index - 1]?.left ?? began), pace) : null
       began = Math.max(
         began,
-        shown + turnOf(last) * pace,
+        read ?? shown + turnOf(last) * pace,
         arrived === undefined ? 0 : Math.max(shown, arrived) + ARRIVED * pace,
       )
       hurry = hurry * 0.4 + Math.min(1, Math.max(0, (1_700 - gap) / 1_300)) * 0.6
@@ -381,15 +399,61 @@ export function filmOf(touches: BrowserTouch[], came?: Came[]): Film {
     const x = (left + right) / 2 + (size.width * 0.05) / zoom
     film.cursor.push({ at: start, x: size.width * 0.8, y: size.height * 0.8, hidden: true })
     film.camera.push({ at: start, x, y: first.y + first.height * 3, zoom })
-    const line = Math.min(420, 7_000 / lines.length)
+    const each = Math.min(420, 7_000 / lines.length) * (live ? 1 - hurry * 0.6 : 1)
     const at = start + 640
+    const pace = [{ at, line: 0 }]
+    let on = at
     lines.forEach(({ y }, index) => {
-      if (index > 0) film.camera.push({ at: at + index * line, x, y: y + first.height * 2, zoom })
+      if (index > 0) film.camera.push({ at: on, x, y: y + first.height * 2, zoom })
+      // Live, slower the longer it stays.
+      on += live ? each * (0.6 + (0.9 * index) / lines.length) : each
+      pace.push({ at: on, line: index + 1 })
     })
     close = { x, y: lines.at(-1)?.y ?? first.y, zoom }
-    const end = at + lines.length * line + 420
-    film.reads.push({ at, end, line, lines, words: touch.words ?? 0 })
+    const end = on + 420
+    film.reads.push({ start, at, end, pace, lines, words: touch.words ?? 0 })
     return end
+  }
+
+  /** The agent went on at `left`: what it hadn't read by then is raced through. Says when that's done. */
+  function finishRead(left: number, hurried: number): number | null {
+    const read = film.reads.at(-1)
+    const shown = film.scenes.at(-1)?.at ?? 0
+    if (read === undefined || read.start < shown) return null
+    // The camera is on its way at least; what has been seen stays as it was.
+    const from = Math.max(left, Math.min(read.at, read.start + 260))
+    const done = lineAt(read, from)
+    const rest = read.lines.length - done
+    if (rest <= 0) return from
+    const ms = Math.min(
+      timeOf(read, read.lines.length) - from,
+      Math.max(140, Math.min(420, rest * 18)) * hurried,
+    )
+    read.at = Math.min(read.at, from)
+    read.pace = [
+      ...read.pace.filter(({ at }) => at < from),
+      { at: from, line: done },
+      { at: from + ms, line: read.lines.length },
+    ]
+    read.end = from + ms + 200
+    const look = film.camera.findLast(({ at }) => at <= from)
+    while ((film.camera.at(-1)?.at ?? 0) > from) film.camera.pop()
+    if (look !== undefined) {
+      for (let index = Math.ceil(done); index < read.lines.length; index++) {
+        const line = read.lines[index]
+        if (line === undefined) continue
+        film.camera.push({ ...look, at: timeOf(read, index), y: line.y + line.height * 2, pull: 1.6 })
+      }
+    }
+    return from + ms + 60
+  }
+
+  // It has gone on from the last thing too: to its answer, or a step that hasn't touched anything yet.
+  const left = came?.at(touches.length - 1)?.left
+  if (left !== undefined && touches.at(-1)?.kind === "read" && finishRead(left, 1) !== null) {
+    time = Math.max(left, film.reads.at(-1)?.end ?? 0)
+    const scene = film.scenes.at(-1)
+    if (scene !== undefined) scene.end = time
   }
 
   // Nothing more, for now: back out to the whole window.
@@ -399,6 +463,26 @@ export function filmOf(touches: BrowserTouch[], came?: Came[]): Film {
     film.length = time + LOOK + OUT + 300
   }
   return film
+}
+
+/** How far the reading is at a moment, in lines. */
+export function lineAt({ pace }: Read, time: number): number {
+  const next = pace.findIndex(({ at }) => at > time)
+  if (next === 0) return 0
+  const to = pace[next]
+  const from = pace[next - 1]
+  if (to === undefined || from === undefined) return pace.at(-1)?.line ?? 0
+  return from.line + ((to.line - from.line) * (time - from.at)) / (to.at - from.at)
+}
+
+/** When the reading gets that far. */
+export function timeOf({ pace }: Read, line: number): number {
+  const next = pace.findIndex((one) => one.line >= line)
+  const to = pace[next] ?? pace.at(-1)
+  const from = pace[next - 1]
+  if (to === undefined) return 0
+  if (from === undefined || to.line <= from.line) return to.at
+  return from.at + ((to.at - from.at) * (line - from.line)) / (to.line - from.line)
 }
 
 /** The last thing that began by then. */
